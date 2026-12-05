@@ -81,11 +81,15 @@ def baton_config(baton: dict, store_id: str, controller_grants: bool) -> list[di
 
 
 def policy(cycles: dict | None) -> dict:
-    """`{"min_balance_tc", "top_up_tc"?}` → the conductor's `{"min", "topup"}`; the top-up defaults to the minimum."""
-    low = float((cycles or {}).get("min_balance_tc") or 0)
-    if not low:
-        return {}
-    return {"min": int(low * TC), "topup": int(float((cycles or {}).get("top_up_tc") or low) * TC)}
+    """`{"min_balance_tc"?, "top_up_tc"?, "create_tc"?}` → the conductor's `{"min", "topup", "create"?}`: the top-up
+    defaults to the minimum; `create` is the deposit a new canister is created with (the conductor's default, 2 TC,
+    when no rung sets it)."""
+    cycles = cycles or {}
+    low = float(cycles.get("min_balance_tc") or 0)
+    out = {"min": int(low * TC), "topup": int(float(cycles.get("top_up_tc") or low) * TC)} if low else {}
+    if cycles.get("create_tc"):
+        out["create"] = int(float(cycles["create_tc"]) * TC)
+    return out
 
 
 def apply_kind_policies(sections: list[dict], cycles: dict) -> None:

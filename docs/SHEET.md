@@ -90,7 +90,7 @@ stand-template member.
 | `files` | Frontends only: `"/key": "text"`, rendered with placeholders (e.g. `/canister_ids.js`). |
 | `grants` | Frontends only: `[{"principal", "permission": "Commit" \| "Prepare" \| "ManagePermissions"}]`, granted after each install while Casals still controls the canister. |
 | `commanders` | Commanders of this canister (format below). |
-| `cycles` | This canister's top-up policy, `{"min_balance_tc", "top_up_tc"?}` (see [`cycles`](#cycles)). |
+| `cycles` | This canister's cycles policy, `{"min_balance_tc", "top_up_tc"?, "create_tc"?}` (see [`cycles`](#cycles)). |
 | `optional` | Template members only: built when `create_stand` asks for it. Required for numbered (`{n}`) members. |
 | `public` | `true` lets any caller look up this canister's id with `resolve`. Without it, only the orchestra's canisters, its controllers and conductor commanders can. |
 
@@ -210,6 +210,7 @@ member's too) is that canister's policy and wins over the default.
 |---|---|
 | `min_balance_tc` | Top a canister up when it drops below this. |
 | `top_up_tc` | How much each top-up adds. Default: `min_balance_tc`. |
+| `create_tc` | The cycles a new canister is created with. The IC keeps the creation fee out of it (0.5 TC on a 13-node subnet, more on larger ones; at least 0.6), and the rest is the canister's first balance. Default: 2 TC. Set it on `backend`/`frontend` or a canister's own block to create many small canisters (a realm's quarters) without parking 1.5 TC in each. |
 | `backend`, `frontend` | Top-level only. `{"min_balance_tc", "top_up_tc"?}` for every canister of that `kind` without its own `cycles` block (stand templates included). Backends hold state and pay for upgrades, so give them more than frontends, e.g. `"backend": {"min_balance_tc": 1}`. |
 | `conductor_min_balance_tc` | Top-level only. The treasury's reserve: top-ups and sends never take it below this. When the treasury is under it, `casals up` refills it from the deployer to `environments.<env>.cycles.budget_tc`. The conductor itself has no policy: it holds the treasury, so it is never topped up. |
 | `reuse_pool` | `true` lets new canisters come from the conductor's pool before fresh ones are created. |

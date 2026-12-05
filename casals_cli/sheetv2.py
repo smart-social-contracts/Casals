@@ -1232,16 +1232,23 @@ def _validate_registry(sheet: dict, env: str | None, errors: list[str]) -> None:
             errors.append(f"canister {name}: content '{content}' has no registry.bundles entry")
 
 
+CREATE_TC_MIN = 0.6  # a creation deposit must cover the IC's fee (0.5 TC on a 13-node subnet) and an install
+
+
 def _validate_cycles_block(value: Any, path: str, errors: list[str]) -> None:
     if not isinstance(value, dict):
         errors.append(f"{path} must be an object")
         return
     numeric_keys = (
-        "min_balance_tc", "top_up_tc", "budget_tc", "conductor_min_balance_tc",
+        "min_balance_tc", "top_up_tc", "budget_tc", "conductor_min_balance_tc", "create_tc",
     )
     for key in numeric_keys:
         if key in value and not isinstance(value[key], (int, float)):
             errors.append(f"{path}.{key} must be a number")
+    create = value.get("create_tc")
+    if isinstance(create, (int, float)) and create < CREATE_TC_MIN:
+        errors.append(f"{path}.create_tc must be at least {CREATE_TC_MIN}: the IC keeps 0.5 TC of every creation on a "
+                      "13-node subnet (more on larger ones), and the canister needs the rest to install")
     if "reuse_pool" in value and not isinstance(value["reuse_pool"], bool):
         errors.append(f"{path}.reuse_pool must be a boolean")
 

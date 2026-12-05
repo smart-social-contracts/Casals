@@ -8,7 +8,7 @@ import sweeper
 from model import Canister, Stand, Wasm, each, orchestra, rename, resolve
 from op import op
 
-CREATE_CYCLES = 2_000_000_000_000
+CREATE_CYCLES = 2_000_000_000_000  # the default deposit; a policy's "create" overrides it (create_deposit)
 SETTABLE = {"public", "files", "content", "install_arg", "config", "policy", "tags"}
 
 
@@ -49,13 +49,23 @@ def share_viewers():
     return unreachable
 
 
+def create_deposit(c):
+    """The cycles a new canister is created with: the first ``create`` on its policy rungs (canister, stand,
+    section, orchestra), else CREATE_CYCLES. The IC keeps the creation fee out of it (0.5 TC on a 13-node
+    subnet, more on larger ones); the rest is the canister's first balance."""
+    for rung in (c.policy, c.stand.policy, c.stand.section.policy, orchestra().policy):
+        if (rung or {}).get("create"):
+            return int(rung["create"])
+    return CREATE_CYCLES
+
+
 def provision(c):
     o = orchestra()
     if not c.canister_id:
         subnet = c.stand.subnet or c.stand.section.subnet
         if o.subnets and subnet not in o.subnets:
             raise ValueError(f"subnet '{subnet}' is not in the whitelist")
-        c.canister_id = yield from chain.create([chain.self_id()], CREATE_CYCLES, subnet)
+        c.canister_id = yield from chain.create([chain.self_id()], create_deposit(c), subnet)
     yield from install(c, find(Wasm, c.wasm), "reinstall" if c.wasm_hash else "install")
     yield from chain.update_settings(c.canister_id, viewers=viewers(), log_viewers=log_viewers())
     c.status = "installed"
