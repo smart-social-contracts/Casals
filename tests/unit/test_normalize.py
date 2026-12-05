@@ -169,3 +169,25 @@ def test_controller_grants_are_refused_in_production():
     assert grant_errors("staging", True) == [] and grant_errors("production", False) == []
     assert grant_errors("production", True) == ["environments.production.controller_grants is not allowed in production"]
     assert grant_errors("staging", "yes") == ["environments.staging.controller_grants must be true or false"]
+
+
+def test_create_tc_sets_the_deposit_a_new_canister_gets():
+    from casals_cli.sheetv2 import validate
+
+    TC = 10**12
+    tmpl_quarter = {"name": "{stand}-quarter-{n}", "wasm": "w", "kind": "backend", "optional": True}
+    baton = {"name": "{stand}-baton", "wasm": "b", "cycles": {"min_balance_tc": 5}}
+    sheet = {"version": 2, "name": "t", "environments": {"local": {"network": "local"}},
+             "cycles": {"min_balance_tc": 0.5, "backend": {"min_balance_tc": 0.25, "create_tc": 0.8}},
+             "sections": [{"name": "Deployments", "arrangements": {"stand_template": {"canisters": [baton, tmpl_quarter]}},
+                           "stands": []}]}
+    doc = normalize(sheet, "local", deployer="2vxsx-fae", ids={}, uploads=[])
+    tmpl = next(s for s in doc["sections"] if s["name"] == "Deployments")["template"]["canisters"]
+    assert tmpl[1]["policy"] == {"min": TC // 4, "topup": TC // 4, "create": int(0.8 * TC)}
+    assert "create" not in tmpl[0]["policy"]  # the baton's own block: the conductor's default deposit
+    assert "create" not in doc["policy"]
+    assert normalize({**sheet, "cycles": {"create_tc": 1}}, "local", deployer="2vxsx-fae", ids={},
+                     uploads=[])["policy"] == {"create": TC}
+    assert not any("create_tc" in e for e in validate(sheet))
+    low = {**sheet, "cycles": {"backend": {"create_tc": 0.5}}}
+    assert any("cycles.backend.create_tc must be at least 0.6" in e for e in validate(low))

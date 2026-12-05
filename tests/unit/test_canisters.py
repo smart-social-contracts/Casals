@@ -181,3 +181,20 @@ def test_destroy_sweeps_cycles_before_deleting():
     out = call("canister_destroy", canister="api")
     assert out["swept"] == 2 * 10**12 - 100_000_000_000 and state["balance"] == before + out["swept"]
     assert cid not in state["canisters"] and Canister["api"] is None
+
+
+def test_the_policy_rungs_set_the_creation_deposit():
+    from canisters import CREATE_CYCLES
+    from model import Stand
+
+    catalog()
+    before = state["balance"]
+    default = call("canister_create", stand="d1", name="plain", wasm="app@1")["canister_id"]
+    assert before - state["balance"] == CREATE_CYCLES and state["canisters"][default]["cycles"] == CREATE_CYCLES
+    orchestra().policy = {"min": 1, "topup": 1, "create": 900}
+    Stand["d1"].policy = {"create": 800}
+    before = state["balance"]
+    lean = call("canister_create", stand="d1", name="lean", wasm="app@1")["canister_id"]
+    assert before - state["balance"] == 800 and state["canisters"][lean]["cycles"] == 800
+    other = call("canister_create", stand="d2", name="other", wasm="app@1")["canister_id"]
+    assert state["canisters"][other]["cycles"] == 900  # no stand rung: the orchestra's
