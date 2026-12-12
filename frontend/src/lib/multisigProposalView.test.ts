@@ -6,6 +6,8 @@ import {
   actionSummary,
   committeePagePath,
   eventsForProposal,
+  isRestrictedRead,
+  isSignInRequired,
   proposalPagePath,
 } from './multisigProposalView.ts';
 
@@ -16,6 +18,17 @@ test('proposal paths keep an explicit committee canister id', () => {
   assert.equal(proposalPagePath('4', 'aaaaa-aa'), '/multisig/proposal/4?id=aaaaa-aa');
   assert.equal(committeePagePath(''), '/multisig');
   assert.equal(committeePagePath('aaaaa-aa'), '/multisig?id=aaaaa-aa');
+});
+
+test('refused reads are told apart from real failures', () => {
+  // The text an agent error carries when the committee refuses a non-signer.
+  const refused = new Error(
+    `Call failed: Method: list_proposals (query) "Message": "Canister called \`ic0.trap\` with message: 'unauthorized: proposals and events are readable by signers and controllers only'"`,
+  );
+  const signIn = new Error('unauthorized: sign in first');
+  const broken = new Error('Failed to fetch');
+  assert.deepEqual([refused, signIn, broken].map(isRestrictedRead), [true, false, false]);
+  assert.deepEqual([refused, signIn, broken].map(isSignInRequired), [false, true, false]);
 });
 
 test('upgrade action summary and fields name the module and the pin', () => {

@@ -5,7 +5,7 @@ import { Principal } from '@dfinity/principal';
 import { get } from 'svelte/store';
 import { identity as sessionIdentity } from './auth';
 import { DEPLOY_CONTENT_METHOD, deployBundleArgJson } from './contentDeploy';
-import { actionSummary } from './multisigProposalView';
+import { actionSummary, isRestrictedRead } from './multisigProposalView';
 import { icHost, isLocalHost } from './ic-host';
 import { CANDID_EMPTY_ARG } from './wasmStorePath';
 
@@ -542,11 +542,16 @@ export async function multisigPropose(
 
 export { actionSummary };
 
+/** Signers are public; `restricted` is true when the committee keeps its
+ * proposals and events from this caller, and both lists are then empty. */
 export async function multisigLoadSnapshot(canisterId: string) {
-  const [signers, proposals, events] = await Promise.all([
-    multisigListSigners(canisterId),
-    multisigListProposals(canisterId),
-    multisigListEvents(canisterId),
-  ]);
-  return { signers, proposals, events };
+  const activity = Promise.all([multisigListProposals(canisterId), multisigListEvents(canisterId)]).then(
+    ([proposals, events]) => ({ proposals, events, restricted: false }),
+    (e: unknown) => {
+      if (!isRestrictedRead(e)) throw e;
+      return { proposals: [] as MultisigProposal[], events: [] as MultisigEvent[], restricted: true };
+    },
+  );
+  const [signers, rest] = await Promise.all([multisigListSigners(canisterId), activity]);
+  return { signers, ...rest };
 }

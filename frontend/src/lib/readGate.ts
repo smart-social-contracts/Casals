@@ -4,7 +4,8 @@
 export type ReadGate = 'loading' | 'sign-in' | 'open';
 
 /** The Baton and Multisig consoles sign in on their own and read their
- * canister directly, which enforces its own read rules. */
+ * canister directly, which enforces its own read rules. They still wait for the
+ * stored session: their first read would go out anonymous and be refused. */
 const OWN_SIGN_IN_PREFIXES = ['/baton', '/multisig'];
 
 export function hasOwnSignIn(path: string): boolean {
@@ -20,7 +21,9 @@ export function readGate(opts: {
   authenticated: boolean;
   path: string;
 }): ReadGate {
-  if (opts.publicRead === true || opts.statusFailed || hasOwnSignIn(opts.path)) return 'open';
-  if (opts.publicRead === null || !opts.authReady) return 'loading';
+  if (opts.publicRead === true || opts.statusFailed) return 'open';
+  if (!opts.authReady) return 'loading';
+  if (hasOwnSignIn(opts.path)) return 'open';
+  if (opts.publicRead === null) return 'loading';
   return opts.authenticated ? 'open' : 'sign-in';
 }
