@@ -98,11 +98,12 @@ test('uploadEpochMs prefers the store modified time', () => {
   assert.equal(uploadEpochMs({}), 0);
 });
 
-test('formatUploadTime adds a relative age for recent uploads', () => {
+test('formatUploadTime gives the age for a week, then the date', () => {
   const now = Date.UTC(2026, 8, 18, 21, 0, 0);
   assert.equal(formatUploadTime(0, now), '');
-  assert.match(formatUploadTime(now - 90_000, now), /1m ago$/);
-  assert.match(formatUploadTime(now - 3 * 86_400_000, now), /3d ago$/);
+  assert.equal(formatUploadTime(now - 90_000, now), '1m ago');
+  assert.equal(formatUploadTime(now - 3 * 86_400_000, now), '3d ago');
+  assert.match(formatUploadTime(now - 30 * 86_400_000, now), /2026/);
 });
 
 test('isWasmModule requires the \\0asm header', () => {

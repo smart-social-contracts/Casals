@@ -124,7 +124,7 @@
         return path && !path.startsWith('.casals-') ? [[path, sha] as const] : [];
       }));
       bundleFiles = Object.keys(files).length;
-      if (!bundleFiles) bundleError = 'The store holds nothing under this namespace — upload the bundle first (Files → Upload bundle).';
+      if (!bundleFiles) bundleError = 'The store holds nothing under this namespace — upload the bundle first (Artifacts → Upload).';
       else bundleHash = await hashBundle(files);
     } catch (e: unknown) {
       bundleError = e instanceof Error ? e.message : String(e);

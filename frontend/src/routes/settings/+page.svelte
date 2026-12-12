@@ -216,7 +216,7 @@
         <div class="flex justify-between gap-3">
           <dt class="text-primary-500">WASM store</dt>
           <dd class="font-mono text-primary-900 truncate">
-            {#if o.store_id}<a href="/files" class="hover:underline">{o.store_id}</a>{:else}—{/if}
+            {#if o.store_id}<a href="/artifacts" class="hover:underline">{o.store_id}</a>{:else}—{/if}
           </dd>
         </div>
         <div class="flex justify-between gap-3 sm:col-span-2">

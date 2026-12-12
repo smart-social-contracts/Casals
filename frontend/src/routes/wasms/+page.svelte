@@ -1,9 +1,9 @@
 <script lang="ts">
-  // /wasms moved to /files (WASMs and asset bundles on one page). Old links
-  // and bookmarks land here; the static build has no server-side redirects.
+  // /wasms moved to /artifacts. Old links and bookmarks land here; the static
+  // build has no server-side redirects.
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  onMount(() => goto('/files', { replaceState: true }));
+  onMount(() => goto('/artifacts', { replaceState: true }));
 </script>
 
-<p class="text-sm text-primary-500">Moved to <a class="underline" href="/files">/files</a>…</p>
+<p class="text-sm text-primary-500">Moved to <a class="underline" href="/artifacts">/artifacts</a>…</p>

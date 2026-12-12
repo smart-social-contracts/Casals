@@ -244,7 +244,7 @@
         "source": "local:../casals-website/dist"
       },
       {
-        "$comment": "The Casals UI itself (frontend/ → repo-root dist/, `npm --prefix frontend run build` or scripts/release.sh). Ships like any bundle: Files → Upload bundle, then Orchestra → Deploy frontend bundle (or a multisig proposal), or `casals upgrade --content frontend/casals-ui/main`.",
+        "$comment": "The Casals UI itself (frontend/ → repo-root dist/, `npm --prefix frontend run build` or scripts/release.sh). Ships like any bundle: Artifacts → Upload, then Orchestra → Deploy frontend bundle (or a multisig proposal), or `casals upgrade --content frontend/casals-ui/main`.",
         "path": "frontend/casals-ui/main",
         "source": "local:dist"
       },

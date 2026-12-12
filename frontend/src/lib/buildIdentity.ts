@@ -32,18 +32,18 @@ export function footerCopy(opts: {
   version: string;
   commit: string;
   datetime: string;
-  deployed?: string;
+  built?: string;
   local?: boolean;
 }): string {
   const name = (opts.name ?? 'Casals').trim() || 'Casals';
   const version = (opts.version || '').trim();
   const sha = shortSha(opts.commit);
   const when = formatCommitDatetime(opts.datetime);
-  const deployed = formatCommitDatetime(opts.deployed ?? '');
+  const built = formatCommitDatetime(opts.built ?? '');
   const parts = [version ? `${name} ${version}` : name];
   if (sha && sha !== 'local' && sha !== 'dev') parts.push(sha);
   if (when) parts.push(when);
-  if (deployed) parts.push(`deployed ${deployed}`);
+  if (built) parts.push(`built ${built}`);
   let line = parts.join(' · ');
   if (opts.local) line += ' · Local deployment';
   return line;

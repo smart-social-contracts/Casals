@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { fade, scale } from 'svelte/transition';
   import { get } from 'svelte/store';
   import { canDo, identity } from '$lib/auth';
@@ -20,12 +20,14 @@
 
   interface Props {
     /** Authorize an existing store file instead of uploading a new one. */
-    existing?: { path: string; sha256: string } | null;
+    existing?: { path: string; sha256: string; size: number } | null;
+    /** The file to upload, when there is no `existing`. */
+    file?: File;
     ondone?: () => void;
     oncancel?: () => void;
   }
 
-  let { existing = null, ondone, oncancel }: Props = $props();
+  let { existing = null, file, ondone, oncancel }: Props = $props();
 
   // The parent mounts a fresh modal per open, so the initial `existing` is
   // deliberately what seeds the form.
@@ -46,7 +48,7 @@
   let version = $state(initial ? parseWasmFilename(initial.path).version : '');
   let path = $state(initial?.path ?? '');
   let onChainSha = $state(initial?.sha256 ?? '');
-  let onChainSize = $state(0);
+  let onChainSize = $state(initial?.size ?? 0);
   let kind = $state<'backend' | 'frontend'>('backend');
   let wasmType = $state('');
   /** "" follows the wasm type. "true"/"false" overrides it for this catalog row. */
@@ -67,10 +69,11 @@
     log = [...log, line];
   }
 
-  async function pick(event: Event) {
-    const input = event.currentTarget as HTMLInputElement;
-    const f = input.files?.[0];
-    if (!f) return;
+  onMount(() => {
+    if (file) void ingest(file);
+  });
+
+  async function ingest(f: File) {
     error = '';
     const parsed = parseWasmFilename(f.name);
     family = parsed.family;
@@ -183,24 +186,6 @@
     {/if}
 
     <div class="space-y-4">
-      {#if !existing}
-        <!-- Step 1: pick + hash -->
-        <div>
-          <label class="label" for="upload-file">WASM file <span class="text-red-500">*</span></label>
-          <input
-            id="upload-file"
-            type="file"
-            class="input"
-            accept=".wasm,.gz,application/wasm,application/gzip"
-            disabled={busy || phase === 'authorize' || phase === 'done'}
-            onchange={pick}
-          />
-          <p class="text-xs text-primary-400 mt-1">
-            Name it <span class="font-mono">family@version.wasm.gz</span> and the fields below fill themselves.
-          </p>
-        </div>
-      {/if}
-
       <div class="grid grid-cols-2 gap-3">
         <div>
           <label class="label" for="upload-family">Family <span class="text-red-500">*</span></label>
@@ -248,8 +233,7 @@
             Authorizing a store file takes the <span class="font-mono">wasm.authorize</span> permission (or a controller).
           {:else}
             Uploaded and verified. Pinning it in the catalog takes the <span class="font-mono">wasm.authorize</span> permission
-            (or a controller) — the file now sits under <strong>Files not in the catalog</strong> on this page until someone
-            with it authorizes it.
+            (or a controller). The list shows the file as <strong>not authorized</strong> until someone with it authorizes it.
           {/if}
         </div>
       {/if}

@@ -300,3 +300,12 @@ export async function uploadBundleToStore(opts: BundleUploadOptions): Promise<vo
     throw e;
   }
 }
+
+/** Delete store files, 500 to a commit: each commit is one message with an instruction limit. */
+export async function deleteFromStore(identity: Identity, storeCanisterId: string, keys: string[]): Promise<void> {
+  const actor = await storeActor(identity, storeCanisterId);
+  for (let i = 0; i < keys.length; i += 500) {
+    const { batch_id } = await actor.create_batch({});
+    await actor.commit_batch({ batch_id, operations: keys.slice(i, i + 500).map((key) => ({ DeleteAsset: { key } })) });
+  }
+}

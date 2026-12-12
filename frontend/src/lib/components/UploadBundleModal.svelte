@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { fade, scale } from 'svelte/transition';
   import { get } from 'svelte/store';
   import { identity } from '$lib/auth';
@@ -18,20 +19,19 @@
   } from '$lib/bundle';
 
   interface Props {
-    /** store namespace to upload into, e.g. `frontend/marketplace-assets/main` */
-    namespace?: string;
     /** namespaces the sheet references (for the picker) */
     knownNamespaces?: string[];
+    /** A tarball, or a folder's files. */
+    picked: File[];
     ondone?: () => void;
     oncancel?: () => void;
   }
 
-  let { namespace: initialNamespace = '', knownNamespaces = [], ondone, oncancel }: Props = $props();
+  let { knownNamespaces = [], picked, ondone, oncancel }: Props = $props();
 
   type Phase = 'pick' | 'hashing' | 'ready' | 'uploading' | 'verifying' | 'uploaded' | 'done';
 
-  // svelte-ignore state_referenced_locally -- seed only; the field is editable afterwards
-  let namespace = $state(initialNamespace);
+  let namespace = $state('');
   let phase = $state<Phase>('pick');
   let error = $state('');
   let log = $state<string[]>([]);
@@ -72,17 +72,16 @@
     }));
   }
 
-  async function pickDirectory(event: Event) {
-    const input = event.currentTarget as HTMLInputElement;
-    const picked = Array.from(input.files ?? []);
-    if (!picked.length) return;
-    await ingest(() => filesFromDirectory(picked), `${picked.length} file(s) from a folder`);
+  onMount(() => {
+    if (picked.length === 1 && isTarball(picked[0].name)) void readTarball(picked[0]);
+    else void readDirectory(picked);
+  });
+
+  async function readDirectory(chosen: File[]) {
+    await ingest(() => filesFromDirectory(chosen), `${chosen.length} file(s) from a folder`);
   }
 
-  async function pickTarball(event: Event) {
-    const input = event.currentTarget as HTMLInputElement;
-    const f = input.files?.[0];
-    if (!f) return;
+  async function readTarball(f: File) {
     if (!isTarball(f.name)) {
       error = `${f.name}: pick a .tgz / .tar.gz bundle (casals bundle <dist>) or a folder`;
       return;
@@ -226,17 +225,6 @@
         {#if namespace && !nsOk}
           <p class="text-xs text-red-600 mt-1">A namespace is a slash-separated path, not under <span class="font-mono">wasm/</span>.</p>
         {/if}
-      </div>
-
-      <div class="grid grid-cols-2 gap-3">
-        <div>
-          <label class="label" for="bundle-dir">Folder (dist/)</label>
-          <input id="bundle-dir" type="file" class="input" webkitdirectory multiple disabled={busy || phase === 'uploaded' || phase === 'done'} onchange={pickDirectory} />
-        </div>
-        <div>
-          <label class="label" for="bundle-tgz">…or a .tgz bundle</label>
-          <input id="bundle-tgz" type="file" class="input" accept=".tgz,.tar.gz,.tar,application/gzip,application/x-tar" disabled={busy || phase === 'uploaded' || phase === 'done'} onchange={pickTarball} />
-        </div>
       </div>
 
       {#if files.length}
