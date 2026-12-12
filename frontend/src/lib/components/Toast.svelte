@@ -26,7 +26,7 @@
           </svg>
         {/if}
       </div>
-      <p class="text-sm text-primary-800 flex-1">{toast.message}</p>
+      <p class="text-sm text-primary-800 flex-1 min-w-0 break-words max-h-60 overflow-y-auto">{toast.message}</p>
       <button
         class="shrink-0 text-primary-400 hover:text-primary-700 transition-colors"
         onclick={() => toasts.dismiss(toast.id)}

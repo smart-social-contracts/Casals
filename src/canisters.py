@@ -5,7 +5,7 @@ import snapshots
 import store
 from auth import Unauthorized, find, holds
 import sweeper
-from model import Canister, Stand, Wasm, each, orchestra, rename, resolve
+from model import Canister, Event, Stand, Wasm, each, orchestra, rename, resolve
 from op import op
 
 CREATE_CYCLES = 2_000_000_000_000  # the default deposit; a policy's "create" overrides it (create_deposit)
@@ -186,6 +186,9 @@ def canister_upgrade(principal, args):
         for c in targets:
             yield from install(c, w, mode)
     except Exception as e:
+        for c, *_ in taken:
+            Event(type="canister_upgrade_failed", caller=principal, canister_id=c.canister_id,
+                  payload={"canister": c.name, "wasm": w.key, "error": str(e)[:1000]}, ts=chain.now())
         for c, wasm, wasm_hash, snap in taken:
             yield from chain.snapshot(c.canister_id, "load", snap)
             yield from chain.snapshot(c.canister_id, "delete", snap)
@@ -194,7 +197,8 @@ def canister_upgrade(principal, args):
     for c, _, _, snap in taken:
         snapshots.taken(c, snap, f"before upgrading to {w.key}")
         yield from snapshots.keep_newest(c)
-    return {"upgraded": [c.name for c in targets], "wasm_hash": w.sha256}
+    return {"upgraded": [c.name for c in targets], "wasm_hash": w.sha256,
+            "canister_id": targets[0].canister_id if "canister" in args else ""}
 
 
 @op("controller", at="canister")
