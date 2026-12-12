@@ -13,7 +13,7 @@ export const NAV_SECTIONS: NavSection[] = [
     title: 'Operate',
     links: [
       { href: '/', label: 'Orchestra' },
-      { href: '/files', label: 'Files', description: 'WASMs and asset bundles in the store' },
+      { href: '/artifacts', label: 'Artifacts', description: 'WASMs and frontend bundles in the store' },
       { href: '/cycles', label: 'Cycles' },
       { href: '/activity', label: 'Activity' },
       { href: '/aliases', label: 'Aliases' },

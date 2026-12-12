@@ -56,7 +56,7 @@
       }));
       storeFiles = Object.keys(files).length;
       if (!storeFiles) {
-        storeError = 'The store holds nothing under this namespace — upload the bundle first (Files → Upload bundle).';
+        storeError = 'The store holds nothing under this namespace — upload the bundle first (Artifacts → Upload).';
       } else {
         storeHash = await bundleHash(files);
       }

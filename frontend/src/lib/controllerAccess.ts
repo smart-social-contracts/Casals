@@ -113,6 +113,18 @@ export async function resolveCanisterControllers(
   throw new Error('Could not load current controllers from the IC.');
 }
 
+/** sha256 (hex) of the module a canister runs, from the public state tree; '' when it has none. */
+export async function canisterModuleHash(canisterId: string, identity?: Identity | null): Promise<string> {
+  const [{ CanisterStatus }, { Principal }] = await Promise.all([import('@dfinity/agent'), import('@dfinity/principal')]);
+  const status = await CanisterStatus.request({
+    canisterId: Principal.fromText(canisterId),
+    agent: await _agent(identity),
+    paths: ['module_hash'],
+  });
+  const hash = status.get('module_hash');
+  return typeof hash === 'string' ? hash.replace(/^0x/, '') : '';
+}
+
 /** True when `identity` is an IC controller of `canisterId`. */
 export async function checkIsCanisterController(
   identity: Identity,

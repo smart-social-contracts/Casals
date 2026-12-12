@@ -21,7 +21,7 @@ test('NAV_SECTIONS groups governance links separately from operate', () => {
     ['/commanders', '/multisig'],
   );
   const operate = NAV_SECTIONS.find((s) => s.id === 'operate');
-  assert.ok(operate?.links.some((l) => l.href === '/files'));
+  assert.ok(operate?.links.some((l) => l.href === '/artifacts'));
   // the sheet is applied once by `casals up`; there is no page to edit or re-apply it
   assert.equal(operate?.links.some((l) => l.href === '/plan' || l.href === '/sheet'), false);
   assert.equal(operate?.links.some((l) => l.href === '/multisig'), false);
@@ -31,7 +31,7 @@ test('navLinkActive keeps Platform committee selected on a proposal page', () =>
   assert.equal(navLinkActive('/multisig/proposal/4', '/multisig'), true);
   assert.equal(navLinkActive('/multisig', '/multisig'), true);
   assert.equal(navLinkActive('/cycles', '/multisig'), false);
-  assert.equal(navLinkActive('/files', '/'), false);
+  assert.equal(navLinkActive('/artifacts', '/'), false);
   assert.equal(navLinkActive('/', '/'), true);
 });
 

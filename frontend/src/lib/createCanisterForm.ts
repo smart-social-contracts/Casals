@@ -1,5 +1,6 @@
 import type { CanisterKind, OrchestraView, Wasm } from '$lib/api';
 import { resolveWasmType, wasmTypeTags } from '$lib/canisterTypes';
+import { verCmp } from '$lib/artifacts';
 
 /** `canister_create` arguments. */
 export interface CreateCanisterPayload {
@@ -12,16 +13,6 @@ export interface CreateCanisterPayload {
 
 export const familyOf = (key: string): string => (key || '').split('@')[0];
 export const versionOf = (key: string): string => (key || '').split('@').slice(1).join('@');
-
-export function verCmp(a: string, b: string): number {
-  const pa = (a || '0').split('.').map((n) => parseInt(n, 10) || 0);
-  const pb = (b || '0').split('.').map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return d;
-  }
-  return 0;
-}
 
 /** Catalog rows of a family, newest first. */
 export function membersInFamily(family: string, catalog: Wasm[]): Wasm[] {

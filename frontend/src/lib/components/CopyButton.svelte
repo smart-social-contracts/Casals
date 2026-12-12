@@ -7,14 +7,29 @@
     text: string;
     /** What is copied, e.g. "ICP account"; names the button for screen readers. */
     label: string;
+    /** Show `text` itself in the tooltip, for a value the page does not print. */
+    reveal?: boolean;
   }
 
-  let { text, label }: Props = $props();
+  let { text, label, reveal = false }: Props = $props();
 
   let copied = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   onDestroy(() => clearTimeout(timer));
+
+  let tip = $state<HTMLElement>();
+
+  /** The tip is a popover, so a scrolling table cannot clip it. */
+  function showTip(event: Event) {
+    if (!tip) return;
+    tip.togglePopover(true);
+    const button = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const box = tip.getBoundingClientRect();
+    tip.style.left = `${Math.max(8, button.right - box.width)}px`;
+    tip.style.top = `${button.top - box.height - 6 < 8 ? button.bottom + 6 : button.top - box.height - 6}px`;
+  }
+  const hideTip = () => tip?.togglePopover(false);
 
   async function copy() {
     if (!(await copyText(text))) {
@@ -32,9 +47,13 @@
 
 <button
   type="button"
-  class="icon-btn shrink-0 {copied ? '!text-emerald-600' : ''}"
+  class="icon-btn shrink-0 {copied ? '!text-emerald-600' : ''} {reveal ? 'after:!hidden' : ''}"
   aria-label={copied ? 'Copied' : `Copy ${label}`}
   onclick={copy}
+  onmouseenter={showTip}
+  onmouseleave={hideTip}
+  onfocus={showTip}
+  onblur={hideTip}
 >
   {#if copied}
     <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -46,3 +65,9 @@
     </svg>
   {/if}
 </button>
+{#if reveal}
+  <div bind:this={tip} popover="manual" role="tooltip" class="fixed inset-auto m-0 rounded bg-primary-800 px-2.5 py-1.5 text-xs text-white">
+    <span class="font-mono">{text}</span>
+    <span class="ml-2 text-primary-300">{copied ? 'Copied' : 'Click to copy'}</span>
+  </div>
+{/if}

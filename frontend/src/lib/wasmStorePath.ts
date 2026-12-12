@@ -196,16 +196,13 @@ export function uploadEpochMs(opts: { modified_ns?: number; authorized_at_ms?: n
   return Number(opts.authorized_at_ms || 0);
 }
 
-/** Local datetime for a store/catalog timestamp. Empty string when unknown. */
+/** When a store file was written: `5m ago` within a week, then the local date. Empty string when unknown. */
 export function formatUploadTime(ms: number, nowMs = Date.now()): string {
   if (!ms) return '';
-  const exact = new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   const age = Math.max(0, nowMs - ms);
-  let rel = '';
-  if (age < 60_000) rel = `${Math.floor(age / 1000)}s ago`;
-  else if (age < 3_600_000) rel = `${Math.floor(age / 60_000)}m ago`;
-  else if (age < 86_400_000) rel = `${Math.floor(age / 3_600_000)}h ago`;
-  else if (age < 7 * 86_400_000) rel = `${Math.floor(age / 86_400_000)}d ago`;
-  else return exact;
-  return `${exact} · ${rel}`;
+  if (age < 60_000) return `${Math.floor(age / 1000)}s ago`;
+  if (age < 3_600_000) return `${Math.floor(age / 60_000)}m ago`;
+  if (age < 86_400_000) return `${Math.floor(age / 3_600_000)}h ago`;
+  if (age < 7 * 86_400_000) return `${Math.floor(age / 86_400_000)}d ago`;
+  return new Date(ms).toLocaleDateString(undefined, { dateStyle: 'medium' });
 }

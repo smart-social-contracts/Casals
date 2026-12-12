@@ -81,7 +81,7 @@ rendered by `frontend/src/routes/+layout.svelte`:
 | Route | Purpose |
 |-------|---------|
 | `/` (Orchestra) | Three views, remembered per browser (`lib/orchestraList.ts`). **List** (default): one row per canister matching the filter — checkbox, name/alias, section, stand, principal, controllers (the alias when one, a count badge when more), tags; an unfold arrow opens the detail panel (runtime, balance, events, logs, Basilisk inspect/console). A toolbar under the filter acts on the *selection*: Deploy / Rename / Tags take exactly one canister; Snapshot, Revert, Stop, Start, Delete run over the batch; each button is enabled only when the session holds the matching `canister.*` key on every selected row (controllers bypass) and the state allows it (Revert needs snapshots, Stop/Start follow cached run status, core canisters are never renamed/deleted). **Topology** carries the section/stand context and their management (add stand / canister, register, deploy stand, add commander, rename, delete). **Control** is the controller/commander graph |
-| `/files` | Files: *Authorized WASMs* (catalog, Upload WASM) and *Authorized bundles* (frontend asset bundles per `registry.bundles` namespace — store bundle hash, contents, consumers; Upload bundle from a folder or `.tgz`; shipping it is `casals upgrade --content`). `/wasms` redirects here |
+| `/artifacts` | Artifacts: every WASM and frontend bundle in the store as one list, a row per version (`lib/artifacts.ts`). Search, sort and filter; *Used by* counts the canisters that run or serve it and the section templates that name it. Upload takes a `.wasm(.gz)`, a `.tgz` or a folder; a WASM with no catalog row shows as *not authorized*. Delete withdraws the catalog row and erases the files, only for what nothing uses. `/files` and `/wasms` redirect here |
 | `/cycles` | Treasury, per-canister balances, charts, pool **Assign**, cycles autopilot |
 | `/activity` | Hash-chained audit log |
 | `/aliases` | Principal aliases |
@@ -345,7 +345,7 @@ and is homed on the `Casals/conductor` stand like the rest of the conductor.
   per 1 MiB chunk, verified against the sha256 the store returns), `list_files`.
   `lifecycle._pull_and_install` streams from it into `install_chunked_code`;
   `applier.authorize_wasm` stats it. Audit events carry `"store": "assets"`.
-- **Browser uploads.** `/files` → *Upload WASM* streams a file straight into the
+- **Browser uploads.** `/artifacts` → *Upload* streams a WASM straight into the
   store from the browser (`frontend/src/lib/wasmStoreClient.ts`, batch API, 1 MiB
   chunks, sha256 computed client-side and verified against the store's).
   `begin_upload` grants the caller `Commit` on the store just in time
@@ -356,12 +356,12 @@ and is homed on the `Casals/conductor` stand like the rest of the conductor.
 - **Authorizing is a separate key.** `add_authorized_wasm` / `remove_authorized_wasm`
   take `wasm.authorize` (controllers, or a conductor / section / stand commander
   holding it). Uploading never equals approving: an operator with only
-  `wasm.upload` leaves the file under *Files not in the catalog* for someone
+  `wasm.upload` leaves the file listed as *not authorized* for someone
   with `wasm.authorize` to pin. Both keys live in `auth.PERMISSIONS` ("Platform").
-- **Housekeeping.** `list_store_files` (store contents vs. the catalog),
-  `store_retention` (delete unauthorized files older than N days, dry-run by
-  default) and `store_size` (bytes vs. the 1.5 GiB pre-upgrade serialization
-  budget, warning from 1 GiB) — all on `/files`, controller-only for the sweep. `src/store_uploads.py`.
+- **Housekeeping.** `/artifacts` shows the store against the catalog and deletes
+  what nothing uses: it withdraws the catalog rows (`wasm_revoke`), then erases
+  the files under one upload grant. The check for use is the page's; the
+  conductor's `wasm_revoke` does not make one.
 - **Retired `file-registry`.** The Basilisk file-registry pair is gone (issue
   #48): sheets may not declare `conductor.file_registry*` (validation error)
   and `bind_conductor` ignores those keys. What `ensure_core_layout` does with
@@ -414,7 +414,7 @@ canister (`content: <ns>`) serves exactly the bundle, plus its rendered `files`.
   store holds to a frontend that already exists; `bundle_sha256` is an optional
   checksum on the store→canister hop (the CLI passes what its upload step left
   there). One slice per call; the CLI repeats it until `remaining` is 0.
-- **Browser upload.** `/files` → *Upload bundle*: pick a folder or `.tgz`,
+- **Browser upload.** `/artifacts` → *Upload*: pick a folder or `.tgz`,
   hashes computed client-side, one diff against the store namespace, one
   `commit_batch` (create/set/delete). `begin_upload {namespace}` records the
   grant's scope — the store's `Commit` is canister-wide, so `end_upload
@@ -436,7 +436,7 @@ resolve to Latest).
 ### Releases: `casals upgrade` (issue #52)
 
 The sheet builds the orchestra once; a new build afterwards is an operation,
-not a re-apply. Build (or upload from `/files`), then
+not a re-apply. Build (or upload from `/artifacts`), then
 `casals upgrade <sheet> --wasm <family>[@<version>]` / `--content <namespace>`
 (repeatable; `--stand`/`--section` narrow the targets):
 
