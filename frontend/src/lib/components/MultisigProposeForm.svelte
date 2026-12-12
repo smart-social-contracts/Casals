@@ -34,6 +34,9 @@
   }: Props = $props();
 
   let open = $state(false);
+  // The fields show once the canister list is in: resetting them later would wipe what was typed meanwhile.
+  let preparing = $state(false);
+  let openToken = 0;
   let actionType = $state<MultisigActionType>('SetCanisterControllers');
   let busy = $state(false);
   let error = $state('');
@@ -397,9 +400,13 @@
   async function toggle() {
     if (busy) return;
     open = !open;
+    const token = ++openToken;
     if (open) {
+      preparing = true;
       await ensureTree();
+      if (token !== openToken) return;
       resetFields();
+      preparing = false;
       await loadLiveControllers();
     } else {
       clearControllerFetchState();
@@ -475,7 +482,11 @@
     {open ? 'Cancel' : 'Propose'}
   </button>
 
-  {#if open}
+  {#if open && preparing}
+    <p class="absolute right-0 top-full z-20 mt-2 w-[min(100vw-2rem,22rem)] rounded-lg border border-[var(--color-border-primary)] bg-white p-3 shadow-lg text-sm text-primary-400">
+      Loading…
+    </p>
+  {:else if open}
     <form
       class="absolute right-0 top-full z-20 mt-2 w-[min(100vw-2rem,22rem)] rounded-lg border border-[var(--color-border-primary)] bg-white p-3 shadow-lg space-y-2"
       onsubmit={submit}

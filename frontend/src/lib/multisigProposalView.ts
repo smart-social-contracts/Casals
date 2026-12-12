@@ -47,6 +47,18 @@ export function committeePagePath(canisterId?: string): string {
   return cid ? `/multisig?id=${encodeURIComponent(cid)}` : '/multisig';
 }
 
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** The committee keeps its proposals and events from this caller (not a signer or controller). */
+export function isRestrictedRead(e: unknown): boolean {
+  return /unauthorized: proposals and events are readable by/i.test(errorText(e));
+}
+
+/** The conductor refused an anonymous read: the visitor has to sign in first. */
+export function isSignInRequired(e: unknown): boolean {
+  return /unauthorized: sign in first/i.test(errorText(e));
+}
+
 export function proposalStatusClass(status: string): string {
   if (status === 'executed') return 'text-emerald-700 bg-emerald-50';
   if (status === 'pending' || status === 'executing') return 'text-amber-800 bg-amber-50';

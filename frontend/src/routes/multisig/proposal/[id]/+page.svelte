@@ -20,6 +20,8 @@
     actionKind,
     committeePagePath,
     eventsForProposal,
+    isRestrictedRead,
+    isSignInRequired,
     proposalStatusClass,
   } from '$lib/multisigProposalView';
   import { resolveMultisigCanisterId } from '$lib/resolveMultisigId';
@@ -30,6 +32,8 @@
   let error = $state('');
   let missing = $state(false);
   let noCommittee = $state(false);
+  let signInRequired = $state(false);
+  let restricted = $state(false);
   let signers = $state<string[]>([]);
   let threshold = $state(0);
   let proposal = $state<MultisigProposal | null>(null);
@@ -73,6 +77,8 @@
     error = '';
     missing = false;
     noCommittee = false;
+    signInRequired = false;
+    restricted = false;
     proposal = null;
     try {
       if (!/^\d+$/.test(proposalParam)) {
@@ -103,7 +109,9 @@
       proposal = row;
     } catch (e: unknown) {
       if (token !== loadToken) return;
-      error = e instanceof Error ? e.message : String(e);
+      if (isRestrictedRead(e)) restricted = true;
+      else if (isSignInRequired(e)) signInRequired = true;
+      else error = e instanceof Error ? e.message : String(e);
     } finally {
       if (token === loadToken) loading = false;
     }
@@ -111,6 +119,7 @@
 
   let loadToken = 0;
   $effect(() => {
+    void $principal; // the answer depends on who asks, so signing in or out reloads
     const proposalParam = $page.params.id ?? '';
     const canisterParam = $page.url.searchParams.get('id') ?? '';
     const token = ++loadToken;
@@ -201,6 +210,13 @@
     <p class="text-sm text-primary-400">Loading…</p>
   {:else if noCommittee}
     <p class="text-sm text-primary-600">This orchestra has no platform committee.</p>
+  {:else if signInRequired}
+    <p class="text-sm text-primary-600">Sign in to see this proposal.</p>
+  {:else if restricted}
+    <p class="text-sm text-primary-600">
+      Proposals are private: only the committee's signers and controllers can read them.
+      <a href={backHref} class="underline">Back to the committee</a>
+    </p>
   {:else if error}
     <p class="text-sm text-red-700">{error}</p>
   {:else if missing || !proposal}

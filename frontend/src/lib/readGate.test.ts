@@ -30,6 +30,13 @@ describe('readGate', () => {
   it('leaves the Baton and Multisig consoles to their own sign-in', () => {
     assert.equal(readGate({ ...base, path: '/multisig' }), 'open');
     assert.equal(readGate({ ...base, path: '/baton/proposal/x' }), 'open');
+    assert.equal(readGate({ ...base, path: '/multisig', publicRead: null }), 'open');
+  });
+
+  it('holds those consoles until the stored session is restored', () => {
+    assert.equal(readGate({ ...base, path: '/multisig', authReady: false }), 'loading');
+    assert.equal(readGate({ ...base, path: '/multisig/proposal/3', authReady: false }), 'loading');
+    assert.equal(readGate({ ...base, path: '/baton', authReady: false }), 'loading');
   });
 });
 

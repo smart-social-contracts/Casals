@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
   import { get } from 'svelte/store';
@@ -13,7 +12,7 @@
     type MultisigEvent,
     type MultisigProposal,
   } from '$lib/multisigClient';
-  import { proposalPagePath, proposalStatusClass } from '$lib/multisigProposalView';
+  import { isSignInRequired, proposalPagePath, proposalStatusClass } from '$lib/multisigProposalView';
   import { identity, isAuthenticated, principal, loginInternetIdentity } from '$lib/auth';
   import { toasts } from '$lib/stores/toast';
   import MultisigProposeForm from '$lib/components/MultisigProposeForm.svelte';
@@ -25,6 +24,8 @@
   let loading = $state(true);
   let error = $state('');
   let noCommittee = $state(false);
+  let signInRequired = $state(false);
+  let restricted = $state(false);
   let signers = $state<string[]>([]);
   let threshold = $state(0);
   let proposals = $state<MultisigProposal[]>([]);
@@ -60,26 +61,37 @@
     return best?.detail ?? '';
   }
 
-  async function load() {
+  let loadToken = 0;
+
+  async function load(query: string = committeeQuery) {
+    const token = ++loadToken;
     loading = true;
     error = '';
     noCommittee = false;
+    signInRequired = false;
     try {
-      const id = await resolveMultisigCanisterId($page.url.searchParams.get('id'));
+      const id = await resolveMultisigCanisterId(query);
+      if (token !== loadToken) return;
       canisterId = id;
       if (!id) {
         noCommittee = true;
         return;
       }
       const snap = await multisigLoadSnapshot(id);
+      if (token !== loadToken) return;
       signers = snap.signers.signers;
       threshold = snap.signers.threshold;
       proposals = snap.proposals;
       events = snap.events;
+      restricted = snap.restricted;
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : String(e);
+      if (token !== loadToken) return;
+      if (isSignInRequired(e)) {
+        canisterId = '';
+        signInRequired = true;
+      } else error = e instanceof Error ? e.message : String(e);
     } finally {
-      loading = false;
+      if (token === loadToken) loading = false;
     }
   }
 
@@ -119,17 +131,10 @@
     return p.approvals.includes($principal);
   }
 
-  onMount(() => {
-    void load();
-  });
-
-  let loadedQuery = $state('');
+  // What the committee answers depends on who asks, so signing in or out reloads.
   $effect(() => {
-    const q = $page.url.searchParams.get('id') ?? '';
-    if (q !== loadedQuery) {
-      loadedQuery = q;
-      void load();
-    }
+    void $principal;
+    void load(committeeQuery);
   });
 </script>
 
@@ -145,7 +150,7 @@
         On-chain multisig acting as IC controller for structural platform actions (controllers, destroy, Baton admin).
         Separate from <a href="/commanders" class="underline">operator access</a> on Casals.
       </p>
-      {#if !loading && !error}
+      {#if !loading && !error && !noCommittee && !signInRequired}
         <p class="text-xs text-primary-600 border border-primary-100 bg-primary-50 rounded-lg px-3 py-2">
           {#if $isAuthenticated}
             <span class="font-medium">Your status:</span> {signerStatus}
@@ -154,7 +159,7 @@
           {/if}
         </p>
       {/if}
-      {#if !loading && !error}
+      {#if !loading && !error && !noCommittee && !signInRequired}
         <p class="text-sm text-primary-500">
           {threshold}-of-{signers.length} threshold
           {#if pending.length}
@@ -196,6 +201,8 @@
         controllers of the canisters it should guard — the <span class="font-mono">governed</span> e2e orchestra is the template.
       </p>
     </div>
+  {:else if signInRequired}
+    <p class="text-sm text-primary-600">Sign in to see this orchestra's platform committee.</p>
   {:else if error}
     <p class="text-sm text-red-700">{error}</p>
   {:else}
@@ -221,87 +228,95 @@
       </section>
     {/if}
 
-    <section class="space-y-3">
-      <div class="flex items-center justify-between gap-2">
-        <h2 class="text-sm font-medium text-primary-900">Pending</h2>
-        {#if isSigner}
-          <MultisigProposeForm
-            {canisterId}
-            compact
-            onsuccess={async (proposalId) => {
-              toasts.success('Proposal submitted');
-              await goto(proposalPagePath(proposalId, committeeQuery));
-            }}
-          />
-        {/if}
-      </div>
-
-      {#if pending.length === 0}
-        <p class="text-sm text-primary-400">No pending proposals.</p>
-      {:else}
-        <ul class="space-y-2">
-          {#each pending as p (p.id.toString())}
-            {@const pid = p.id.toString()}
-            <li class="rounded-lg border border-[var(--color-border-primary)] bg-white p-3 space-y-2">
-              <div class="flex flex-wrap items-start justify-between gap-2">
-                <a href={proposalPagePath(p.id, committeeQuery)} class="min-w-0 group">
-                  <p class="text-sm font-medium text-primary-800 group-hover:underline">{actionSummary(p.action)}</p>
-                  <p class="text-xs text-primary-400 mt-0.5">
-                    #{p.id.toString()} · {p.approvals.length}/{threshold} · expires {fmtNs(p.expires_at)}
-                  </p>
-                </a>
-                {#if isSigner}
-                  <div class="flex gap-2 shrink-0">
-                    <button
-                      class="btn-primary btn-sm"
-                      type="button"
-                      disabled={busyProposal === pid || alreadyApproved(p)}
-                      onclick={() => approve(p.id)}
-                    >
-                      {alreadyApproved(p) ? 'Approved' : 'Approve'}
-                    </button>
-                    <button
-                      class="btn-ghost btn-sm"
-                      type="button"
-                      disabled={busyProposal === pid}
-                      onclick={() => reject(p.id)}
-                    >
-                      Reject
-                    </button>
-                  </div>
-                {/if}
-              </div>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </section>
-
-    {#if history.length}
+    {#if restricted}
       <section class="space-y-2">
-        <h2 class="text-sm font-medium text-primary-900">History</h2>
-        <ul class="divide-y divide-[var(--color-border-primary)] rounded-lg border border-[var(--color-border-primary)] bg-white">
-          {#each history as p (p.id.toString())}
-            <li>
-              <a href={proposalPagePath(p.id, committeeQuery)} class="block px-3 py-2 hover:bg-primary-50">
-              <div class="flex flex-wrap items-center gap-2 text-sm">
-                <span class="text-xs font-mono text-primary-400">#{p.id.toString()}</span>
-                <span class="text-xs px-1.5 py-0.5 rounded {proposalStatusClass(p.status)}">{p.status}</span>
-                <span class="text-primary-700 truncate min-w-0 flex-1">{actionSummary(p.action)}</span>
-                <span class="text-xs text-primary-400 shrink-0">{fmtNs(p.created_at)}</span>
-              </div>
-              {#if p.status === 'failed'}
-                {@const detail = failureDetail(p)}
-                {#if detail}
-                  <p class="text-xs text-red-600 mt-1">{detail}</p>
-                {/if}
-              {/if}
-              </a>
-            </li>
-          {/each}
-        </ul>
+        <h2 class="text-sm font-medium text-primary-900">Proposals</h2>
+        <p class="text-sm text-primary-500">Proposals are private: only the committee's signers and controllers can read them.</p>
       </section>
+    {:else}
+      <section class="space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-sm font-medium text-primary-900">Pending</h2>
+          {#if isSigner}
+            <MultisigProposeForm
+              {canisterId}
+              compact
+              onsuccess={async (proposalId) => {
+                toasts.success('Proposal submitted');
+                await goto(proposalPagePath(proposalId, committeeQuery));
+              }}
+            />
+          {/if}
+        </div>
+
+        {#if pending.length === 0}
+          <p class="text-sm text-primary-400">No pending proposals.</p>
+        {:else}
+          <ul class="space-y-2">
+            {#each pending as p (p.id.toString())}
+              {@const pid = p.id.toString()}
+              <li class="rounded-lg border border-[var(--color-border-primary)] bg-white p-3 space-y-2">
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <a href={proposalPagePath(p.id, committeeQuery)} class="min-w-0 group">
+                    <p class="text-sm font-medium text-primary-800 group-hover:underline">{actionSummary(p.action)}</p>
+                    <p class="text-xs text-primary-400 mt-0.5">
+                      #{p.id.toString()} · {p.approvals.length}/{threshold} · expires {fmtNs(p.expires_at)}
+                    </p>
+                  </a>
+                  {#if isSigner}
+                    <div class="flex gap-2 shrink-0">
+                      <button
+                        class="btn-primary btn-sm"
+                        type="button"
+                        disabled={busyProposal === pid || alreadyApproved(p)}
+                        onclick={() => approve(p.id)}
+                      >
+                        {alreadyApproved(p) ? 'Approved' : 'Approve'}
+                      </button>
+                      <button
+                        class="btn-ghost btn-sm"
+                        type="button"
+                        disabled={busyProposal === pid}
+                        onclick={() => reject(p.id)}
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  {/if}
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+
+      {#if history.length}
+        <section class="space-y-2">
+          <h2 class="text-sm font-medium text-primary-900">History</h2>
+          <ul class="divide-y divide-[var(--color-border-primary)] rounded-lg border border-[var(--color-border-primary)] bg-white">
+            {#each history as p (p.id.toString())}
+              <li>
+                <a href={proposalPagePath(p.id, committeeQuery)} class="block px-3 py-2 hover:bg-primary-50">
+                <div class="flex flex-wrap items-center gap-2 text-sm">
+                  <span class="text-xs font-mono text-primary-400">#{p.id.toString()}</span>
+                  <span class="text-xs px-1.5 py-0.5 rounded {proposalStatusClass(p.status)}">{p.status}</span>
+                  <span class="text-primary-700 truncate min-w-0 flex-1">{actionSummary(p.action)}</span>
+                  <span class="text-xs text-primary-400 shrink-0">{fmtNs(p.created_at)}</span>
+                </div>
+                {#if p.status === 'failed'}
+                  {@const detail = failureDetail(p)}
+                  {#if detail}
+                    <p class="text-xs text-red-600 mt-1">{detail}</p>
+                  {/if}
+                {/if}
+                </a>
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
     {/if}
+
     <GovernanceReferenceList
       title="Supported proposal types"
       intro="Actions the platform committee multisig can execute on-chain when quorum is met."
