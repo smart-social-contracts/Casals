@@ -3,7 +3,6 @@
   import { goto } from '$app/navigation';
   import {
     loadView,
-    orchestraExport,
     orchestraEvents,
     wasmList,
     cyclesGet,
@@ -35,10 +34,11 @@
   } from '$lib/api';
   import type {
     OrchestraView, SectionView, StandView, CanisterRow, OrchestraEvent,
-    CanisterLogRecord, Wasm, CanisterCycles, ExportDoc, CanisterSnapshots, SnapshotRow,
+    CanisterLogRecord, Wasm, CanisterCycles, CanisterSnapshots, SnapshotRow,
   } from '$lib/api';
   import { formatBytes } from '$lib/wasmStorePath';
-  import { installArgPayload, sheetInstallArgFor } from '$lib/installArg';
+  import { deploymentPath, newDeploymentPath } from '$lib/deployment';
+  import { onDeployment } from '$lib/deploymentNews';
   import { batonConsoleUrl, batonIdInStand, governanceConsoleUrl } from '$lib/orchestrationNav';
   import { browserTreeStorage, orchestraOpenPlan, readCachedTree, writeCachedTree } from '$lib/treeCache';
   import { isAuthenticated, isController, principal } from '$lib/auth';
@@ -85,8 +85,6 @@
   let loading = $state(true);
   let error = $state('');
   let catalog = $state<Wasm[]>([]);
-  /** The orchestra as an `orchestra_up` document — the source of each canister's install_arg. */
-  let exported = $state<ExportDoc | null>(null);
   let bundleTarget = $state<CanisterRow | null>(null);
   const orchestraName = $derived(tree?.orchestra.name ?? '');
 
@@ -236,10 +234,9 @@
       error = '';
     }
     try {
-      [tree, catalog, exported] = await Promise.all([
+      [tree, catalog] = await Promise.all([
         loadView(),
         wasmList().catch(() => [] as Wasm[]),
-        orchestraExport().catch(() => null),
       ]);
       writeCachedTree(backendCanisterId(), tree, browserTreeStorage());
       void loadCycles();
@@ -277,6 +274,12 @@
       void load();
     }
   });
+
+  onMount(() => onDeployment((cid) => {
+    void load({ background: true });
+    const row = tree?.orchestra.canisters.find((c) => c.canister_id === cid);
+    if (row && expandedCanisters[cid]) void loadCanisterDetails(cid, row.name);
+  }));
 
   function balanceLabel(row: CanisterCycles | undefined): { text: string; low: boolean | null } {
     const low = row ? cyclesIsLow(row.cycles, row.min) : null;
@@ -614,47 +617,9 @@
     });
   }
 
+  /** A deployment is reviewed and followed in a tab of its own, under an address that can be shared. */
   function openUpgradeCanister(canister: CanisterRow) {
-    const home = tree?.sections.flatMap((sec) => sec.stands).find((st) => st.name === canister.stand);
-    const batonId = batonIdInStand(home);
-    if (batonId) return goto(batonConsoleUrl(batonId));
-    const family = familyOf(canister.wasm);
-    openModal({
-      title: 'Deploy canister',
-      description: `Deploy canister "${canister.name}"${family ? ` · family ${family}` : ''}`,
-      fields: [
-        wasmField(family, canister.wasm),
-        {
-          name: 'reinstall',
-          type: 'checkbox',
-          label: 'Reinstall (wipes canister state — data will be lost)',
-          value: false,
-          help: 'Reinstall erases canister state and runs init again with the argument below.',
-        },
-        {
-          name: 'install_arg',
-          type: 'textarea',
-          label: 'Init argument',
-          value: sheetInstallArgFor(exported, canister.name),
-          rows: 4,
-          showWhen: 'reinstall',
-          help: 'The current Candid argument. Edit it to pass a different one; blank keeps it.',
-        },
-      ],
-      submitLabel: 'Deploy',
-      onsubmit: async (v) => {
-        const reinstall = Boolean(v.reinstall);
-        const arg = reinstall ? installArgPayload(String(v.install_arg ?? '')) : undefined;
-        if (arg !== undefined && arg !== sheetInstallArgFor(exported, canister.name)) {
-          await canisterSet({ canister: canister.name, install_arg: arg });
-        }
-        try {
-          return await canisterUpgrade({ canister: canister.name, wasm: text(v.wasm), reinstall });
-        } finally {
-          if (expandedCanisters[canister.canister_id]) void loadCanisterDetails(canister.canister_id, canister.name);
-        }
-      },
-    });
+    window.open(newDeploymentPath(canister.name), '_blank');
   }
 </script>
 
@@ -793,7 +758,7 @@
               Open
             </a>
           {/if}
-          <button class="btn-secondary btn-sm" disabled={!actions.deploy} title={selectedRows.length > 1 ? 'Deploy acts on one canister at a time' : 'Deploy (upgrade WASM)'} onclick={() => single && openUpgradeCanister(single.canister)}>
+          <button class="btn-secondary btn-sm" disabled={!actions.deploy} title={selectedRows.length > 1 ? 'Deploy acts on one canister at a time' : 'Deploy another version (opens a new tab)'} onclick={() => single && openUpgradeCanister(single.canister)}>
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5"/></svg>
             Deploy
           </button>
@@ -1122,7 +1087,8 @@
               {#each canisterEvents[canister.canister_id] as e (e.idx)}
                 <li class="text-xs flex items-start gap-2">
                   <span class="badge {evBadge(e.type)} shrink-0">{e.type}</span>
-                  <span class="text-primary-600 break-words min-w-0">{evSummary(e)}</span>
+                  <span class="text-primary-600 break-words min-w-0">{evSummary(e)}{#if e.payload?.deployment}
+                      <a class="ml-1 underline hover:text-primary-900" href={deploymentPath(e.payload.deployment)} target="_blank">deployment {e.payload.deployment}</a>{/if}</span>
                 </li>
               {/each}
             </ul>

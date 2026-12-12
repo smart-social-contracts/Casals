@@ -310,6 +310,35 @@ export const canisterSet = (args: { canister: string; name?: string; stand?: str
   update<{ canister_id: string }>('canister_set', args);
 export const canisterUpgrade = (args: ({ canister: string } | { stand: string }) & { wasm: string; reinstall?: boolean }) =>
   update<{ upgraded: string[]; wasm_hash: string }>('canister_upgrade', args);
+export type DeploymentStep = 'queued' | 'snapshot' | 'install' | 'check' | 'restore' | 'undo' | 'done' | 'failed' | 'undone';
+/** One canister moved to another WASM. The conductor does the work on its own; `log` is `[step, when it began]`. */
+export interface Deployment {
+  id: number;
+  /** The canister's current name, or the one it had if the orchestra no longer holds it. */
+  canister: string;
+  canister_id: string;
+  stand: string;
+  section: string;
+  wasm: string;
+  wasm_hash: string;
+  previous: string;
+  previous_hash: string;
+  mode: 'upgrade' | 'keep' | 'reinstall';
+  caller: string;
+  undone_by: string;
+  step: DeploymentStep;
+  log: [DeploymentStep, number][];
+  error: string;
+  /** After a failure: the previous version was put back. */
+  restored: boolean;
+  undoable: boolean;
+  /** The conductor's clock, in seconds, when it answered. */
+  now: number;
+}
+export const deploymentStart = (args: { canister: string; wasm: string; reinstall?: boolean }) =>
+  update<{ id: number; canister_id: string }>('deployment_start', args);
+export const deploymentUndo = (canister: string, id: number) => update<{ id: number }>('deployment_undo', { canister, id });
+export const deploymentGet = (id: number) => query<Deployment>('deployment_get', { id });
 export const canisterControllers = (canister: string, controllers: string[]) =>
   update('canister_controllers', { canister, controllers });
 export const canisterStart = (canister: string) => update('canister_start', { canister });

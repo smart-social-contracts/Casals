@@ -175,6 +175,25 @@ class Event(Entity):
     ts = Integer(default=0)
 
 
+class Deployment(Entity):
+    """One canister moved to another WASM (src/deployments.py); its id is what a link to it carries."""
+    canister = String()  # its name then; canister_id is what identifies it
+    canister_id = String()
+    wasm = String()
+    wasm_hash = String()
+    previous = String(default="")
+    previous_hash = String(default="")
+    mode = String(default="upgrade")
+    caller = String(default="")
+    undone_by = String(default="")
+    step = String(default="queued")
+    log = Json([])  # [[step, when it began]]
+    snapshot = String(default="")
+    error = String(default="")
+    restored = Boolean(default=False)  # after a failure: the previous version was put back
+    active = String(default=None, indexed=True)  # "yes" while there is work left, so a restart finds it
+
+
 def orchestra():
     return Orchestra["orchestra"] or Orchestra(key="orchestra")
 

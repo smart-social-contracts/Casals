@@ -14,6 +14,7 @@ import rounds  # noqa: E402
 import batons  # noqa: E402
 import canisters  # noqa: E402
 import content  # noqa: E402
+import deployments  # noqa: E402
 import grants  # noqa: E402
 import orchestra  # noqa: E402
 import snapshots  # noqa: E402
@@ -43,7 +44,7 @@ class HttpResponse(Record):
 
 
 def start():
-    rounds.resume(content.deploy_round, orchestra.reindex, stands.build, up.build_all)
+    rounds.resume(content.deploy_round, deployments.advance, orchestra.reindex, stands.build, up.build_all)
     chain.set_timer(0, cycles.refresh_subnets)
 
 
@@ -147,6 +148,12 @@ def cycles_refresh(args: text) -> Async[text]: return (yield from dispatch(cycle
 def cycles_send(args: text) -> Async[text]: return (yield from dispatch(cycles.cycles_send, args))
 @update
 def cycles_top_up(args: text) -> Async[text]: return (yield from dispatch(cycles.cycles_top_up, args))
+@query
+def deployment_get(args: text) -> text: return run(dispatch(deployments.deployment_get, args))
+@update
+def deployment_start(args: text) -> Async[text]: return (yield from dispatch(deployments.deployment_start, args))
+@update
+def deployment_undo(args: text) -> Async[text]: return (yield from dispatch(deployments.deployment_undo, args))
 @update
 def grant_claim(args: text) -> Async[text]: return (yield from dispatch(grants.grant_claim, args))
 @query
