@@ -12,10 +12,13 @@ CREATE_CYCLES = 2_000_000_000_000  # the default deposit; a policy's "create" ov
 SETTABLE = {"public", "files", "content", "install_arg", "config", "policy", "tags"}
 
 
-def install(c, w, mode):
+def install(c, w, mode, installed=None):
+    """`installed` is called once the code is in, before it is checked."""
     wasm = yield from store.read(orchestra().store_id, w.path)
     arg = resolve(c.install_arg, c.stand, c.canister_id) or ("(null)" if c.kind == "frontend" else "()")
     yield from chain.install(c.canister_id, wasm, w.sha256, arg, mode)
+    if installed:
+        installed()
     actual = (yield from chain.status(c.canister_id))["module_hash"]
     if actual != w.sha256:
         raise Exception(f"{c.name}: module hash {actual or 'none'}, expected {w.sha256}")
@@ -174,11 +177,15 @@ def canister_set(principal, args):
     return {"canister_id": c.canister_id}
 
 
+def install_mode(w, args):
+    return "reinstall" if args.get("reinstall") else "keep" if w.memory_keep == "true" else "upgrade"
+
+
 @op("canister.deploy", at=("canister", "stand"))
 def canister_upgrade(principal, args):
     w = find(Wasm, args["wasm"])
     targets = [find(Canister, args["canister"])] if "canister" in args else find(Stand, args["stand"]).canisters
-    mode = "reinstall" if args.get("reinstall") else "keep" if w.memory_keep == "true" else "upgrade"
+    mode = install_mode(w, args)
     taken = []
     for c in targets:
         taken.append((c, c.wasm, c.wasm_hash, (yield from chain.snapshot(c.canister_id, "take"))))

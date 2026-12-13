@@ -7,6 +7,7 @@
   import { backendCanisterId, initLocalNetworkHints, orchestraGet } from '$lib/api';
   import { readGate } from '$lib/readGate';
   import { toasts } from '$lib/stores/toast';
+  import { pageTitle } from '$lib/stores/pageTitle';
   import Toast from '$lib/components/Toast.svelte';
   import AccessDeniedModal from '$lib/components/AccessDeniedModal.svelte';
   import BuildFooter from '$lib/components/BuildFooter.svelte';
@@ -98,7 +99,7 @@
 </script>
 
 <svelte:head>
-  <title>Casals{orchestraName ? ` · ${orchestraName}` : ''}</title>
+  <title>{$pageTitle ? `${$pageTitle} · ` : ''}Casals{orchestraName ? ` · ${orchestraName}` : ''}</title>
 </svelte:head>
 
 {#snippet sidebarNav()}

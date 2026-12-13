@@ -142,6 +142,9 @@ service : {
   "cycles_refresh" : (text) -> (text);
   "cycles_send" : (text) -> (text);
   "cycles_top_up" : (text) -> (text);
+  "deployment_get" : (text) -> (text) query;
+  "deployment_start" : (text) -> (text);
+  "deployment_undo" : (text) -> (text);
   "grant_claim" : (text) -> (text);
   "grant_list" : (text) -> (text) query;
   "grant_remove" : (text) -> (text);
