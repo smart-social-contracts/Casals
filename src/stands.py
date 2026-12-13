@@ -4,6 +4,7 @@ from auth import find
 from canisters import destroy, hand_off, provision, require_control
 from content import sync
 from grants import rescope, upsert
+from locks import check_free
 from model import Canister, Event, Grant, Section, Stand, matching, rename, resolve, set_build
 from op import op
 from rounds import schedule, step
@@ -64,7 +65,13 @@ def build(name):
     return True
 
 
+def check_stand(stand):
+    for c in stand.canisters:
+        check_free(c)
+
+
 def forget(stand):
+    check_stand(stand)
     progress.clear(stand.name)
     for g in matching(Grant, "scope", f"stand:{stand.name}"):
         g.delete()
@@ -161,6 +168,7 @@ def stand_delete(principal, args):
 @op("stand.delete", at="stand")
 def stand_destroy(principal, args):
     stand, swept = find(Stand, args["stand"]), 0
+    check_stand(stand)
     yield from require_control(stand.canisters)
     for c in list(stand.canisters):
         swept += yield from destroy(c)

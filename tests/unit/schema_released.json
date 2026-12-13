@@ -1,4 +1,15 @@
 {
+ "AssetProps": {
+  "fields": {
+   "props": {
+    "default": "{}",
+    "kind": "property",
+    "type": "Json"
+   }
+  },
+  "relationships": {},
+  "version": 1
+ },
  "Canister": {
   "fields": {
    "adopted": {
@@ -232,6 +243,11 @@
     "kind": "property",
     "type": "Json"
    },
+   "monitor_read_key": {
+    "default": "",
+    "kind": "property",
+    "type": "String"
+   },
    "multisig_id": {
     "default": "",
     "kind": "property",
@@ -274,6 +290,11 @@
    },
    "subnets_at": {
     "default": 0,
+    "kind": "property",
+    "type": "Integer"
+   },
+   "up_cursor": {
+    "default": 1,
     "kind": "property",
     "type": "Integer"
    },
@@ -367,12 +388,18 @@
     "kind": "property",
     "type": "String"
    },
+   "state": {
+    "has_default": false,
+    "kind": "property",
+    "type": "String"
+   },
    "subnet": {
     "default": "",
     "kind": "property",
     "type": "String"
    }
   },
+  "has_migrate": true,
   "relationships": {
    "canisters": {
     "inverse": "stand",

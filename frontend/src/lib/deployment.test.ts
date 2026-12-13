@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changeOf, isFinished, newDeploymentPath, timeline, touchedCanister, versionLabel } from './deployment.ts';
+import { changeOf, isFinished, newDeploymentPath, timeline, triedInstall, versionLabel } from './deployment.ts';
 import type { Deployment, DeploymentStep } from './api';
 
 const at = (steps: string, more: Partial<Deployment> = {}) => {
   const log = steps.split(' ').map((s, i) => [s as DeploymentStep, 100 + i * 10] as [DeploymentStep, number]);
-  return { log, step: log[log.length - 1][0], now: 100 + log.length * 10 - 4, restored: false, ...more };
+  return { log, step: log[log.length - 1][0], now: 100 + log.length * 10 - 4, restored: false, untouched: false, ...more };
 };
 const shown = (d: ReturnType<typeof at>) => timeline(d).map((r) => `${r.step}:${r.state}:${r.seconds}`);
 
@@ -23,9 +23,11 @@ test('a finished deployment has no step left over', () => {
 test('a failure marks the step that failed and whether the old version came back', () => {
   assert.deepEqual(shown(at('queued snapshot install restore failed', { restored: true })).slice(2), ['install:failed:10', 'restore:done:10']);
   assert.deepEqual(shown(at('queued snapshot install restore failed')).slice(2), ['install:failed:10', 'restore:failed:10']);
+  assert.deepEqual(shown(at('queued snapshot install restore failed', { untouched: true })).slice(2), ['install:failed:10', 'restore:done:10']);
+  assert.deepEqual(shown(at('queued snapshot install restore restore failed', { restored: true })).slice(3), ['restore:failed:10', 'restore:done:10']);
   assert.deepEqual(shown(at('queued snapshot install restore')).slice(2), ['install:failed:10', 'restore:active:6']);
   assert.deepEqual(shown(at('queued snapshot failed')), ['queued:done:10', 'snapshot:failed:10']);
-  assert.ok(touchedCanister(at('queued snapshot install restore failed')) && !touchedCanister(at('queued snapshot failed')));
+  assert.ok(triedInstall(at('queued snapshot install restore failed')) && !triedInstall(at('queued snapshot failed')));
 });
 
 test('an undo is part of the same record', () => {

@@ -1,11 +1,13 @@
 import json
 
 import chain
+import locks
 import snapshots
 import store
 from auth import Unauthorized, find, holds
+from content import check_page
 import sweeper
-from model import Canister, Event, Stand, Wasm, each, orchestra, rename, resolve
+from model import Canister, Event, Stand, Wasm, each, first, orchestra, rename, resolve
 from op import op
 
 CREATE_CYCLES = 2_000_000_000_000  # the default deposit; a policy's "create" overrides it (create_deposit)
@@ -23,6 +25,13 @@ def install(c, w, mode, installed=None):
     if actual != w.sha256:
         raise Exception(f"{c.name}: module hash {actual or 'none'}, expected {w.sha256}")
     c.wasm, c.wasm_hash = w.key, actual
+
+
+def record_running(c, module_hash):
+    """Make the canister's row say what runs, when something other than an install changed it."""
+    if module_hash and module_hash != c.wasm_hash:
+        w = first(Wasm, "sha256", module_hash)
+        c.wasm, c.wasm_hash = w.key if w else c.wasm, module_hash
 
 
 def viewers():
@@ -62,13 +71,22 @@ def create_deposit(c):
     return CREATE_CYCLES
 
 
+def check_deposit(amount):
+    """A policy may ask for more than the default, but not for the orchestra's reserve: whoever may edit one stand
+    could otherwise spend it."""
+    o = orchestra()
+    if amount > max(CREATE_CYCLES, chain.balance() - o.reserve):
+        raise ValueError(f"a deposit of {amount} cycles is more than the treasury can spend above its reserve")
+    return amount
+
+
 def provision(c):
     o = orchestra()
     if not c.canister_id:
         subnet = c.stand.subnet or c.stand.section.subnet
         if o.subnets and subnet not in o.subnets:
             raise ValueError(f"subnet '{subnet}' is not in the whitelist")
-        c.canister_id = yield from chain.create([chain.self_id()], create_deposit(c), subnet)
+        c.canister_id = yield from chain.create([chain.self_id()], check_deposit(create_deposit(c)), subnet)
     yield from install(c, find(Wasm, c.wasm), "reinstall" if c.wasm_hash else "install")
     yield from chain.update_settings(c.canister_id, viewers=viewers(), log_viewers=log_viewers())
     c.status = "installed"
@@ -119,6 +137,7 @@ def require_control(cs):
 
 
 def destroy(c):
+    locks.check_free(c)
     cid = c.canister_id
     yield from chain.update_settings(cid, freezing=0)
     yield from chain.install_code(cid, sweeper.module())
@@ -156,6 +175,9 @@ def canister_create(principal, args):
 
 @op("canister.create", at="stand")
 def canister_register(principal, args):
+    known = first(Canister, "canister_id", args["canister_id"])
+    if known or args["canister_id"] == chain.self_id():  # or whoever may deploy on one stand could reach another's
+        raise ValueError(f"{args['canister_id']} is already in the orchestra" + (f" as '{known.name}'" if known else ""))
     c = new_canister(args, canister_id=args["canister_id"], kind=args.get("kind", "backend"),
                      adopted=True, status="ready")
     return {"canister_id": c.canister_id}
@@ -186,8 +208,32 @@ def canister_upgrade(principal, args):
     w = find(Wasm, args["wasm"])
     targets = [find(Canister, args["canister"])] if "canister" in args else find(Stand, args["stand"]).canisters
     mode = install_mode(w, args)
+    for c in targets:
+        check_page(c)
+        locks.check_free(c)
+    for c in targets:
+        locks.hold(c)
+    try:
+        yield from upgrade(principal, targets, w, mode)
+    finally:
+        for c in targets:
+            locks.release(c)
+    return {"upgraded": [c.name for c in targets], "wasm_hash": w.sha256,
+            "canister_id": targets[0].canister_id if "canister" in args else ""}
+
+
+def went_in(cid, before, target, mode):
+    """Whether a failed install changed the canister. The IC leaves it as it was when it refuses one, and loading the
+    snapshot then would throw away what the canister saved since. With the same code on both sides the hash cannot
+    tell, and only a reinstall can have lost anything."""
+    return mode == "reinstall" if before == target else (yield from chain.status(cid))["module_hash"] != before
+
+
+def upgrade(principal, targets, w, mode):
+    """All of `targets` on `w`, or none: a failure loads the snapshot of every one that had changed."""
     taken = []
     for c in targets:
+        record_running(c, (yield from chain.status(c.canister_id))["module_hash"])
         taken.append((c, c.wasm, c.wasm_hash, (yield from chain.snapshot(c.canister_id, "take"))))
     try:
         for c in targets:
@@ -197,15 +243,14 @@ def canister_upgrade(principal, args):
             Event(type="canister_upgrade_failed", caller=principal, canister_id=c.canister_id,
                   payload={"canister": c.name, "wasm": w.key, "error": str(e)[:1000]}, ts=chain.now())
         for c, wasm, wasm_hash, snap in taken:
-            yield from chain.snapshot(c.canister_id, "load", snap)
+            if (yield from went_in(c.canister_id, wasm_hash, w.sha256, mode)):
+                yield from chain.snapshot(c.canister_id, "load", snap)
             yield from chain.snapshot(c.canister_id, "delete", snap)
             c.wasm, c.wasm_hash = wasm, wasm_hash
         raise Exception(f"rolled back: {e}")
     for c, _, _, snap in taken:
         snapshots.taken(c, snap, f"before upgrading to {w.key}")
         yield from snapshots.keep_newest(c)
-    return {"upgraded": [c.name for c in targets], "wasm_hash": w.sha256,
-            "canister_id": targets[0].canister_id if "canister" in args else ""}
 
 
 @op("controller", at="canister")
@@ -213,6 +258,7 @@ def canister_controllers(principal, args):
     c, wanted = find(Canister, args["canister"]), args["controllers"]
     if not wanted or not (args.get("force") or {chain.self_id(), orchestra().multisig_id} & set(wanted)):
         raise ValueError("controllers must keep the conductor or the multisig (or pass force)")
+    locks.check_free(c)
     yield from chain.update_settings(c.canister_id, controllers=wanted)
     c.controllers = wanted
     return {"canister_id": c.canister_id}
@@ -237,6 +283,7 @@ def canister_stop(principal, args):
 @op("canister.lifecycle", at="canister")
 def canister_snapshot(principal, args):
     c = find(Canister, args["canister"])
+    locks.check_free(c)  # pruning could delete the snapshot a deployment goes back to
     snap = yield from chain.snapshot(c.canister_id, "take")
     c.snapshot = snap
     snapshots.taken(c, snap, "taken from Casals")
@@ -247,13 +294,16 @@ def canister_snapshot(principal, args):
 @op("canister.lifecycle", at="canister")
 def canister_restore(principal, args):
     c = find(Canister, args["canister"])
+    locks.check_free(c)
     yield from chain.snapshot(c.canister_id, "load", args.get("snapshot_id") or c.snapshot)
+    record_running(c, (yield from chain.status(c.canister_id))["module_hash"])
     return {"canister_id": c.canister_id}
 
 
 @op("canister.delete", at="canister")
 def canister_delete(principal, args):
     c = find(Canister, args["canister"])
+    locks.check_free(c)
     c.delete()
     return {"canister_id": c.canister_id}
 

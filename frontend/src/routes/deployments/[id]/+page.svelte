@@ -9,7 +9,7 @@
   import { canActOnCanister } from '$lib/commanderPermissions';
   import { buildPrincipalLabels, controllerLabel } from '$lib/controllerLabels';
   import { copyText } from '$lib/clipboard';
-  import { isFinished, newDeploymentPath, timeline, touchedCanister, versionLabel } from '$lib/deployment';
+  import { isFinished, newDeploymentPath, timeline, triedInstall, versionLabel } from '$lib/deployment';
   import { announceDeployment } from '$lib/deploymentNews';
   import { pageTitle } from '$lib/stores/pageTitle';
   import CopyButton from '$lib/components/CopyButton.svelte';
@@ -53,7 +53,7 @@
     snapshot: 'Take a snapshot of the canister',
     install: d?.mode === 'reinstall' ? `Erase the data and install ${to}` : `Install ${to}`,
     check: 'Check the code that runs',
-    restore: `Put ${from} back`,
+    restore: d?.untouched ? `Check that ${from} still runs` : `Put ${from} back`,
     undo: `Go back to ${from}`,
   });
 
@@ -163,7 +163,10 @@
       <div class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900" role="alert" data-testid="result">
         {#if d.restored}
           <p class="font-semibold">{to} could not be installed. {from} is running again.</p>
-        {:else if touchedCanister(d)}
+          <p class="mt-1">It is as it was when this deployment took its snapshot, at {time(d.log.find(([s]) => s === 'snapshot')?.[1] ?? d.log[0][1])}. Anything it saved after that is gone.</p>
+        {:else if d.untouched && triedInstall(d)}
+          <p class="font-semibold">{to} was refused. {from} kept running, and no data was lost.</p>
+        {:else if triedInstall(d)}
           <p class="font-semibold">{to} could not be installed, and {from} could not be put back. This canister needs attention now.</p>
           <p class="mt-1">Its snapshot is still listed under Snapshots in the canister's details on the Orchestra page.</p>
         {:else}

@@ -329,8 +329,10 @@ export interface Deployment {
   step: DeploymentStep;
   log: [DeploymentStep, number][];
   error: string;
-  /** After a failure: the previous version was put back. */
+  /** After a failure: the new code had gone in, so the snapshot was loaded. What was saved since it was taken is gone. */
   restored: boolean;
+  /** After a failure: nothing had been installed, so the canister never stopped running what it ran. */
+  untouched: boolean;
   undoable: boolean;
   /** The conductor's clock, in seconds, when it answered. */
   now: number;

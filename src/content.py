@@ -2,6 +2,7 @@ import hashlib
 import json
 
 import chain
+import locks
 import progress
 import store
 from auth import find, reader_scopes, readable
@@ -97,6 +98,12 @@ def record(name, remaining, error=""):
     return deploys[name]
 
 
+def check_page(c):
+    """Refused while a page deploy of `c` has rounds left: its files would go with a snapshot loaded after a failure."""
+    if deploys.get(c.name, {}).get("status") == "running":
+        raise ValueError(f"a content deploy of '{c.name}' is still running")
+
+
 def running():
     return [n for n, d in deploys.items() if d["status"] == "running"]
 
@@ -108,14 +115,28 @@ def deploy_round(name):
     return not remaining
 
 
+def may_write(c):
+    """Let the conductor write to a frontend it controls but did not install: whoever installs an asset canister gets
+    its Commit permission, so the conductor has none on its own page or on an adopted one."""
+    try:
+        yield from store.permit(c.canister_id, chain.self_id(), True)
+    except Exception:
+        pass  # not a controller; it may hold Commit all the same, and if not the first write says so
+
+
 @op("canister.deploy", at="canister")
 def content_deploy(principal, args):
     c = find(Canister, args["canister"])
     if deploys.get(c.name, {}).get("status") == "running":
         raise ValueError(f"a content deploy of '{c.name}' is already running")
+    locks.hold(c)
     namespace = args.get("namespace", c.content)
     bundles.pop((c.name, namespace), None)
-    remaining = yield from sync(c, args.get("bundle_sha256", ""), namespace)
+    try:
+        yield from may_write(c)
+        remaining = yield from sync(c, args.get("bundle_sha256", ""), namespace)
+    finally:
+        locks.release(c)
     c.content = namespace
     if remaining:
         schedule("content", c.name)

@@ -189,8 +189,10 @@ class Deployment(Entity):
     step = String(default="queued")
     log = Json([])  # [[step, when it began]]
     snapshot = String(default="")
+    resumed = Boolean(default=False)  # an install was begun, so a round that takes it up again must look first
     error = String(default="")
-    restored = Boolean(default=False)  # after a failure: the previous version was put back
+    restored = Boolean(default=False)  # after a failure: the snapshot was loaded, so the previous version runs again
+    untouched = Boolean(default=False)  # after a failure: nothing had been installed, so nothing was loaded either
     active = String(default=None, indexed=True)  # "yes" while there is work left, so a restart finds it
 
 
