@@ -42,13 +42,13 @@
   "registry": {
     "$comment": "the conductor, its store and its UI come from the Casals GitHub release; the hello-world canisters are the files committed at that tag",
     "wasms": [
-      { "family": "casals-backend", "version": "main", "source": "release:smart-social-contracts/Casals@{release}:casals_backend.wasm.gz" },
+      { "family": "casals-backend", "version": "main", "source": "release:smart-social-contracts/Casals@{release}:{asset:casals_backend.wasm.gz}" },
       { "family": "certified-assets", "version": "0.3.0", "source": "release:smart-social-contracts/Casals@{release}:certified-assets@0.3.0.wasm.gz" },
       { "family": "hello-world-basilisk", "version": "1.0.0", "source": "https://raw.githubusercontent.com/smart-social-contracts/Casals/{release}/seed/templates/hello-world-basilisk@1.0.0.wasm.gz" },
       { "family": "hello-world-frontend", "version": "1.0.0", "source": "https://raw.githubusercontent.com/smart-social-contracts/Casals/{release}/seed/templates/hello-world-frontend.wasm.gz" }
     ],
     "bundles": [
-      { "path": "frontend/casals-ui/main", "source": "release:smart-social-contracts/Casals@{release}:casals_frontend.tar.gz" }
+      { "path": "frontend/casals-ui/main", "source": "release:smart-social-contracts/Casals@{release}:{asset:casals_frontend.tar.gz}" }
     ]
   },
   "sections": [
