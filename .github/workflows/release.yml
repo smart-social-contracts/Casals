@@ -57,11 +57,7 @@ jobs:
           python -m basilisk casals_backend src/main.py
           python3 scripts/fix_asset_permission_did.py casals_backend.did
           gzip -kf .basilisk/casals_backend/casals_backend.wasm
-          # Consumers fetch casals_backend.wasm.gz. Keep the
-          # casals_conductor.* aliases for anyone still using that name.
           cp .basilisk/casals_backend/casals_backend.wasm.gz ./casals_backend.wasm.gz
-          cp .basilisk/casals_backend/casals_backend.wasm.gz ./casals_conductor.wasm.gz
-          cp casals_backend.did ./casals_conductor.did
 
       - name: Stage orchestration template WASMs
         run: |
@@ -88,23 +84,33 @@ jobs:
           PYTHONPATH=src python3 -m casals_cli.bundle dist -o casals_frontend.tar.gz --manifest casals_frontend.manifest.json
           echo "Frontend bundle: $(stat -c%s casals_frontend.tar.gz) bytes"
 
+      # So that a downloaded copy says which release it is: casals-backend-v0.7.3.wasm.gz. v0.7.2 and older
+      # keep the names they were published with; `casals init` knows both (casals_cli/init.py). The
+      # *@<version> templates already carry a version, their own.
+      - name: Put the release version in the asset names
+        run: |
+          for f in casals_backend.wasm.gz casals_backend.did casals_frontend.tar.gz casals_frontend.manifest.json; do
+            stem="${f%%.*}"
+            mv "$f" "${stem//_/-}-${GITHUB_REF_NAME}.${f#*.}"
+          done
+
       - name: Compute release asset checksums
         run: |
           echo "# SHA-256 checksums for release assets" > checksums.txt
-          for f in casals_backend.wasm.gz casals_backend.did \
-                   casals_conductor.wasm.gz casals_conductor.did \
-                   casals_frontend.tar.gz casals_frontend.manifest.json \
+          for f in "casals-backend-$GITHUB_REF_NAME.wasm.gz" "casals-backend-$GITHUB_REF_NAME.did" \
+                   "casals-frontend-$GITHUB_REF_NAME.tar.gz" "casals-frontend-$GITHUB_REF_NAME.manifest.json" \
                    certified-assets@0.3.0.wasm.gz \
                    certified-assets@1.0.0.wasm.gz \
                    orchestration-baton@1.6.1.wasm.gz orchestration-baton@2.2.0.wasm.gz \
                    casals-maintenance@1.0.0.wasm.gz orchestration-multisig@1.8.0.wasm.gz; do
-            [ -f "$f" ] && sha256sum "$f" >> checksums.txt
+            sha256sum "$f" >> checksums.txt
           done
           python3 - << 'PY' >> checksums.txt
-          import gzip, hashlib, json, pathlib
+          import gzip, hashlib, json, os, pathlib
+          tag = os.environ["GITHUB_REF_NAME"]
           print("# module sha256 (decompressed wasm; pin this on registry.wasms)")
           for name in (
-              "casals_backend.wasm.gz",
+              f"casals-backend-{tag}.wasm.gz",
               "certified-assets@0.3.0.wasm.gz",
               "certified-assets@1.0.0.wasm.gz",
               "orchestration-baton@1.6.1.wasm.gz",
@@ -114,9 +120,9 @@ jobs:
           ):
               data = gzip.decompress(pathlib.Path(name).read_bytes())
               print(f"{hashlib.sha256(data).hexdigest()}  {name} (module)")
-          man = json.load(open("casals_frontend.manifest.json"))
+          man = json.load(open(f"casals-frontend-{tag}.manifest.json"))
           print("# bundle hash (pin this on registry.bundles)")
-          print(f"{man['bundle_sha256']}  casals_frontend.tar.gz (bundle)")
+          print(f"{man['bundle_sha256']}  casals-frontend-{tag}.tar.gz (bundle)")
           PY
           cat checksums.txt
 
@@ -129,13 +135,12 @@ jobs:
           # Stays a draft until the checksum file is signed with the release key
           # (smart-social-contracts/.github scripts/sign-release.sh).
           draft: true
+          fail_on_unmatched_files: true
           files: |
-            casals_backend.wasm.gz
-            casals_backend.did
-            casals_conductor.wasm.gz
-            casals_conductor.did
-            casals_frontend.tar.gz
-            casals_frontend.manifest.json
+            casals-backend-${{ github.ref_name }}.wasm.gz
+            casals-backend-${{ github.ref_name }}.did
+            casals-frontend-${{ github.ref_name }}.tar.gz
+            casals-frontend-${{ github.ref_name }}.manifest.json
             certified-assets@0.3.0.wasm.gz
             certified-assets@1.0.0.wasm.gz
             orchestration-baton@1.6.1.wasm.gz

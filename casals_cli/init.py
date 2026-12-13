@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from importlib import resources
 
@@ -17,6 +18,8 @@ from casals_cli.util import emit_error, emit_json, load_json_file
 EXAMPLES = ("minimal", "hello-world")
 # Examples that are stored as a named orchestra inside casals.json.
 CATALOG_EXAMPLES = frozenset({"hello-world"})
+# Later releases have their tag in the names of Casals' own files.
+LAST_RELEASE_WITHOUT_VERSION_IN_NAMES = (0, 7, 2)
 
 
 def release_tag(explicit: str | None = None) -> str:
@@ -25,10 +28,21 @@ def release_tag(explicit: str | None = None) -> str:
     return (explicit or os.environ.get("CASALS_RELEASE") or "").strip() or f"v{__version__}"
 
 
+def asset_name(name: str, release: str) -> str:
+    """What `name` (``casals_backend.wasm.gz``) is called on `release`: the same up to
+    v0.7.2, ``casals-backend-v0.7.3.wasm.gz`` from the release after it."""
+    m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", release)
+    if m and tuple(map(int, m.groups())) <= LAST_RELEASE_WITHOUT_VERSION_IN_NAMES:
+        return name
+    stem, _, ext = name.partition(".")
+    return f"{stem.replace('_', '-')}-{release}.{ext}"
+
+
 def example_sheet(name: str, release: str) -> str:
     if name not in EXAMPLES:
         raise ValueError(f"unknown example {name!r} (one of: {', '.join(EXAMPLES)})")
     text = resources.files("casals_cli").joinpath("examples", f"{name}.json").read_text(encoding="utf-8")
+    text = re.sub(r"\{asset:([^}]+)\}", lambda m: asset_name(m[1], release), text)
     return text.replace("{release}", release)
 
 
