@@ -32,14 +32,14 @@ export interface TimelineRow {
 const PATH: DeploymentStep[] = ['queued', 'snapshot', 'install', 'check'];
 
 /** Every step that ran or is running, then the ones still ahead while nothing has gone wrong. */
-export function timeline(d: Pick<Deployment, 'log' | 'step' | 'now' | 'restored'>): TimelineRow[] {
+export function timeline(d: Pick<Deployment, 'log' | 'step' | 'now' | 'restored' | 'untouched'>): TimelineRow[] {
   const rows: TimelineRow[] = [];
   d.log.forEach(([step, at], i) => {
     if (['done', 'failed', 'undone'].includes(step)) return;
     const next = d.log[i + 1];
     let state: TimelineRow['state'] = 'done';
     if (!next) state = 'active';
-    else if (step === 'restore') state = d.restored ? 'done' : 'failed';
+    else if (step === 'restore') state = next[0] !== 'restore' && (d.restored || d.untouched) ? 'done' : 'failed';
     else if (next[0] === 'restore' || next[0] === 'failed' || (step === 'undo' && next[0] === 'done')) state = 'failed';
     rows.push({ step, state, seconds: Math.max(0, (next ? next[1] : d.now) - at) });
   });
@@ -47,5 +47,5 @@ export function timeline(d: Pick<Deployment, 'log' | 'step' | 'now' | 'restored'
   return at < 0 ? rows : [...rows, ...PATH.slice(at + 1).map((step) => ({ step, state: 'todo' as const, seconds: null }))];
 }
 
-/** Whether a failed deployment got far enough to change the canister. */
-export const touchedCanister = (d: Pick<Deployment, 'log'>): boolean => d.log.some(([step]) => step === 'install');
+/** Whether a failed deployment got as far as trying to install. */
+export const triedInstall = (d: Pick<Deployment, 'log'>): boolean => d.log.some(([step]) => step === 'install');

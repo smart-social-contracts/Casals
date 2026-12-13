@@ -4,7 +4,7 @@ import cycles
 from batons import READS
 from fake_chain import ANONYMOUS, state
 from kit import call, grant
-from model import Canister, Event, orchestra, each
+from model import Canister, Event, Stand, orchestra, each
 from op import run
 from test_canisters import catalog, created
 
@@ -40,7 +40,7 @@ def test_refresh_converts_icp_and_stores_balances():
 
 def test_refresh_reads_the_conductor_and_skips_canisters_it_cannot_read():
     funded()
-    call("canister_register", stand="d1", name="self", canister_id="conductor")
+    Canister(name="self", canister_id="conductor").stand = Stand["d1"]
     call("canister_register", stand="d1", name="foreign", canister_id="nobody-controls-this")
     out = {c["name"]: c["cycles"] for c in call("cycles_refresh")["canisters"]}
     assert out["self"] == state["balance"] and out["foreign"] == 0 and out["api"] == 2 * 10**12
@@ -59,7 +59,7 @@ def test_top_up_by_commander_and_monitor():
 
 def test_the_conductor_holds_the_treasury_and_has_no_policy():
     funded()
-    call("canister_register", stand="d1", name="self", canister_id="conductor")
+    Canister(name="self", canister_id="conductor").stand = Stand["d1"]
     rows_ = {c["name"]: c for c in call("cycles_get")["canisters"]}
     assert rows_["self"]["treasury"] and rows_["self"]["reserve"] == 10**13 and rows_["self"]["min"] == 0
     assert "treasury" not in rows_["api"] and rows_["api"]["min"] == 3 * 10**12

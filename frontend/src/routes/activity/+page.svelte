@@ -62,6 +62,7 @@
     switch (e.type) {
       case 'canister_upgrade': return `Upgraded ${p.canister ?? `stand ${p.stand}`} → ${p.wasm}`;
       case 'canister_upgrade_failed': return `Upgrade of ${p.canister} → ${p.wasm} failed: ${readCallError(String(p.error ?? '')).reason}`;
+      case 'canister_undo_failed': return `Undoing the upgrade of ${p.canister} → ${p.wasm} failed: ${readCallError(String(p.error ?? '')).reason}`;
       case 'canister_upgrade_undone': return `Undid the upgrade of ${p.canister} → ${p.wasm}`;
       case 'canister_create': return `Created ${p.name} (${p.wasm}) on ${p.stand}`;
       case 'cycles_top_up':

@@ -15,9 +15,10 @@ def step(kind, fail, pending):
     return wrap
 
 
-def schedule(kind, name):
+def schedule(kind, name, first=False):
+    """Queue a round; `first` puts it ahead of the others, for work that must not wait behind them."""
     if (kind, name) not in queue:
-        queue.append((kind, name))
+        queue.insert(0 if first else len(queue), (kind, name))
     kick()
 
 

@@ -1,4 +1,5 @@
 import fake_chain
+import pytest
 import rounds
 from fake_chain import state
 from kit import call, grant
@@ -40,18 +41,58 @@ def test_a_deployment_runs_in_the_background_and_keeps_its_record():
     assert rounds.queue == [] and Deployment.find_by("active", "yes")[0] == []
 
 
-def test_a_refused_upgrade_puts_the_previous_version_back():
+def loads():
+    return [c for c in state["calls"] if c[0] == "snapshot" and c[2] == "load"]
+
+
+def fails_after_the_code_is_in(monkeypatch, then=None):
+    real = fake_chain.install
+
+    def install(*args):
+        yield from real(*args)
+        if then:
+            then()
+        raise Exception("the last call failed")
+
+    monkeypatch.setattr(fake_chain, "install", install)
+
+
+def test_a_refused_upgrade_loads_nothing_so_nothing_saved_meanwhile_is_lost():
     cid, id = begin()
     before = state["canisters"][cid]["module_hash"]
     state["fail"]["install"] = REFUSED
     fake_chain.run_timers()
     d = get(id)
-    assert steps(id) == ["queued", "snapshot", "install", "restore", "failed"]
-    assert d["restored"] and d["error"] == REFUSED and not d["undoable"]
+    assert steps(id) == ["queued", "snapshot", "install", "restore", "failed"] and loads() == []
+    assert d["untouched"] and not d["restored"] and d["error"] == REFUSED and not d["undoable"]
     assert state["canisters"][cid]["module_hash"] == before and Canister["api"].wasm == "app@1"
     assert state["canisters"][cid]["snapshots"] == {}
     last = list(each(Event))[-1]
     assert (last.type, last.payload["error"], last.payload["deployment"]) == ("canister_upgrade_failed", REFUSED, id)
+
+
+def test_code_that_went_in_and_failed_is_taken_back_before_any_other_work(monkeypatch):
+    cid, id = begin()
+    before = state["canisters"][cid]["module_hash"]
+    for other in ("x", "y"):
+        rounds.queue.append(("stand", other))
+    fails_after_the_code_is_in(monkeypatch)
+    rounds.running.clear()
+    fake_chain.state["timers"], later = fake_chain.state["timers"][:1], fake_chain.state["timers"][1:]
+    import op
+
+    op.run(fake_chain.state["timers"].pop(0)[1]())
+    d = get(id)
+    assert d["step"] == "failed" and d["restored"] and not d["untouched"] and len(loads()) == 1 and later == []
+    assert state["canisters"][cid]["module_hash"] == before and Canister["api"].wasm == "app@1"
+    assert rounds.queue == [("stand", "x"), ("stand", "y")], "the others are still waiting"
+
+
+def test_a_failed_reinstall_of_the_same_code_loads_the_snapshot():
+    cid, id = begin(wasm="app@1", reinstall=True)
+    state["fail"]["install"] = REFUSED
+    fake_chain.run_timers()
+    assert get(id)["restored"] and len(loads()) == 1
 
 
 def test_a_failure_before_the_snapshot_changes_nothing():
@@ -62,28 +103,26 @@ def test_a_failure_before_the_snapshot_changes_nothing():
     assert not get(id)["restored"] and Canister["api"].wasm == "app@1"
 
 
-def test_a_failed_restore_is_said_plainly():
+def test_a_restore_is_tried_three_times_and_then_said_plainly(monkeypatch):
     cid, id = begin()
-    real, loads = fake_chain.snapshot, []
+    real, tried = fake_chain.snapshot, []
 
     def snapshot(c, action, snap=""):
         if action == "load":
-            loads.append(snap)
+            tried.append(snap)
             raise Exception("load refused")
         return (yield from real(c, action, snap))
 
-    state["fail"]["install"] = REFUSED
-    fake_chain.snapshot = snapshot
-    try:
-        fake_chain.run_timers()
-    finally:
-        fake_chain.snapshot = real
+    fails_after_the_code_is_in(monkeypatch)
+    monkeypatch.setattr(fake_chain, "snapshot", snapshot)
+    fake_chain.run_timers()
     d = get(id)
-    assert d["step"] == "failed" and not d["restored"] and loads == ["snap-1"]
-    assert d["error"].startswith(REFUSED) and "back failed too: load refused" in d["error"]
+    assert d["step"] == "failed" and not d["restored"] and not d["untouched"] and tried == ["snap-1"] * 3
+    assert d["error"].startswith("the last call failed") and "back failed too: load refused" in d["error"]
+    assert Canister["api"].snapshot_labels == {"snap-1": "before the failed upgrade to app@2"}
 
 
-def test_a_trapped_install_is_restored_by_the_watchdog():
+def test_a_trap_before_the_code_is_in_loads_nothing():
     cid, id = begin()
     state["trap"]["install"] = "instruction limit"
     fake_chain.run_timers()
@@ -91,7 +130,91 @@ def test_a_trapped_install_is_restored_by_the_watchdog():
     fake_chain.run_watchdogs()
     fake_chain.run_timers()
     d = get(id)
-    assert d["step"] == "failed" and d["restored"] and "trapped" in d["error"]
+    assert d["step"] == "failed" and d["untouched"] and loads() == [] and "trapped" in d["error"]
+
+
+def test_a_reply_that_comes_after_the_watchdog_does_not_change_the_outcome(monkeypatch):
+    cid, id = begin()
+    fails_after_the_code_is_in(monkeypatch, then=lambda: fake_chain.run_watchdogs())
+    fake_chain.run_timers()
+    d = get(id)
+    assert d["step"] == "failed" and d["restored"] and len(loads()) == 1 and steps(id).count("failed") == 1
+    assert Canister["api"].wasm == "app@1" and state["canisters"][cid]["module_hash"] == Canister["api"].wasm_hash
+
+
+@pytest.mark.parametrize("step", ["install", "check"])
+def test_a_restart_after_the_code_went_in_does_not_install_twice(step):
+    cid, id = begin(reinstall=True)
+    d = Deployment.load(str(id))
+    d.step, d.resumed, d.previous, d.previous_hash, d.snapshot = step, True, "app@1", Canister["api"].wasm_hash, "snap-9"
+    state["canisters"][cid]["module_hash"] = d.wasm_hash
+    state["canisters"][cid]["snapshots"]["snap-9"] = d.previous_hash
+    state["calls"].clear()
+    fake_chain.run_timers()
+    assert get(id)["step"] == "done" and "install" not in [c[0] for c in state["calls"]]
+    assert Canister["api"].wasm == "app@2"
+
+
+LOCKED = {"canister_upgrade": {"wasm": "app@1"}, "canister_snapshot": {}, "canister_restore": {}, "canister_delete": {},
+          "canister_destroy": {}, "canister_controllers": {"controllers": ["conductor"]}, "content_deploy": {}}
+
+
+@pytest.mark.parametrize("name", LOCKED)
+def test_nothing_else_changes_a_canister_during_its_deployment(name):
+    cid, id = begin()
+    assert f"deployment {id} of 'api' is still running" in call(name, canister="api", **LOCKED[name])["error"]
+    fake_chain.run_timers()
+    assert get(id)["step"] == "done" and Canister["api"].wasm == "app@2"
+
+
+@pytest.mark.parametrize("name, args", [("stand_delete", {}), ("stand_destroy", {}), ("canister_upgrade", {"wasm": "app@1"})])
+def test_nor_does_anything_done_to_its_stand(name, args):
+    cid, id = begin()
+    call("canister_create", stand="d1", name="other", wasm="app@1", controllers=["conductor"])
+    Canister["c1"].delete()
+    assert "is still running" in call(name, stand="d1", **args)["error"] and Canister["api"] and Canister["other"]
+
+
+def test_nor_a_deployment_while_something_else_works_on_it():
+    import content
+    import locks
+
+    cid = created()
+    locks.upgrading[cid] = state["now"]
+    assert "an upgrade of 'api' is still running" in call("deployment_start", canister="api", wasm="app@2")["error"]
+    state["now"] += locks.UPGRADE_MAX
+    content.deploys["api"] = {"status": "running"}
+    assert "a content deploy of 'api' is still running" in call("deployment_start", canister="api", wasm="app@2")["error"]
+    content.deploys.clear()
+    assert call("deployment_start", canister="api", wasm="app@2")["ok"]
+
+
+def test_a_direct_upgrade_leaves_no_mark():
+    import locks
+
+    created()
+    Canister["c1"].delete()
+    assert call("canister_upgrade", canister="api", wasm="app@2")["ok"] and locks.upgrading == {}
+    state["fail"]["install"] = "boom"
+    assert "rolled back" in call("canister_upgrade", canister="api", wasm="app@1")["error"] and locks.upgrading == {}
+
+
+def test_the_version_before_is_what_really_ran():
+    """After a snapshot is loaded by hand the canister's row names what ran before; the deployment reads the canister."""
+    cid, _ = begin()
+    fake_chain.run_timers()
+    Canister["api"].wasm = "app@1"  # a row that is wrong, as 0.7 left it after a Revert
+    Canister["api"].wasm_hash = "00"
+    id = call("deployment_start", canister="api", wasm="app@1")["id"]
+    fake_chain.run_timers()
+    assert get(id)["previous"] == "app@2" and get(id)["previous_hash"] == Wasm["app@2"].sha256
+
+
+def test_a_revert_sets_the_version_casals_shows():
+    cid, _ = begin()
+    fake_chain.run_timers()
+    call("canister_restore", canister="api", snapshot_id="snap-1")
+    assert (Canister["api"].wasm, Canister["api"].wasm_hash) == ("app@1", Wasm["app@1"].sha256)
 
 
 def test_a_conductor_restart_takes_the_work_up_again():
@@ -145,6 +268,7 @@ def test_a_failed_undo_leaves_the_deployment_done():
     fake_chain.run_timers()
     d = get(id)
     assert d["step"] == "done" and d["error"] == "Undo failed: busy" and d["undoable"] and d["undone_by"] == ""
+    assert list(each(Event))[-1].type == "canister_undo_failed"
 
 
 def test_an_older_deployment_cannot_be_undone():

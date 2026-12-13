@@ -40,6 +40,20 @@ def test_deploy_runs_rounds_until_done():
     assert list(each(Event))[-1].type == "content_done"
 
 
+def test_the_conductor_lets_itself_write_before_the_first_file():
+    cid = frontend()
+    state["calls"].clear()
+    assert call("content_deploy", canister="web", namespace="web/v1")["ok"]
+    names = [c[0] for c in state["calls"]]
+    assert ("permit", cid, "conductor", True) in state["calls"] and names.index("permit") < names.index("apply")
+
+
+def test_a_page_the_conductor_does_not_control_is_still_tried():
+    frontend(3)
+    state["fail"]["permit"] = "Caller is not a controller"
+    assert call("content_deploy", canister="web", namespace="web/v1")["status"] == "done"
+
+
 def test_a_content_deploy_notes_no_build_progress():
     import progress
 

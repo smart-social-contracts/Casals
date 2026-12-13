@@ -23,6 +23,8 @@
   let view = $state.raw<OrchestraView | null>(null);
   let catalog = $state.raw<Wasm[]>([]);
   let sheetArg = $state('');
+  /** False for a commander of one stand: the stored init argument is then not shown, which is not the same as empty. */
+  let sheetRead = $state(true);
 
   let key = $state('');
   let reinstall = $state(false);
@@ -62,6 +64,7 @@
       const [v, wasms, sheet] = await Promise.all([loadView(), wasmList(), orchestraExport().catch(() => null)]);
       view = v;
       catalog = wasms;
+      sheetRead = !!sheet;
       sheetArg = installArg = sheetInstallArgFor(sheet, name);
       const found = v.orchestra.canisters.find((c) => c.name === name);
       const offered = found ? versionsFor(found, wasms) : [];
@@ -180,7 +183,9 @@
             <div>
               <label class="label" for="install-arg">Init argument</label>
               <textarea id="install-arg" class="input font-mono text-xs" rows="3" bind:value={installArg} disabled={starting}></textarea>
-              {#if !installArg.trim()}
+              {#if !installArg.trim() && !sheetRead}
+                <p class="mt-1.5 text-xs text-primary-500">You can't see the stored argument with your permissions. Leave this empty to use it.</p>
+              {:else if !installArg.trim()}
                 <p class="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                   This is empty. A program that needs a value to start, such as a realm, will refuse to install. For a realm of your
                   own, <button type="button" class="font-mono font-semibold underline" onclick={() => (installArg = '("")')}>("")</button> works.
