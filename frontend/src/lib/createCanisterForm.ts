@@ -1,6 +1,6 @@
 import type { CanisterKind, OrchestraView, Wasm } from '$lib/api';
-import { resolveWasmType, wasmTypeTags } from '$lib/canisterTypes';
-import { verCmp } from '$lib/artifacts';
+import { resolveWasmType, wasmTypeTags } from './canisterTypes.ts';
+import { verCmp } from './artifacts.ts';
 
 /** `canister_create` arguments. */
 export interface CreateCanisterPayload {
@@ -24,14 +24,13 @@ export function catalogEntryForKey(key: string, catalog: Wasm[]): Wasm | undefin
   return key.includes('@') ? catalog.find((w) => w.key === key) : membersInFamily(key, catalog)[0];
 }
 
-/** Version options for a family: the bare family means newest. */
+/** Version options for a family, newest first: the first one is the default. Every value is a whole catalog key,
+ *  the only thing the conductor looks a WASM up by. */
 export function versionOptions(family: string, catalog: Wasm[]): { value: string; label: string }[] {
-  const members = membersInFamily(family, catalog);
-  if (!members.length) return [];
-  return [
-    { value: family, label: `Latest (v${versionOf(members[0].key)})` },
-    ...members.map((m, i) => ({ value: m.key, label: `v${versionOf(m.key)}${i === 0 ? ' · latest' : ''}` })),
-  ];
+  return membersInFamily(family, catalog).map((m, i) => ({
+    value: m.key,
+    label: `${versionOf(m.key) ? `v${versionOf(m.key)}` : m.key}${i === 0 ? ' · latest' : ''}`,
+  }));
 }
 
 export function wasmTypeForWasmKey(key: string, catalog: Wasm[]): string {

@@ -21,6 +21,7 @@
 
 <script lang="ts">
   import { fade, scale } from 'svelte/transition';
+  import { readCallError } from '$lib/callError';
 
   type Values = Record<string, string | boolean>;
 
@@ -33,6 +34,8 @@
     busy?: boolean;
     submitDisabled?: boolean;
     logLines?: string[];
+    /** Why the last submit failed; stays until the next submit or the dialog closes. */
+    error?: string;
     onsubmit?: (values: Values) => void;
     oncancel?: () => void;
   }
@@ -46,11 +49,13 @@
     busy = false,
     submitDisabled = false,
     logLines = [],
+    error = '',
     onsubmit,
     oncancel,
   }: Props = $props();
 
   let logEl = $state<HTMLElement | null>(null);
+  const failure = $derived(error ? readCallError(error) : null);
 
   $effect(() => {
     // Auto-scroll to bottom whenever new log lines arrive.
@@ -179,6 +184,22 @@
           <div class="border-t border-gray-800 px-3 py-1.5 text-[10px] text-gray-500">
             Running on-chain · you can close this window safely
           </div>
+        </div>
+      {/if}
+
+      {#if failure && !busy}
+        <div class="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-800" role="alert">
+          <div class="text-sm font-semibold">{title} failed</div>
+          {#if failure.rolledBack}
+            <div class="mt-0.5">The previous version was put back.</div>
+          {/if}
+          <p class="mt-1.5 whitespace-pre-wrap break-words">{failure.reason}</p>
+          {#if failure.reason !== failure.detail}
+            <details class="mt-2">
+              <summary class="cursor-pointer text-red-600">Technical details</summary>
+              <pre class="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11px]">{failure.detail}</pre>
+            </details>
+          {/if}
         </div>
       {/if}
 

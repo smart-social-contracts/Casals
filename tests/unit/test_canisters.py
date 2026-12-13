@@ -2,7 +2,7 @@ import hashlib
 
 from fake_chain import state
 from kit import call, grant, world
-from model import Canister, Wasm, orchestra
+from model import Canister, Event, Wasm, each, orchestra
 
 WASM = b"\0asm-v1"
 WASM2 = b"\0asm-v2"
@@ -126,12 +126,17 @@ def test_upgrade_all_or_nothing():
     Canister["c1"].delete()
     other = call("canister_create", stand="d1", name="api2", wasm="app@1", controllers=["conductor"])["canister_id"]
     good = call("canister_upgrade", canister="api", wasm="app@2")
+    assert list(each(Event))[-1].canister_id == cid, "the canister's own history shows its upgrade"
     assert good["upgraded"] == ["api"] and state["canisters"][cid]["module_hash"] == Canister["api"].wasm_hash
     assert list(state["canisters"][cid]["snapshots"]) == ["snap-1"], "the upgrade keeps its snapshot"
     assert Canister["api"].snapshot_labels == {"snap-1": "before upgrading to app@2"}
     state["store"]["/wasm/app@1"] = b"corrupt"
     bad = call("canister_upgrade", stand="d1", wasm="app@1")
     assert bad["error"].startswith("rolled back")
+    failed = [e for e in each(Event) if e.type == "canister_upgrade_failed"]
+    assert [(e.canister_id, e.payload["canister"], e.payload["wasm"], e.caller) for e in failed] == [
+        (cid, "api", "app@1", "ctl"), (other, "api2", "app@1", "ctl")]
+    assert failed[0].payload["error"] and bad["error"] == f"rolled back: {failed[0].payload['error']}"
     assert list(state["canisters"][cid]["snapshots"]) == ["snap-1"], "a rolled-back upgrade drops its snapshot"
     assert Canister["api"].wasm == "app@2" and state["canisters"][other]["module_hash"] == Canister["api2"].wasm_hash
     Wasm["app@2"].memory_keep = "true"

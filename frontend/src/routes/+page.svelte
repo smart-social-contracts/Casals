@@ -44,6 +44,7 @@
   import { isAuthenticated, isController, principal } from '$lib/auth';
   import { toasts } from '$lib/stores/toast';
   import { copyText } from '$lib/clipboard';
+  import { readCallError } from '$lib/callError';
   import FormModal from '$lib/components/FormModal.svelte';
   import CreateCanisterModal from '$lib/components/CreateCanisterModal.svelte';
   import DeployBundleModal from '$lib/components/DeployBundleModal.svelte';
@@ -224,6 +225,7 @@
 
   let modal = $state<ModalConfig | null>(null);
   let modalBusy = $state(false);
+  let modalError = $state('');
   let modalLogLines = $state<string[]>([]);
   let createCanisterStand = $state<StandView | null>(null);
   const logPoll = createOrchestrationLogPoll((lines) => (modalLogLines = lines));
@@ -306,14 +308,15 @@
     canisterDetailsErr[cid] = '';
     try {
       const [evs, logs] = await Promise.all([
-        orchestraEvents({ canister_id: cid, take: 8 }),
+        // `take` counts the orchestra's events, not this canister's, so read further back and keep the newest.
+        orchestraEvents({ canister_id: cid, take: 200 }),
         getCanisterLogs(cid).catch((e: any) => {
           canisterLogErr[cid] = e?.message ?? String(e);
           return [] as CanisterLogRecord[];
         }),
         $isAuthenticated ? loadSnapshots(cid, name) : Promise.resolve(),
       ]);
-      canisterEvents[cid] = evs;
+      canisterEvents[cid] = evs.slice(0, 8);
       canisterLogs[cid] = logs;
     } catch (e: any) {
       canisterDetailsErr[cid] = e?.message ?? String(e);
@@ -400,8 +403,8 @@
 
   function evSummary(e: OrchestraEvent): string {
     const p = e.payload ?? {};
+    if (p.error) return `${p.wasm ? `→ ${p.wasm}: ` : ''}${readCallError(String(p.error)).reason}`;
     if (p.wasm) return `→ ${p.wasm}`;
-    if (p.error) return String(p.error);
     const rest = Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'canister'));
     return Object.keys(rest).length ? JSON.stringify(rest).slice(0, 80) : '';
   }
@@ -421,6 +424,7 @@
   const text = (v: string | boolean | undefined) => String(v ?? '').trim();
 
   function openModal(config: ModalConfig) {
+    modalError = '';
     modal = config;
   }
   function closeModal() {
@@ -431,6 +435,7 @@
   async function submitModal(values: Values) {
     if (!modal) return;
     modalBusy = true;
+    modalError = '';
     logPoll.start();
     try {
       await modal.onsubmit(values);
@@ -438,7 +443,7 @@
       modal = null;
       await load();
     } catch (e: any) {
-      toasts.error(e?.message ?? 'Operation failed');
+      modalError = e?.message ?? 'Operation failed';
     } finally {
       logPoll.stop();
       modalBusy = false;
@@ -581,7 +586,7 @@
 
   function wasmField(family: string, fallback = ''): Field {
     const opts = versionOptions(family, catalog);
-    if (opts.length) return { name: 'wasm', label: 'Version', type: 'select', value: family, options: opts };
+    if (opts.length) return { name: 'wasm', label: 'Version', type: 'select', value: opts[0].value, options: opts };
     const families = allFamilies.map((f) => ({ value: f, label: f }));
     if (families.length) return { name: 'wasm', label: 'WASM family', type: 'select', value: family || families[0].value, options: families };
     return { name: 'wasm', label: 'WASM key', required: true, value: fallback, placeholder: 'hello-world-basilisk' };
@@ -643,7 +648,11 @@
         if (arg !== undefined && arg !== sheetInstallArgFor(exported, canister.name)) {
           await canisterSet({ canister: canister.name, install_arg: arg });
         }
-        return canisterUpgrade({ canister: canister.name, wasm: text(v.wasm), reinstall });
+        try {
+          return await canisterUpgrade({ canister: canister.name, wasm: text(v.wasm), reinstall });
+        } finally {
+          if (expandedCanisters[canister.canister_id]) void loadCanisterDetails(canister.canister_id, canister.name);
+        }
       },
     });
   }
@@ -1203,6 +1212,7 @@
     danger={modal.danger}
     busy={modalBusy}
     logLines={modalLogLines}
+    error={modalError}
     onsubmit={submitModal}
     oncancel={closeModal}
   />

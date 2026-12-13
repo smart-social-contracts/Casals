@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { readCallError } from '$lib/callError';
   import { formatCycles, loadView, orchestraEvents, shortPrincipal, type OrchestraEvent } from '$lib/api';
 
   let events = $state<OrchestraEvent[]>([]);
@@ -60,6 +61,7 @@
     const subject = p.canister ?? p.stand ?? p.section ?? p.key ?? p.name ?? p.principal ?? '';
     switch (e.type) {
       case 'canister_upgrade': return `Upgraded ${p.canister ?? `stand ${p.stand}`} → ${p.wasm}`;
+      case 'canister_upgrade_failed': return `Upgrade of ${p.canister} → ${p.wasm} failed: ${readCallError(String(p.error ?? '')).reason}`;
       case 'canister_create': return `Created ${p.name} (${p.wasm}) on ${p.stand}`;
       case 'cycles_top_up':
         return `Topped up ${p.canister ?? `stand ${p.stand}`}${p.amount != null ? ` with ${formatCycles(p.amount)}` : ''}${e.caller === monitorPrincipal ? ' (monitor)' : ''}`;

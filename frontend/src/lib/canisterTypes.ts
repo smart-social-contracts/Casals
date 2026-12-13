@@ -1,6 +1,6 @@
 /** WASM implementation types — mirrors backend ``wasm_types`` and catalog ``wasm_type``. */
 
-import { isBatonWasm, isMultisigWasm } from './orchestrationNav';
+import { isBatonWasm, isMultisigWasm } from './orchestrationNav.ts';
 
 export type WasmType =
   | 'motoko'
