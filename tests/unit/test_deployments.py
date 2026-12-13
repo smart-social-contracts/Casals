@@ -296,3 +296,66 @@ def test_the_conductor_is_not_deployed_from_here():
     created()
     Canister["c1"].canister_id = fake_chain.SELF
     assert "cannot be deployed from here" in call("deployment_start", canister="c1", wasm="app@2")["error"]
+
+
+def slow(monkeypatch, name, when):
+    """`name` answers only after the watchdog has given the round up."""
+    real = getattr(fake_chain, name)
+
+    def call_(*args):
+        out = yield from real(*args)
+        if when(args):
+            fake_chain.run_watchdogs()
+        return out
+
+    monkeypatch.setattr(fake_chain, name, call_)
+
+
+def test_a_snapshot_reply_after_the_watchdog_installs_nothing(monkeypatch):
+    cid, id = begin()
+    slow(monkeypatch, "snapshot", lambda args: args[1] == "take")
+    fake_chain.run_timers()
+    assert steps(id) == ["queued", "snapshot", "failed"] and get(id)["untouched"]
+    assert Canister["api"].wasm == "app@1" and state["canisters"][cid]["module_hash"] == Wasm["app@1"].sha256
+
+
+def test_an_install_reply_after_the_watchdog_leaves_the_record_right(monkeypatch):
+    cid, id = begin()
+    slow(monkeypatch, "install", lambda args: True)
+    fake_chain.run_timers()
+    d = get(id)
+    assert d["step"] == "failed" and d["restored"] and "check" not in steps(id)
+    assert Canister["api"].wasm == "app@1" and state["canisters"][cid]["module_hash"] == Canister["api"].wasm_hash
+
+
+def test_a_direct_upgrade_that_is_refused_loads_nothing():
+    cid = created()
+    Canister["c1"].delete()
+    state["fail"]["install"] = REFUSED
+    assert call("canister_upgrade", canister="api", wasm="app@2")["error"] == f"rolled back: {REFUSED}"
+    assert loads() == [] and state["canisters"][cid]["snapshots"] == {} and Canister["api"].wasm == "app@1"
+
+
+def test_a_page_deploy_and_a_direct_upgrade_exclude_each_other():
+    import content
+
+    created()
+    content.deploys["api"] = {"status": "running"}
+    assert "a content deploy of 'api' is still running" in call("canister_upgrade", canister="api", wasm="app@2")["error"]
+
+
+def test_the_first_round_of_a_page_deploy_holds_the_canister(monkeypatch):
+    import content
+    import locks
+
+    created()
+    seen = []
+
+    def sync(*args):
+        seen.append(call("deployment_start", canister="api", wasm="app@2").get("error", ""))
+        return 0
+        yield
+
+    monkeypatch.setattr(content, "sync", sync)
+    call("content_deploy", canister="api", namespace="web/v1")
+    assert "an upgrade of 'api' is still running" in seen[0] and locks.upgrading == {}

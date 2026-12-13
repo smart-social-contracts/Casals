@@ -98,6 +98,12 @@ def record(name, remaining, error=""):
     return deploys[name]
 
 
+def check_page(c):
+    """Refused while a page deploy of `c` has rounds left: its files would go with a snapshot loaded after a failure."""
+    if deploys.get(c.name, {}).get("status") == "running":
+        raise ValueError(f"a content deploy of '{c.name}' is still running")
+
+
 def running():
     return [n for n, d in deploys.items() if d["status"] == "running"]
 
@@ -123,11 +129,14 @@ def content_deploy(principal, args):
     c = find(Canister, args["canister"])
     if deploys.get(c.name, {}).get("status") == "running":
         raise ValueError(f"a content deploy of '{c.name}' is already running")
-    locks.check_free(c)
+    locks.hold(c)
     namespace = args.get("namespace", c.content)
     bundles.pop((c.name, namespace), None)
-    yield from may_write(c)
-    remaining = yield from sync(c, args.get("bundle_sha256", ""), namespace)
+    try:
+        yield from may_write(c)
+        remaining = yield from sync(c, args.get("bundle_sha256", ""), namespace)
+    finally:
+        locks.release(c)
     c.content = namespace
     if remaining:
         schedule("content", c.name)

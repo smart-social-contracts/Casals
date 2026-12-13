@@ -9,8 +9,8 @@ import chain
 import locks
 import snapshots
 from auth import find, readable, reader_scopes
-from canisters import install, install_mode, record_running
-from content import deploys
+from canisters import install, install_mode, record_running, went_in
+from content import check_page
 from model import Canister, Deployment, Event, Wasm, first
 from op import op
 from rounds import schedule, step
@@ -48,7 +48,7 @@ def failed(id, error):
         schedule("deploy", id, first=True)
     elif d.step == "restore" and [s for s, _ in d.log].count("restore") < RESTORE_TRIES:
         enter(d, "restore")
-        schedule("deploy", id, first=True)
+        schedule("deploy", id)  # behind the others: one that hangs would otherwise hold them up for an hour
     elif d.step == "restore":
         d.error = f"{d.error}\nPutting the previous version back failed too: {error}"[:ERROR_MAX]
         if c:
@@ -80,18 +80,15 @@ def put_in(d, c, w):
         c.wasm, c.wasm_hash = w.key, w.sha256
         return
     d.resumed, d.step = True, "install"
-    yield from install(c, w, d.mode, lambda: enter(d, "check"))
+    yield from install(c, w, d.mode, lambda: d.step == "install" and enter(d, "check"))
 
 
 def put_back(d, c):
-    """Load the snapshot, but only if new code went in: the IC leaves a canister as it was when it refuses an install,
-    and loading would throw away what the canister saved since. With the same code on both sides the hash cannot tell,
-    and only a reinstall can have lost anything."""
-    went_in = d.mode == "reinstall" if d.wasm_hash == d.previous_hash else (yield from running_hash(d)) != d.previous_hash
-    if went_in:
+    changed = yield from went_in(d.canister_id, d.previous_hash, d.wasm_hash, d.mode)
+    if changed:
         yield from chain.snapshot(d.canister_id, "load", d.snapshot)
     c.wasm, c.wasm_hash = d.previous, d.previous_hash
-    d.restored, d.untouched = went_in, not went_in
+    d.restored, d.untouched = changed, not changed
     close(d, "failed", "canister_upgrade_failed", d.error)
     yield from chain.snapshot(d.canister_id, "delete", d.snapshot)
 
@@ -110,7 +107,10 @@ def advance(id):
         reviewed(d)
         record_running(c, (yield from running_hash(d)))  # a snapshot loaded by hand, say, left another label
         d.previous, d.previous_hash = c.wasm, c.wasm_hash
-        d.snapshot = yield from chain.snapshot(d.canister_id, "take")
+        snap = yield from chain.snapshot(d.canister_id, "take")
+        if d.step != "snapshot":
+            return True  # it came after the watchdog had closed the deployment
+        d.snapshot = snap
         enter(d, "install")
     if d.step in ("install", "check"):
         try:
@@ -159,8 +159,7 @@ def deployment_start(principal, args):
     if not c.canister_id or c.canister_id == chain.self_id():
         raise ValueError(f"'{c.name}' cannot be deployed from here")
     locks.check_free(c)
-    if deploys.get(c.name, {}).get("status") == "running":
-        raise ValueError(f"a content deploy of '{c.name}' is still running")
+    check_page(c)
     d = Deployment(canister=c.name, canister_id=c.canister_id, wasm=w.key, wasm_hash=w.sha256, previous=c.wasm,
                    previous_hash=c.wasm_hash, mode=install_mode(w, args), caller=principal, log=[["queued", chain.now()]])
     start(d)

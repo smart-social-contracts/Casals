@@ -5,7 +5,7 @@ import chain
 from model import Deployment
 
 UPGRADE_MAX = 900  # seconds; a direct upgrade still marked after this long trapped, which skips its clean-up
-upgrading = {}  # canister id -> when a direct upgrade of it began; heap only, a restart ends those calls too
+upgrading = {}  # canister id -> when a direct upgrade or page deploy of it began; heap only, a restart ends those too
 
 
 def active():
@@ -18,3 +18,12 @@ def check_free(c):
             raise ValueError(f"deployment {d._id} of '{c.name}' is still running")
     if chain.now() - upgrading.get(c.canister_id, -UPGRADE_MAX) < UPGRADE_MAX:
         raise ValueError(f"an upgrade of '{c.name}' is still running")
+
+
+def hold(c):
+    check_free(c)
+    upgrading[c.canister_id] = chain.now()
+
+
+def release(c):
+    upgrading.pop(c.canister_id, None)

@@ -5,6 +5,7 @@ import locks
 import snapshots
 import store
 from auth import Unauthorized, find, holds
+from content import check_page
 import sweeper
 from model import Canister, Event, Stand, Wasm, each, first, orchestra, rename, resolve
 from op import op
@@ -208,21 +209,31 @@ def canister_upgrade(principal, args):
     targets = [find(Canister, args["canister"])] if "canister" in args else find(Stand, args["stand"]).canisters
     mode = install_mode(w, args)
     for c in targets:
+        check_page(c)
         locks.check_free(c)
-    locks.upgrading.update({c.canister_id: chain.now() for c in targets})
+    for c in targets:
+        locks.hold(c)
     try:
         yield from upgrade(principal, targets, w, mode)
     finally:
         for c in targets:
-            locks.upgrading.pop(c.canister_id, None)
+            locks.release(c)
     return {"upgraded": [c.name for c in targets], "wasm_hash": w.sha256,
             "canister_id": targets[0].canister_id if "canister" in args else ""}
 
 
+def went_in(cid, before, target, mode):
+    """Whether a failed install changed the canister. The IC leaves it as it was when it refuses one, and loading the
+    snapshot then would throw away what the canister saved since. With the same code on both sides the hash cannot
+    tell, and only a reinstall can have lost anything."""
+    return mode == "reinstall" if before == target else (yield from chain.status(cid))["module_hash"] != before
+
+
 def upgrade(principal, targets, w, mode):
-    """All of `targets` on `w`, or none: a failure loads every snapshot back."""
+    """All of `targets` on `w`, or none: a failure loads the snapshot of every one that had changed."""
     taken = []
     for c in targets:
+        record_running(c, (yield from chain.status(c.canister_id))["module_hash"])
         taken.append((c, c.wasm, c.wasm_hash, (yield from chain.snapshot(c.canister_id, "take"))))
     try:
         for c in targets:
@@ -232,7 +243,8 @@ def upgrade(principal, targets, w, mode):
             Event(type="canister_upgrade_failed", caller=principal, canister_id=c.canister_id,
                   payload={"canister": c.name, "wasm": w.key, "error": str(e)[:1000]}, ts=chain.now())
         for c, wasm, wasm_hash, snap in taken:
-            yield from chain.snapshot(c.canister_id, "load", snap)
+            if (yield from went_in(c.canister_id, wasm_hash, w.sha256, mode)):
+                yield from chain.snapshot(c.canister_id, "load", snap)
             yield from chain.snapshot(c.canister_id, "delete", snap)
             c.wasm, c.wasm_hash = wasm, wasm_hash
         raise Exception(f"rolled back: {e}")
