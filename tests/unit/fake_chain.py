@@ -246,6 +246,14 @@ def files(cid, prefix=""):
 
 
 @gen
+def file(cid, key):
+    if key not in assets(cid):
+        return {}
+    data = assets(cid)[key]
+    return {key: {"sha256": sha(data), "type": "application/octet-stream", "size": len(data)}}
+
+
+@gen
 def apply(cid, puts, deletes):
     for f in puts:
         assets(cid)[f["key"]] = f["data"]

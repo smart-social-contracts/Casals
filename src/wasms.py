@@ -49,7 +49,14 @@ def wasm_upload_begin(principal, args):
 
 @op("wasm.upload")
 def wasm_upload_end(principal, args):
+    """Close the upload and report what the store holds: the one file at ``key``, or every file under ``prefix``.
+
+    ``key`` is one call to the store. ``prefix`` pages through every key in the store, 100 a call, so it slows down
+    as the store grows (4,573 keys on staging on 19 Dec 2026).
+    """
     uploads.pop(principal, None)
     yield from store.permit(orchestra().store_id, principal, False)
     yield from expire(chain.now())
+    if args.get("key"):
+        return {"files": (yield from store.file(orchestra().store_id, args["key"]))}
     return {"files": (yield from store.files(orchestra().store_id, args.get("prefix", "/")))}

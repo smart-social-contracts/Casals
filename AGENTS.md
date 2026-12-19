@@ -353,7 +353,12 @@ and is homed on the `Casals/conductor` stand like the rest of the conductor.
   chunks, sha256 computed client-side and verified against the store's).
   `begin_upload` grants the caller `Commit` on the store just in time
   (`StoreUploadGrant`, 30 min TTL, swept on the next call); `end_upload` revokes
-  it. Permission `wasm.upload` (or controller). Gzipped files are inflated
+  it. Permission `wasm.upload` (or controller). The store refuses the commit
+  unless its own sha256 of the bytes matches the one the browser declared;
+  `wasm_upload_end {key}` then reads that one file back with a single `get`
+  (`{prefix}` pages through every key in the store, 100 a call). The upload
+  window lists these steps with their timings (`lib/uploadSteps.ts`,
+  `StepList.svelte`). Gzipped files are inflated
   before upload; the store always holds raw bytes under a `.wasm.gz` key. The
   browser refuses anything without the `\0asm` header.
 - **Authorizing is a separate key.** `add_authorized_wasm` / `remove_authorized_wasm`
