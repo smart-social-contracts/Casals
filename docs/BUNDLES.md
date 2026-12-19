@@ -88,7 +88,7 @@ Python API: `casals_cli.bundle` — `read_dir`, `read_tgz`, `write_tgz`,
   directory or the Casals checkout; anything else needs its directory in
   `CASALS_LOCAL_ROOTS` (`:`-separated), set by the operator. Downloads and
   gunzipped data stop at 256 MiB.
-- **Store.** `casals up` step 4 (or the browser's *Upload bundle*) puts the
+- **Store.** `casals up` step 4 (or the browser's upload page, `/artifacts/upload/new`) puts the
   files under `/<namespace>/<path>`. The store's namespace *is* a bundle: its
   hash is computed from its files.
 - **Planner.** Compares the store namespace with what the canister serves.

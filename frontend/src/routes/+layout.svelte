@@ -12,8 +12,14 @@
   import AccessDeniedModal from '$lib/components/AccessDeniedModal.svelte';
   import BuildFooter from '$lib/components/BuildFooter.svelte';
   import { NAV_SECTIONS, navLinkActive, visibleNavSections } from '$lib/governanceUx';
+  import { currentUpload } from '$lib/uploadJob.svelte';
+  import { duration } from '$lib/uploadSteps';
 
   let { children } = $props();
+
+  // An upload this tab sends, shown on every page but its own until it ends.
+  const upload = $derived(currentUpload());
+  const showUpload = $derived(!!upload && upload.phase === 'running' && $page.url.pathname !== `/artifacts/upload/${upload.id}`);
 
   let sidebarOpen = $state(false);
   let isDesktop = $state(false);
@@ -179,6 +185,17 @@
       </div>
 
       <div class="flex items-center gap-3 shrink-0">
+        {#if showUpload && upload}
+          {@const left = upload.secondsLeft}
+          <a
+            href="/artifacts/upload/{upload.id}"
+            class="flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs text-blue-800 hover:bg-blue-100"
+            data-testid="upload-badge"
+          >
+            <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-600"></span>
+            Uploading {upload.finishedCount}/{upload.rows.length}{upload.piecesTotal ? ` · ${Math.round((upload.piecesSent / upload.piecesTotal) * 100)}%` : ''}{left ? ` · ${duration(left)} left` : ''}
+          </a>
+        {/if}
         {#if $isAuthenticated}
           <span
             class="hidden sm:block text-xs text-primary-400 font-mono truncate max-w-[160px]"

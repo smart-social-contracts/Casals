@@ -5,7 +5,10 @@ from model import Wasm, orchestra, page_of
 from op import op
 
 UPLOAD_SECS = 3600
-uploads = {}
+# principal -> {holder: until}. The store's Commit permission is one per principal, for the whole canister, so it is
+# revoked only when nothing holds it any more: an upload page ("upload:<id>") and the older begin/end pair ("begin")
+# no longer take it away from each other. In memory: an upgrade forgets it, and the grant stays until the next sweep.
+holds = {}
 
 FIELDS = ("path", "sha256", "kind", "type", "memory_keep")
 
@@ -33,30 +36,57 @@ def wasm_revoke(principal, args):
 
 
 def expire(now):
-    for who in [p for p, until in uploads.items() if until <= now]:
-        del uploads[who]
-        yield from store.permit(orchestra().store_id, who, False)
+    for who in list(holds):
+        holds[who] = {h: until for h, until in holds[who].items() if until > now}
+        if not holds[who]:
+            del holds[who]
+            yield from store.permit(orchestra().store_id, who, False)
+
+
+def hold(principal, holder):
+    """Grant ``principal`` Commit on the store for ``holder``, for UPLOAD_SECS from now; returns until when."""
+    now = chain.now()
+    yield from expire(now)
+    yield from store.permit(orchestra().store_id, principal, True)
+    holds.setdefault(principal, {})[holder] = now + UPLOAD_SECS
+    return holds[principal][holder]
+
+
+def extend(principal, holder):
+    """Another UPLOAD_SECS for a holder still working, without a call to the store; returns until when (0: gone)."""
+    if holder not in holds.get(principal, {}):
+        return 0
+    holds[principal][holder] = chain.now() + UPLOAD_SECS
+    return holds[principal][holder]
+
+
+def release(principal, holder):
+    """``holder`` is done; the grant goes when nothing else of ``principal`` holds it."""
+    mine = holds.get(principal, {})
+    mine.pop(holder, None)
+    if not mine:
+        holds.pop(principal, None)
+        yield from store.permit(orchestra().store_id, principal, False)
+    yield from expire(chain.now())
 
 
 @op("wasm.upload")
 def wasm_upload_begin(principal, args):
-    now = chain.now()
-    yield from expire(now)
-    yield from store.permit(orchestra().store_id, principal, True)
-    uploads[principal] = now + UPLOAD_SECS
-    return {"store_id": orchestra().store_id, "expires_at": uploads[principal]}
+    until = yield from hold(principal, "begin")
+    return {"store_id": orchestra().store_id, "expires_at": until}
 
 
 @op("wasm.upload")
 def wasm_upload_end(principal, args):
-    """Close the upload and report what the store holds: the one file at ``key``, or every file under ``prefix``.
+    """Close the upload and report what the store holds: the one file at ``key``, every file under ``prefix``, or
+    nothing when the call names neither.
 
     ``key`` is one call to the store. ``prefix`` pages through every key in the store, 100 a call, so it slows down
     as the store grows (4,573 keys on staging on 19 Dec 2026).
     """
-    uploads.pop(principal, None)
-    yield from store.permit(orchestra().store_id, principal, False)
-    yield from expire(chain.now())
+    yield from release(principal, "begin")
     if args.get("key"):
         return {"files": (yield from store.file(orchestra().store_id, args["key"]))}
-    return {"files": (yield from store.files(orchestra().store_id, args.get("prefix", "/")))}
+    if "prefix" not in args:
+        return {"files": {}}
+    return {"files": (yield from store.files(orchestra().store_id, args["prefix"]))}

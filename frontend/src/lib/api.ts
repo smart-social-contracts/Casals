@@ -367,14 +367,42 @@ export const wasmAuthorize = (args: { key: string; path?: string; sha256?: strin
 export const wasmRevoke = (key: string) => update('wasm_revoke', { key });
 /** Commit permission on the store for one hour. */
 export const wasmUploadBegin = () => update<{ store_id: string; expires_at: number }>('wasm_upload_begin');
-export const wasmUploadEnd = (prefix = '/') =>
-  update<{ files: Record<string, { sha256: string; type: string }> }>('wasm_upload_end', { prefix });
-/**
- * Close the upload and read back the one file at `key`: one call to the store, where a prefix pages through every
- * key the store holds. A Casals older than this ignores `key` and lists the whole store, which gives the same answer.
- */
-export const wasmUploadEndFile = (key: string) =>
-  update<{ files: Record<string, { sha256: string; type: string; size?: number }> }>('wasm_upload_end', { key });
+/** Close the begin/end grant without reading anything back (a Casals older than this lists the whole store). */
+export const wasmUploadClose = () => update('wasm_upload_end', {});
+
+// ── uploads: /artifacts/upload/<id> (src/uploads.py) ──
+export type UploadItemState = 'waiting' | 'sending' | 'done' | 'failed' | 'skipped' | 'stopped';
+export interface UploadItem {
+  name: string;
+  kind: 'wasm' | 'bundle';
+  /** The store key of a WASM, the namespace of a bundle. */
+  target: string;
+  size: number;
+  /** What the browser hashed: the module's sha256, or the bundle hash. */
+  sha256: string;
+  state: UploadItemState;
+  /** What the store holds: read back by the conductor for a WASM, from the store's listing for a bundle. */
+  store_sha256?: string;
+  files?: number;
+  error?: string;
+  /** Seconds, when the page last reported it. */
+  at?: number;
+}
+export interface UploadRecord {
+  id: number;
+  caller: string;
+  started: number;
+  seen: number;
+  ended: number;
+  now: number;
+  items: UploadItem[];
+}
+export const uploadStart = (args: { items: Pick<UploadItem, 'name' | 'kind' | 'target' | 'size' | 'sha256'>[] } | { id: number }) =>
+  update<{ id: number; store_id: string; expires_at: number }>('upload_start', args);
+export const uploadItem = (args: { id: number; index: number; state: 'sending' | 'done' | 'failed' | 'skipped'; error?: string; files?: number; store_sha256?: string }) =>
+  update<{ item: UploadItem }>('upload_item', args);
+export const uploadFinish = (id: number) => update<UploadRecord>('upload_finish', { id });
+export const uploadGet = (id: number) => query<UploadRecord>('upload_get', { id });
 
 export const grantList = (as?: Identity) => queryAll<{ grants: Grant[] }>('grant_list', {}, as).then((r) => r.grants);
 export const grantSet = (args: { scope: string; principal: string; permissions: string[]; calls?: CallGrant[] }) =>

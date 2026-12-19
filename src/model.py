@@ -196,6 +196,15 @@ class Deployment(Entity):
     active = String(default=None, indexed=True)  # "yes" while there is work left, so a restart finds it
 
 
+class Upload(Entity):
+    """Artifacts a browser page sent to the store (src/uploads.py); its id is what /artifacts/upload/<id> carries."""
+    caller = String(default="")
+    started = Integer(default=0)
+    seen = Integer(default=0)  # the last word from the page that sends; a page gone quiet has closed
+    ended = Integer(default=0)
+    items = Json([])  # [{name, kind, target, size, sha256, state, store_sha256, files, error, at}]
+
+
 def orchestra():
     return Orchestra["orchestra"] or Orchestra(key="orchestra")
 

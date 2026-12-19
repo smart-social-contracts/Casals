@@ -35,5 +35,5 @@ def fresh():
     Database.get_instance().clear()
     model._system("indexes", len(model.INDEXES))
     fake_chain.reset()
-    for heap in (locks.upgrading, grants.failures, rounds.queue, rounds.armed, rounds.running, content.deploys, content.bundles, progress.builds, wasms.uploads):
+    for heap in (locks.upgrading, grants.failures, rounds.queue, rounds.armed, rounds.running, content.deploys, content.bundles, progress.builds, wasms.holds):
         heap.clear()
