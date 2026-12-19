@@ -206,3 +206,14 @@ def test_wasm_catalog_and_uploads():
     assert state["permits"]["dev"] is False
     ended = call("wasm_upload_end", "eve", prefix="/wasm/app@1")
     assert list(ended["files"]) == ["/wasm/app@1"] and state["permits"]["eve"] is False
+
+
+def test_wasm_upload_end_reads_one_key():
+    catalog()
+    grant("dev", "orchestra", "wasm.upload")
+    call("wasm_upload_begin", "dev")
+    ended = call("wasm_upload_end", "dev", key="/wasm/app@1")
+    assert list(ended["files"]) == ["/wasm/app@1"] and ended["files"]["/wasm/app@1"]["size"] > 0
+    assert state["permits"]["dev"] is False
+    call("wasm_upload_begin", "dev")
+    assert call("wasm_upload_end", "dev", key="/wasm/missing@9")["files"] == {}

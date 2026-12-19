@@ -369,6 +369,12 @@ export const wasmRevoke = (key: string) => update('wasm_revoke', { key });
 export const wasmUploadBegin = () => update<{ store_id: string; expires_at: number }>('wasm_upload_begin');
 export const wasmUploadEnd = (prefix = '/') =>
   update<{ files: Record<string, { sha256: string; type: string }> }>('wasm_upload_end', { prefix });
+/**
+ * Close the upload and read back the one file at `key`: one call to the store, where a prefix pages through every
+ * key the store holds. A Casals older than this ignores `key` and lists the whole store, which gives the same answer.
+ */
+export const wasmUploadEndFile = (key: string) =>
+  update<{ files: Record<string, { sha256: string; type: string; size?: number }> }>('wasm_upload_end', { key });
 
 export const grantList = (as?: Identity) => queryAll<{ grants: Grant[] }>('grant_list', {}, as).then((r) => r.grants);
 export const grantSet = (args: { scope: string; principal: string; permissions: string[]; calls?: CallGrant[] }) =>

@@ -120,6 +120,22 @@ def files(canister_id, prefix=""):
             for enc in e["encodings"] if enc["content_encoding"] == "identity" and enc["sha256"]}
 
 
+def file(canister_id, key):
+    """`files()` for one key: a single `get` instead of paging through every key in the store.
+
+    The store keeps the sha256 it computed when it committed the file. `get` also returns the first chunk, which is
+    the price of asking for one file by name. A key the store does not hold gives an empty dict, as `files()` would.
+    """
+    try:
+        got = chain.ok((yield Assets(Principal.from_str(canister_id)).get({"key": key, "accept_encodings": ["identity"]})))
+    except Exception:
+        return {}
+    sha = got["sha256"]
+    if got["content_encoding"] != "identity" or not sha:
+        return {}
+    return {key: {"sha256": bytes(sha).hex(), "type": got["content_type"], "size": int(got["total_length"])}}
+
+
 def lit(s):
     return json.dumps(s, ensure_ascii=False)
 
