@@ -83,7 +83,9 @@ rendered by `frontend/src/routes/+layout.svelte`:
 | `/` (Orchestra) | Three views, remembered per browser (`lib/orchestraList.ts`). **List** (default): one row per canister matching the filter — checkbox, name/alias, section, stand, principal, controllers (the alias when one, a count badge when more), tags; an unfold arrow opens the detail panel (runtime, balance, events, logs, Basilisk inspect/console). A toolbar under the filter acts on the *selection*: Deploy / Rename / Tags take exactly one canister; Snapshot, Revert, Stop, Start, Delete run over the batch; each button is enabled only when the session holds the matching `canister.*` key on every selected row (controllers bypass) and the state allows it (Revert needs snapshots, Stop/Start follow cached run status, core canisters are never renamed/deleted). Deploy opens `/deployments/new` in a new tab; the dialogs left here keep a failure's error until they close. **Topology** carries the section/stand context and their management (add stand / canister, register, deploy stand, add commander, rename, delete). **Control** is the controller/commander graph |
 | `/deployments/new?canister=<name>` | Review before a deploy: what runs now, the version and hash that will run, warnings (older, identical code), Reinstall behind typing the canister's name. Starting it moves the tab to the next page |
 | `/deployments/<id>` | One deployment, by a link that can be shared with anyone who reads the canister: live steps, outcome, error, Undo (`lib/deployment.ts`). The conductor does the work on its timer, so the tab may close |
-| `/artifacts` | Artifacts: every WASM and frontend bundle in the store as one list, a row per version (`lib/artifacts.ts`). Search, sort and filter; *Used by* counts the canisters that run or serve it and the section templates that name it. Upload takes a `.wasm(.gz)`, a `.tgz` or a folder; a WASM with no catalog row shows as *not authorized*. Delete withdraws the catalog row and erases the files, only for what nothing uses. `/files` and `/wasms` redirect here |
+| `/artifacts` | Artifacts: every WASM and frontend bundle in the store as one list, a row per version (`lib/artifacts.ts`). Search, sort and filter; *Used by* counts the canisters that run or serve it and the section templates that name it. *Upload* opens `/artifacts/upload/new`; a WASM with no catalog row shows as *not authorized*, with *Authorize* to pin it (`AuthorizeStoreFileModal`). Delete withdraws the catalog row and erases the files, only for what nothing uses. `/files` and `/wasms` redirect here |
+| `/artifacts/upload/new` | Pick or drop several artifacts at once: `.wasm(.gz)`, `.tgz` / `.tar.gz`, folders (a frontend's `dist/`). Each is hashed in the browser and compared with the store (new, already there, replaces another file) and the catalog (pinned to another sha256) before anything is sent; WASMs can be pinned as they land. Sending moves the tab to the next page |
+| `/artifacts/upload/<id>` | One upload (`src/uploads.py`): a row per artifact with its steps, a total bar and the time left. The browser sends, so the job lives in `lib/uploadJob.svelte.ts`, outside the page: the header shows it on every other page until it ends. Anyone who reads the orchestra can open the link and follow the conductor's record; if the sending tab closed early, its owner picks the same files again and only the missing ones are sent (matched by store key and sha256) |
 | `/cycles` | Treasury, per-canister balances, charts, pool **Assign**, cycles autopilot |
 | `/activity` | Hash-chained audit log |
 | `/aliases` | Principal aliases |
@@ -348,19 +350,25 @@ and is homed on the `Casals/conductor` stand like the rest of the conductor.
   per 1 MiB chunk, verified against the sha256 the store returns), `list_files`.
   `lifecycle._pull_and_install` streams from it into `install_chunked_code`;
   `applier.authorize_wasm` stats it. Audit events carry `"store": "assets"`.
-- **Browser uploads.** `/artifacts` → *Upload* streams a WASM straight into the
-  store from the browser (`frontend/src/lib/wasmStoreClient.ts`, batch API, 1 MiB
-  chunks, sha256 computed client-side and verified against the store's).
-  `begin_upload` grants the caller `Commit` on the store just in time
-  (`StoreUploadGrant`, 30 min TTL, swept on the next call); `end_upload` revokes
-  it. Permission `wasm.upload` (or controller). The store refuses the commit
-  unless its own sha256 of the bytes matches the one the browser declared;
-  `wasm_upload_end {key}` then reads that one file back with a single `get`
-  (`{prefix}` pages through every key in the store, 100 a call). The upload
-  window lists these steps with their timings (`lib/uploadSteps.ts`,
-  `StepList.svelte`). Gzipped files are inflated
-  before upload; the store always holds raw bytes under a `.wasm.gz` key. The
-  browser refuses anything without the `\0asm` header.
+- **Browser uploads.** `/artifacts/upload/new` streams WASMs and bundles straight
+  into the store from the browser (`frontend/src/lib/wasmStoreClient.ts`, batch API,
+  1 MiB pieces; a bundle's small pieces go many to a `create_chunks` call, at most
+  1.5 MiB, so 148 files are 4 calls, not 148). Each upload is an `Upload` row
+  (`src/uploads.py`): `upload_start` records the artifacts (store key or namespace,
+  size, sha256) and grants the caller `Commit` on the store; `upload_item` records
+  each one as the page reports it, and for a WASM reported done the conductor reads
+  the sha256 back from the store itself (`store.file`, one `get`), so the record
+  does not rest on the page's word; `upload_finish` takes the grant back and marks
+  what was not sent *stopped*; `upload_get` is the page's read. `upload_start {id}`
+  takes up an upload of the caller's own whose page closed. The grant is counted per
+  holder (`wasms.holds`): an upload page and the older `wasm_upload_begin`/`end`
+  pair no longer revoke it from each other; it expires an hour after the last word
+  (`UPLOAD_SECS`). Permission `wasm.upload` (or controller). The store refuses a
+  commit unless its own sha256 of the bytes matches the one the browser declared.
+  `wasm_upload_end` reads back one file with `{key}`, lists with `{prefix}` (every
+  key in the store, 100 a call), and reads nothing with neither (the delete flow).
+  Gzipped files are inflated before upload; the store always holds raw bytes under
+  a `.wasm.gz` key. The browser refuses anything without the `\0asm` header.
 - **Authorizing is a separate key.** `add_authorized_wasm` / `remove_authorized_wasm`
   take `wasm.authorize` (controllers, or a conductor / section / stand commander
   holding it). Uploading never equals approving: an operator with only
@@ -422,14 +430,12 @@ canister (`content: <ns>`) serves exactly the bundle, plus its rendered `files`.
   store holds to a frontend that already exists; `bundle_sha256` is an optional
   checksum on the store→canister hop (the CLI passes what its upload step left
   there). One slice per call; the CLI repeats it until `remaining` is 0.
-- **Browser upload.** `/artifacts` → *Upload*: pick a folder or `.tgz`,
+- **Browser upload.** `/artifacts/upload/new`: drop a folder or a `.tgz`;
   hashes computed client-side, one diff against the store namespace, one
-  `commit_batch` (create/set/delete). `begin_upload {namespace}` records the
-  grant's scope — the store's `Commit` is canister-wide, so `end_upload
-  {bundle: true}` deletes anything written outside the namespace during the
-  grant, computes the bundle hash on-chain (`store_bundle` query does the same
-  any time). Shipping it is a release (below). Permission `wasm.upload`
-  ("Upload files (WASMs, bundles) to the store").
+  `commit_batch` (create/set/delete). The page then lists the namespace with
+  queries and hashes it as the conductor would; a bundle hash other than the
+  browser's fails the artifact. Shipping it is a release (below). Permission
+  `wasm.upload` ("Upload files (WASMs, bundles) to the store").
 
 ### Release candidates
 

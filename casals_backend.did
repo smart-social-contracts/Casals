@@ -168,6 +168,10 @@ service : {
   "stand_release_preview" : (text) -> (text) query;
   "stand_set" : (text) -> (text);
   "subnet_list" : (text) -> (text) query;
+  "upload_finish" : (text) -> (text);
+  "upload_get" : (text) -> (text) query;
+  "upload_item" : (text) -> (text);
+  "upload_start" : (text) -> (text);
   "wasm_authorize" : (text) -> (text);
   "wasm_list" : (text) -> (text) query;
   "wasm_revoke" : (text) -> (text);

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import { loadView, wasmAuthorize, wasmList, wasmRevoke, wasmUploadBegin, wasmUploadEnd, type OrchestraView, type Wasm } from '$lib/api';
+  import { loadView, wasmAuthorize, wasmList, wasmRevoke, wasmUploadBegin, wasmUploadClose, type OrchestraView, type Wasm } from '$lib/api';
   import { keysToErase, listArtifacts, matchesQuery, refOf, servedBundles, sortArtifacts, useLabel, type Artifact, type SortKey } from '$lib/artifacts';
   import { canDo, identity, isAuthenticated } from '$lib/auth';
   import { bundleHash } from '$lib/bundle';
@@ -9,8 +9,7 @@
   import CopyButton from '$lib/components/CopyButton.svelte';
   import DeleteArtifactsModal from '$lib/components/DeleteArtifactsModal.svelte';
   import FormModal, { type Field } from '$lib/components/FormModal.svelte';
-  import UploadArtifactModal from '$lib/components/UploadArtifactModal.svelte';
-  import UploadWasmModal from '$lib/components/UploadWasmModal.svelte';
+  import AuthorizeStoreFileModal from '$lib/components/AuthorizeStoreFileModal.svelte';
   import { canisterModuleHash } from '$lib/controllerAccess';
   import { toasts } from '$lib/stores/toast';
   import { deleteFromStore, formatBytes, formatUploadTime, listStore, storeFiles, uploadEpochMs, type StoreFile } from '$lib/wasmStoreClient';
@@ -170,7 +169,7 @@
         try {
           await deleteFromStore(id, store_id, keys);
         } finally {
-          await wasmUploadEnd();
+          await wasmUploadClose();
         }
       }
       selected = {};
@@ -182,13 +181,12 @@
 
   // ── upload and authorize ─────────────────────────────────────────────────
 
-  let uploading = $state(false);
   let authorizing = $state.raw<Artifact | null>(null);
-  let byHash = $state(false);
+  // /artifacts?authorize=hash, from the upload page: pin a WASM already in the store.
+  let byHash = $state(typeof location !== 'undefined' && new URLSearchParams(location.search).get('authorize') === 'hash');
   let modalBusy = $state(false);
 
   function closeUpload() {
-    uploading = false;
     authorizing = null;
     void refresh();
   }
@@ -254,12 +252,12 @@
     </div>
     <div class="flex items-center gap-2 self-start shrink-0">
       {#if $isAuthenticated}
-        <button class="btn-primary btn-sm" onclick={() => (uploading = true)}>
+        <a class="btn-primary btn-sm" href="/artifacts/upload/new">
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
           </svg>
           Upload
-        </button>
+        </a>
       {/if}
       <button class="btn-secondary btn-sm" onclick={refresh}>
         <svg class="w-4 h-4 {loading ? 'animate-spin' : ''}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -390,17 +388,8 @@
   {/if}
 </div>
 
-{#if uploading}
-  <UploadArtifactModal
-    knownNamespaces={artifacts.filter((a) => a.type === 'Bundle').map(refOf)}
-    ondone={closeUpload}
-    oncancel={closeUpload}
-    onbyhash={$canAuthorize ? () => { uploading = false; byHash = true; } : undefined}
-  />
-{/if}
-
 {#if authorizing}
-  <UploadWasmModal
+  <AuthorizeStoreFileModal
     existing={{ path: authorizing.keys[0].replace(/^\/wasm\//, ''), sha256: authorizing.sha256, size: authorizing.bytes }}
     ondone={closeUpload}
     oncancel={() => (authorizing = null)}

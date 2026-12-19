@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  PACK_BYTES,
+  packPieces,
+  pieceSizes,
   CANDID_EMPTY_ARG,
   CANDID_NULL_ARG,
   catalogForTarget,
@@ -174,4 +177,18 @@ test('pathUnderNamespace: bundle-relative path from a store key, for multi-segme
   // Round-trips with storeKey.
   const key = '/frontend/casals-ui/main/_app/immutable/chunks/a.js';
   assert.equal(storeKey('frontend/casals-ui/main', pathUnderNamespace(key, 'frontend/casals-ui/main')!), key);
+});
+
+test('small pieces travel many to a create_chunks call, never past the message limit', () => {
+  const MiB = 1024 * 1024;
+  assert.deepEqual(pieceSizes(0), [0]);
+  assert.deepEqual(pieceSizes(2.5 * MiB), [MiB, MiB, 0.5 * MiB]);
+  // 148 files of 33 KB (a realm frontend): 4 calls, not 148
+  const small = packPieces(Array(148).fill(33 * 1024));
+  assert.equal(small.length, 4);
+  assert.ok(small.every((pack) => pack.length * 33 * 1024 <= PACK_BYTES));
+  assert.deepEqual(small.flat(), [...Array(148).keys()]);
+  // a 1 MiB piece and a small one share a call; two 1 MiB pieces do not
+  assert.deepEqual(packPieces([MiB, 1000, MiB]), [[0, 1], [2]]);
+  assert.equal(packPieces(Array(500).fill(10)).length, 3); // at most 200 pieces a call
 });

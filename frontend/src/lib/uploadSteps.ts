@@ -34,14 +34,5 @@ export function duration(secs: number): string {
   return secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)} min ${secs % 60} s`;
 }
 
-/**
- * Seconds left to send `total` bytes at the rate seen so far, or null while there is too little to go on (under
- * 2 s or nothing sent yet) or nothing left to send.
- */
-export function secondsLeft(sent: number, total: number, elapsedMs: number): number | null {
-  if (sent <= 0 || sent >= total || elapsedMs < 2000) return null;
-  return Math.ceil(((total - sent) * elapsedMs) / sent / 1000);
-}
-
 /** The active step has run this long without news: say the wait is normal, and what not to do. */
 export const SLOW_AFTER_SECS = 20;

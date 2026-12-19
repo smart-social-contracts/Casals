@@ -182,6 +182,37 @@ export function hexToBytes(hex: string): Uint8Array {
   return out;
 }
 
+/** One create_chunks call carries at most this: an ingress message is at most 2 MiB, and needs room for its envelope. */
+export const PACK_BYTES = 1536 * 1024;
+const PACK_PIECES = 200;
+
+/**
+ * Pieces of these sizes, in order, put into create_chunks calls of at most PACK_BYTES (and PACK_PIECES) each; returns
+ * the pieces' indexes per call. A bundle's small files then travel many to a call instead of one call each.
+ */
+export function packPieces(sizes: number[], limit = PACK_BYTES): number[][] {
+  const packs: number[][] = [];
+  let pack: number[] = [];
+  let size = 0;
+  sizes.forEach((n, i) => {
+    if (pack.length && (size + n > limit || pack.length >= PACK_PIECES)) {
+      packs.push(pack);
+      pack = [];
+      size = 0;
+    }
+    pack.push(i);
+    size += n;
+  });
+  if (pack.length) packs.push(pack);
+  return packs;
+}
+
+/** The sizes of the pieces a file of `bytes` is sent in: 1 MiB each, the last one shorter, one (empty) for no bytes. */
+export function pieceSizes(bytes: number, chunk = 1024 * 1024): number[] {
+  const n = Math.max(1, Math.ceil(bytes / chunk));
+  return Array.from({ length: n }, (_, i) => Math.max(0, Math.min(chunk, bytes - i * chunk)));
+}
+
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;

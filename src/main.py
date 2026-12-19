@@ -20,6 +20,7 @@ import orchestra  # noqa: E402
 import snapshots  # noqa: E402
 import stands  # noqa: E402
 import up  # noqa: E402
+import uploads  # noqa: E402
 import wasms  # noqa: E402
 from op import dispatch, run  # noqa: E402
 
@@ -200,6 +201,14 @@ def stand_release_preview(args: text) -> text: return run(dispatch(batons.stand_
 def stand_set(args: text) -> Async[text]: return (yield from dispatch(stands.stand_set, args))
 @query
 def subnet_list(args: text) -> text: return run(dispatch(cycles.subnet_list, args))
+@update
+def upload_finish(args: text) -> Async[text]: return (yield from dispatch(uploads.upload_finish, args))
+@query
+def upload_get(args: text) -> text: return run(dispatch(uploads.upload_get, args))
+@update
+def upload_item(args: text) -> Async[text]: return (yield from dispatch(uploads.upload_item, args))
+@update
+def upload_start(args: text) -> Async[text]: return (yield from dispatch(uploads.upload_start, args))
 @update
 def wasm_authorize(args: text) -> Async[text]: return (yield from dispatch(wasms.wasm_authorize, args))
 @query
