@@ -16,6 +16,7 @@ import canisters  # noqa: E402
 import content  # noqa: E402
 import deployments  # noqa: E402
 import grants  # noqa: E402
+import migrate06  # noqa: E402
 import orchestra  # noqa: E402
 import snapshots  # noqa: E402
 import stands  # noqa: E402
@@ -45,7 +46,7 @@ class HttpResponse(Record):
 
 
 def start():
-    rounds.resume(content.deploy_round, deployments.advance, orchestra.reindex, stands.build, up.build_all)
+    rounds.resume(content.deploy_round, deployments.advance, migrate06.carry, orchestra.reindex, stands.build, up.build_all)
     chain.set_timer(0, cycles.refresh_subnets)
 
 
@@ -165,6 +166,8 @@ def grant_remove(args: text) -> Async[text]: return (yield from dispatch(grants.
 def grant_set(args: text) -> Async[text]: return (yield from dispatch(grants.grant_set, args))
 @update
 def me_set(args: text) -> Async[text]: return (yield from dispatch(orchestra.me_set, args))
+@query
+def migration_get(args: text) -> text: return run(dispatch(migrate06.migration_get, args))
 @query
 def monitor_key_get(args: text) -> text: return run(dispatch(orchestra.monitor_key_get, args))
 @update

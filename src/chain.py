@@ -31,6 +31,11 @@ def balance():
     return int(ic.canister_balance128())
 
 
+def instructions():
+    """Instructions this message has run since its last await."""
+    return int(ic.performance_counter(0))
+
+
 def commit():
     """An await with no effect: state changed before it survives a trap after it."""
     yield mgmt.raw_rand()

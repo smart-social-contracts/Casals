@@ -150,6 +150,7 @@ service : {
   "grant_remove" : (text) -> (text);
   "grant_set" : (text) -> (text);
   "me_set" : (text) -> (text);
+  "migration_get" : (text) -> (text) query;
   "monitor_key_get" : (text) -> (text) query;
   "monitor_key_rotate" : (text) -> (text);
   "orchestra_events" : (text) -> (text) query;
