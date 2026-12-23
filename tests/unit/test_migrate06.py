@@ -207,6 +207,24 @@ def test_settings_without_the_alias_and_a_conductor_with_no_events():
     assert o.env == "" and o.network == "" and o.multisig_id == ""
 
 
+def test_an_empty_name_or_description_is_the_stored_sheets_as_0_6_shows_it():
+    # staging's lcbqk: Settings holds neither, 0.6's get_settings answers the sheet's (main.py _orchestra_identity)
+    raw("Settings", {"key": "singleton", "orchestra_name": "", "orchestra_description": " "})
+    raw("SheetDocument", {"key": "singleton", "sheet_json": json.dumps({**SHEET, "name": "casals", "description": "Casals Demo"}),
+                          "env": "staging", "deployer": "dep"})
+    migrate()
+    o = orchestra()
+    assert (o.name, o.description) == ("casals", "Casals Demo")
+
+
+def test_a_name_in_settings_wins_over_the_sheets():
+    raw("Settings", {"key": "singleton", "orchestra_name": "kept", "orchestra_description": "mine"})
+    raw("SheetDocument", {"key": "singleton", "sheet_json": json.dumps({**SHEET, "name": "sheet", "description": "sheet's"}),
+                          "env": "staging", "deployer": "dep"})
+    migrate()
+    assert (orchestra().name, orchestra().description) == ("kept", "mine")
+
+
 def test_a_failed_step_leaves_an_event_and_stays_pending():
     conductor06()
     fake_chain.state["fail"]["random_bytes"] = "no randomness"

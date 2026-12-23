@@ -152,7 +152,11 @@ def install_arg(value):
 
 
 def copy_settings(o, s):
-    o.name, o.description = s.get("orchestra_name") or "", s.get("orchestra_description") or ""
+    # 0.6 reports an empty name or description as the stored sheet's (main.py _orchestra_identity, never persisted):
+    # staging's lcbqk keeps both empty in Settings and shows "casals", "Casals Demo".
+    _, sheet, _, _ = sheet_specs()
+    o.name = (s.get("orchestra_name") or "").strip() or (sheet.get("name") or "").strip()
+    o.description = (s.get("orchestra_description") or "").strip() or (sheet.get("description") or "").strip()
     o.store_id, o.frontend_id = s.get("wasm_store_canister_id") or "", s.get("casals_frontend_canister_id") or ""
     o.reserve = int(s.get("treasury_reserve") or 0)
     o.policy = {k: int(s[f]) for k, f in (("min", "default_min_cycles"), ("topup", "default_topup_cycles"),
