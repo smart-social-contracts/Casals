@@ -60,6 +60,10 @@ def now():
     return state["now"]
 
 
+def instructions():
+    return 0
+
+
 def balance():
     return state["balance"]
 

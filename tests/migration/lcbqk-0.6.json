@@ -1,0 +1,931 @@
+{
+ "$comment": "lcbqk-5qaaa-aaaai-ravda-cai (staging, Casals 0.6) as read before the 21 Dec 2026 staging run: the values tests/migration/from_0_6.py seeds. The notification address is replaced by one of example.org.",
+ "counts": {
+  "sections": 3,
+  "stands": 6,
+  "canisters": 14,
+  "authorized_wasms": 14,
+  "events": 280
+ },
+ "env": "staging",
+ "sheet": {
+  "conductor": {
+   "backend": {
+    "controllers": [
+     "$multisig",
+     "$deployer"
+    ],
+    "kind": "backend",
+    "mode": "managed",
+    "wasm": "casals-backend"
+   },
+   "commanders": [
+    {
+     "permissions": "*",
+     "principal": "$principal:operator"
+    },
+    {
+     "permissions": "*",
+     "principal": "$principal:admin"
+    }
+   ],
+   "frontend": {
+    "content": "frontend/casals-ui/main",
+    "controllers": [
+     "$self",
+     "$multisig",
+     "$deployer"
+    ],
+    "kind": "frontend",
+    "mode": "managed",
+    "wasm": "casals-frontend"
+   },
+   "settings": {
+    "orchestra_name": "casals"
+   },
+   "store": {
+    "controllers": [
+     "$self",
+     "$principal:operator",
+     "$deployer"
+    ],
+    "kind": "frontend",
+    "mode": "managed",
+    "wasm": "certified-assets@0.3.0"
+   }
+  },
+  "cycles": {
+   "conductor_min_balance_tc": 2.0,
+   "min_balance_tc": 0.5
+  },
+  "description": "Casals Demo",
+  "domains": [
+   {
+    "canister": "website",
+    "host": "$env.website_host"
+   },
+   {
+    "canister": "website",
+    "host": "$env.website_www_host"
+   },
+   {
+    "canister": "casals-frontend",
+    "host": "$env.demo_host"
+   },
+   {
+    "canister": "casals-frontend",
+    "host": "$env.demo_alias_host"
+   }
+  ],
+  "environments": {
+   "local": {
+    "cycles": {
+     "budget_tc": 100,
+     "min_balance_tc": 0.5
+    },
+    "demo_alias_host": "",
+    "demo_host": "",
+    "dns": {
+     "provider": "none"
+    },
+    "network": "local",
+    "principals": {
+     "admin": "sha256:ccadbf8d475e57765abdd4150b80abaa1cf0467e2c79b2f7f4adebc53d9b0e31",
+     "operator": "$deployer"
+    },
+    "website_host": "",
+    "website_www_host": ""
+   },
+   "production": {
+    "cycles": {
+     "budget_tc": 40,
+     "min_balance_tc": 2.0
+    },
+    "demo_alias_host": "casals.ic-casals.tech",
+    "demo_host": "demo.ic-casals.tech",
+    "dns": {
+     "provider": "cloudflare",
+     "token_env": "CLOUDFLARE_API_TOKEN",
+     "ttl": 60,
+     "zone": "ic-casals.tech"
+    },
+    "monitor": {
+     "principal": "wdtda-uafrj-6down-pxxwi-emhpc-uivwv-zdi3c-szrq7-hxodh-wlvas-iqe",
+     "url": "https://service.ic-casals.tech"
+    },
+    "network": "ic",
+    "principals": {
+     "admin": "lubdh-3xlmm-xvrgd-dik3k-qwk42-jq7ja-p73py-xm2wx-qgies-gfre7-nae",
+     "deployer": "$deployer",
+     "operator": "$deployer"
+    },
+    "public_read": true,
+    "website_host": "ic-casals.tech",
+    "website_www_host": "www.ic-casals.tech"
+   },
+   "staging": {
+    "cycles": {
+     "budget_tc": 30,
+     "min_balance_tc": 1.0
+    },
+    "demo_alias_host": "",
+    "demo_host": "casals.staging.ic-casals.tech",
+    "dns": {
+     "provider": "cloudflare",
+     "token_env": "CLOUDFLARE_API_TOKEN",
+     "ttl": 60,
+     "zone": "ic-casals.tech"
+    },
+    "monitor": {
+     "principal": "x5a7t-3syrx-klefo-c6ohm-gw4qj-lnkre-xv4fo-lxzw3-mpvz2-j4wr2-vae",
+     "url": "https://service.staging.ic-casals.tech"
+    },
+    "network": "ic",
+    "principals": {
+     "admin": "p6fix-kizta-n2rj5-nibj2-b6wt7-zpjki-ktkll-ystdq-su7md-5kcoa-eae",
+     "deployer": "$deployer",
+     "operator": "$deployer"
+    },
+    "website_host": "staging.ic-casals.tech",
+    "website_www_host": ""
+   }
+  },
+  "governance": {
+   "multisig": {
+    "controllers": [
+     "$multisig",
+     "$deployer"
+    ],
+    "kind": "backend",
+    "mode": "managed",
+    "signers": [
+     "$principal:operator"
+    ],
+    "threshold": 1,
+    "wasm": "orchestration-multisig@1.7.0"
+   }
+  },
+  "name": "casals",
+  "registry": {
+   "bundles": [
+    {
+     "path": "frontend/website/main",
+     "source": "local:../casals-website/dist"
+    },
+    {
+     "path": "frontend/casals-ui/main",
+     "sha256": "8f73d6539184e831cafcb4fd2b0cb1b73921cb7c27ebd2476829ab1c67b4da59",
+     "source": "local:dist"
+    },
+    {
+     "path": "frontend/hello-world/main",
+     "source": "local:seed/assets/hello-world"
+    }
+   ],
+   "wasms": [
+    {
+     "family": "casals-backend",
+     "source": "build:casals_backend",
+     "version": "main"
+    },
+    {
+     "family": "certified-assets",
+     "sha256": "75df75f39763077fd0333b4ac46ba03b2b23ec313fa85f79a2097bd98bb363d1",
+     "source": "local:seed/templates/certified-assets@0.3.0.wasm.gz",
+     "version": "0.3.0"
+    },
+    {
+     "family": "certified-assets",
+     "sha256": "63d122d0149a29f4e48603efdd7d2bce656a6a83bac1e3207897c68e8e225bb6",
+     "source": "local:seed/templates/hello-world-frontend.wasm.gz",
+     "version": "1.0.0"
+    },
+    {
+     "family": "orchestration-multisig",
+     "sha256": "68732f3a69213475a53971d51ca6a43c19610f8bbc5bbcf6a0c0404b7f6ae204",
+     "source": "local:seed/templates/orchestration-multisig@1.7.0.wasm.gz",
+     "version": "1.7.0"
+    },
+    {
+     "family": "orchestration-baton",
+     "sha256": "76dc936cca49b6931467397fd5cd760bb47992fef3e702da596db725a277aeb9",
+     "source": "local:seed/templates/orchestration-baton@1.6.0.wasm.gz",
+     "version": "1.6.0"
+    },
+    {
+     "family": "hello-world-motoko",
+     "sha256": "782bba4db1649343e562e4005776073e87e5e4babe2ddd3c60b3ee1883df81a3",
+     "source": "local:seed/templates/hello-world-motoko.wasm.gz",
+     "version": "1.0.0"
+    },
+    {
+     "family": "hello-world-rust",
+     "sha256": "b5403f98ce4a9bf21a4116a6128a7122094617606e81037e437ed113542ac9af",
+     "source": "local:seed/templates/hello-world-rust.wasm.gz",
+     "version": "1.0.0"
+    },
+    {
+     "family": "hello-world-basilisk",
+     "sha256": "d6ba35295c1ba72303b60ea3d0afd4338fc778354cc8deb07b225a237449ef29",
+     "source": "local:seed/templates/hello-world-basilisk@1.0.0.wasm.gz",
+     "version": "1.0.0"
+    },
+    {
+     "family": "hello-world-frontend",
+     "sha256": "63d122d0149a29f4e48603efdd7d2bce656a6a83bac1e3207897c68e8e225bb6",
+     "source": "local:seed/templates/hello-world-frontend.wasm.gz",
+     "version": "1.0.0"
+    },
+    {
+     "family": "hello-world-motoko",
+     "sha256": "d79d514b41857546c3da7eba25bae726da647c59633abedc73c036394f59ba03",
+     "source": "local:seed/templates/hello-world-motoko@1.1.0.wasm.gz",
+     "version": "1.1.0"
+    },
+    {
+     "family": "hello-world-rust",
+     "sha256": "b03837952de584d44b80d0749913736f356ae3800a3879213268dba7a0c96f9d",
+     "source": "local:seed/templates/hello-world-rust@1.1.0.wasm.gz",
+     "version": "1.1.0"
+    },
+    {
+     "family": "hello-world-basilisk",
+     "sha256": "f95e4cd6729ffcc6931b1ac302fe76dee366ffa10c72b50d9bd2688105859063",
+     "source": "local:seed/templates/hello-world-basilisk@1.4.0.wasm.gz",
+     "version": "1.4.0"
+    }
+   ]
+  },
+  "sections": [
+   {
+    "description": "Landing site served at ic-casals.tech (and www).",
+    "name": "Website",
+    "stands": [
+     {
+      "canisters": [
+       {
+        "content": "frontend/website/main",
+        "controllers": [
+         "$self",
+         "$deployer"
+        ],
+        "health": [
+         {
+          "http": "/index.html",
+          "status": 200
+         }
+        ],
+        "kind": "frontend",
+        "mode": "managed",
+        "name": "website",
+        "wasm": "certified-assets@1.0.0"
+       }
+      ],
+      "name": "Website"
+     }
+    ]
+   },
+   {
+    "description": "The Casals demo: one full-stack hello-world stand per backend language (Motoko, Rust, Python); each stand owns a Baton. Browse it at demo.ic-casals.tech or casals.ic-casals.tech.",
+    "name": "Demo",
+    "stands": [
+     {
+      "baton": {
+       "commanders": [
+        "$self",
+        "$stand.backend"
+       ],
+       "hand_off": "sole",
+       "manages": [
+        "backend",
+        "frontend"
+       ],
+       "threshold": 2
+      },
+      "canisters": [
+       {
+        "controllers": [
+         "$multisig",
+         "$deployer"
+        ],
+        "install_arg": {
+         "top_commander": "$self"
+        },
+        "kind": "backend",
+        "mode": "managed",
+        "name": "motoko-baton",
+        "wasm": "orchestration-baton@1.6.0"
+       },
+       {
+        "config": [
+         {
+          "args": {
+           "baton": "$stand.baton"
+          },
+          "converged_when": {
+           "equals_args": true,
+           "query": "get_canister_config_json"
+          },
+          "method": "set_canister_config_json"
+         }
+        ],
+        "controllers": [
+         "$stand.baton",
+         "$deployer"
+        ],
+        "kind": "backend",
+        "mode": "managed",
+        "name": "motoko-backend",
+        "wasm": "hello-world-motoko@1.1.0"
+       },
+       {
+        "content": "frontend/hello-world/main",
+        "controllers": [
+         "$stand.baton",
+         "$deployer"
+        ],
+        "files": {
+         "/canister_ids.js": "globalThis.__CANISTER_IDS={\"backend\":\"$stand.backend\",\"baton\":\"$stand.baton\"};"
+        },
+        "kind": "frontend",
+        "mode": "managed",
+        "name": "motoko-frontend",
+        "wasm": "certified-assets@0.3.0"
+       }
+      ],
+      "description": "Motoko hello-world + Baton + certified-assets frontend.",
+      "name": "Motoko"
+     },
+     {
+      "baton": {
+       "commanders": [
+        "$self",
+        "$stand.backend"
+       ],
+       "hand_off": "sole",
+       "manages": [
+        "backend",
+        "frontend"
+       ],
+       "threshold": 2
+      },
+      "canisters": [
+       {
+        "controllers": [
+         "$multisig",
+         "$deployer"
+        ],
+        "install_arg": {
+         "top_commander": "$self"
+        },
+        "kind": "backend",
+        "mode": "managed",
+        "name": "rust-baton",
+        "wasm": "orchestration-baton@1.6.0"
+       },
+       {
+        "config": [
+         {
+          "args": {
+           "baton": "$stand.baton"
+          },
+          "converged_when": {
+           "equals_args": true,
+           "query": "get_canister_config_json"
+          },
+          "method": "set_canister_config_json"
+         }
+        ],
+        "controllers": [
+         "$stand.baton",
+         "$deployer"
+        ],
+        "kind": "backend",
+        "mode": "managed",
+        "name": "rust-backend",
+        "wasm": "hello-world-rust@1.1.0"
+       },
+       {
+        "content": "frontend/hello-world/main",
+        "controllers": [
+         "$stand.baton",
+         "$deployer"
+        ],
+        "files": {
+         "/canister_ids.js": "globalThis.__CANISTER_IDS={\"backend\":\"$stand.backend\",\"baton\":\"$stand.baton\"};"
+        },
+        "kind": "frontend",
+        "mode": "managed",
+        "name": "rust-frontend",
+        "wasm": "certified-assets@0.3.0"
+       }
+      ],
+      "description": "Rust hello-world + Baton + certified-assets frontend.",
+      "name": "Rust"
+     },
+     {
+      "baton": {
+       "commanders": [
+        "$self",
+        "$stand.backend"
+       ],
+       "hand_off": "sole",
+       "manages": [
+        "backend",
+        "frontend"
+       ],
+       "threshold": 2
+      },
+      "canisters": [
+       {
+        "controllers": [
+         "$multisig",
+         "$deployer"
+        ],
+        "install_arg": {
+         "top_commander": "$self"
+        },
+        "kind": "backend",
+        "mode": "managed",
+        "name": "python-baton",
+        "wasm": "orchestration-baton@1.6.0"
+       },
+       {
+        "config": [
+         {
+          "args": {
+           "baton": "$stand.baton"
+          },
+          "converged_when": {
+           "equals_args": true,
+           "query": "get_canister_config_json"
+          },
+          "method": "set_canister_config_json"
+         }
+        ],
+        "controllers": [
+         "$stand.baton",
+         "$deployer"
+        ],
+        "kind": "backend",
+        "mode": "managed",
+        "name": "python-backend",
+        "wasm": "hello-world-basilisk@1.4.0"
+       },
+       {
+        "content": "frontend/hello-world/main",
+        "controllers": [
+         "$stand.baton",
+         "$deployer"
+        ],
+        "files": {
+         "/canister_ids.js": "globalThis.__CANISTER_IDS={\"backend\":\"$stand.backend\",\"baton\":\"$stand.baton\"};"
+        },
+        "kind": "frontend",
+        "mode": "managed",
+        "name": "python-frontend",
+        "wasm": "certified-assets@0.3.0"
+       }
+      ],
+      "description": "Basilisk hello-world + Baton + certified-assets frontend.",
+      "name": "Python"
+     }
+    ]
+   }
+  ],
+  "version": 2
+ },
+ "bindings": {
+  "casals-backend": "lcbqk-5qaaa-aaaai-ravda-cai",
+  "casals-frontend": "jrf7z-wiaaa-aaaag-azdha-cai",
+  "casals-store": "jwezn-3qaaa-aaaag-azdhq-cai",
+  "multisig": "lfaw6-qiaaa-aaaai-ravdq-cai",
+  "website": "kiosq-7aaaa-aaaai-ravea-cai",
+  "motoko-baton": "kppue-syaaa-aaaai-raveq-cai",
+  "motoko-backend": "kgm7y-eqaaa-aaaai-ravfa-cai",
+  "motoko-frontend": "kbnzm-jiaaa-aaaai-ravfq-cai",
+  "rust-baton": "kukib-iaaaa-aaaai-ravga-cai",
+  "rust-backend": "ktlov-fyaaa-aaaai-ravgq-cai",
+  "rust-frontend": "k2ifj-tqaaa-aaaai-ravha-cai",
+  "python-baton": "k5jd5-6iaaa-aaaai-ravhq-cai",
+  "python-backend": "iaunv-naaaa-aaaai-ravia-cai",
+  "python-frontend": "ihvlb-ayaaa-aaaai-raviq-cai"
+ },
+ "settings": {
+  "orchestra_name": "casals",
+  "orchestra_description": "Casals Demo",
+  "wasm_store_canister_id": "jwezn-3qaaa-aaaag-azdhq-cai",
+  "casals_frontend_canister_id": "jrf7z-wiaaa-aaaag-azdha-cai",
+  "public_read": false,
+  "open_access": false,
+  "delegated_destroy_principals": [],
+  "monitor_enabled": true,
+  "monitor_principal": "x5a7t-3syrx-klefo-c6ohm-gw4qj-lnkre-xv4fo-lxzw3-mpvz2-j4wr2-vae",
+  "monitor_service_url": "https://service.staging.ic-casals.tech/v1/lcbqk-5qaaa-aaaai-ravda-cai",
+  "default_min_cycles": 500000000000,
+  "default_topup_cycles": 1000000000000,
+  "treasury_reserve": 1000000000000,
+  "create_cycles": 2000000000000,
+  "cycles_autopilot": false,
+  "cycles_check_interval_secs": 3600,
+  "cycles_icp_autoconvert": true,
+  "cycles_sampling": false,
+  "cycles_sample_interval_secs": 3600,
+  "display_currency": "USD",
+  "subnet_whitelist": []
+ },
+ "notification": {
+  "principal": "p6fix-kizta-n2rj5-nibj2-b6wt7-zpjki-ktkll-ystdq-su7md-5kcoa-eae",
+  "email": "admin@example.org",
+  "verified": true
+ },
+ "sections": [
+  {
+   "name": "Casals",
+   "description": "Casals system canisters",
+   "commanders": [
+    {
+     "principal": "62e75-t5hl5-jtm6x-nkw6a-jcykv-zr4pr-eohoq-mg53n-7meud-v7op3-fqe",
+     "permissions": "*"
+    },
+    {
+     "principal": "p6fix-kizta-n2rj5-nibj2-b6wt7-zpjki-ktkll-ystdq-su7md-5kcoa-eae",
+     "permissions": "*"
+    }
+   ],
+   "stands": [
+    {
+     "name": "conductor",
+     "description": "Conductor: backend, frontend and WASM store",
+     "built": true,
+     "canisters": [
+      {
+       "name": "casals-backend",
+       "canister_id": "lcbqk-5qaaa-aaaai-ravda-cai",
+       "kind": "backend",
+       "wasm_type": "basilisk",
+       "wasm_key": "casals-backend",
+       "wasm_hash": "",
+       "status": "installed",
+       "adopted": false,
+       "controllers": []
+      },
+      {
+       "name": "casals-frontend",
+       "canister_id": "jrf7z-wiaaa-aaaag-azdha-cai",
+       "kind": "frontend",
+       "wasm_type": "assets",
+       "wasm_key": "casals-frontend",
+       "wasm_hash": "",
+       "status": "installed",
+       "adopted": false,
+       "controllers": []
+      },
+      {
+       "name": "casals-store",
+       "canister_id": "jwezn-3qaaa-aaaag-azdhq-cai",
+       "kind": "frontend",
+       "wasm_type": "assets",
+       "wasm_key": "casals-store",
+       "wasm_hash": "",
+       "status": "installed",
+       "adopted": false,
+       "controllers": []
+      }
+     ]
+    },
+    {
+     "name": "governance",
+     "description": "Orchestration governance: multisig",
+     "built": true,
+     "canisters": [
+      {
+       "name": "multisig",
+       "canister_id": "lfaw6-qiaaa-aaaai-ravdq-cai",
+       "kind": "backend",
+       "wasm_type": "multisig",
+       "wasm_key": "orchestration-multisig@1.6.0",
+       "wasm_hash": "c8d3adecf9bea8d9e7811cfa5d9eda8f61723c770f85132b91c8b2cffb37974f",
+       "status": "installed",
+       "adopted": false,
+       "controllers": [
+        "62e75-t5hl5-jtm6x-nkw6a-jcykv-zr4pr-eohoq-mg53n-7meud-v7op3-fqe",
+        "lfaw6-qiaaa-aaaai-ravdq-cai"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Demo",
+   "description": "",
+   "commanders": [],
+   "stands": [
+    {
+     "name": "Motoko",
+     "description": "",
+     "built": true,
+     "canisters": [
+      {
+       "name": "motoko-baton",
+       "canister_id": "kppue-syaaa-aaaai-raveq-cai",
+       "kind": "backend",
+       "wasm_type": "baton",
+       "wasm_key": "orchestration-baton@1.5.1",
+       "wasm_hash": "2143faa8bc8e8e516ff065d30149ca2439aef733a0a23b8e104710e89a9b9ae1",
+       "status": "installed",
+       "adopted": false,
+       "controllers": [
+        "62e75-t5hl5-jtm6x-nkw6a-jcykv-zr4pr-eohoq-mg53n-7meud-v7op3-fqe",
+        "lfaw6-qiaaa-aaaai-ravdq-cai"
+       ]
+      },
+      {
+       "name": "motoko-backend",
+       "canister_id": "kgm7y-eqaaa-aaaai-ravfa-cai",
+       "kind": "backend",
+       "wasm_type": "motoko",
+       "wasm_key": "hello-world-motoko@1.1.0",
+       "wasm_hash": "d79d514b41857546c3da7eba25bae726da647c59633abedc73c036394f59ba03",
+       "status": "installed",
+       "adopted": false,
+       "controllers": [
+        "62e75-t5hl5-jtm6x-nkw6a-jcykv-zr4pr-eohoq-mg53n-7meud-v7op3-fqe",
+        "kppue-syaaa-aaaai-raveq-cai"
+       ]
+      },
+      {
+       "name": "motoko-frontend",
+       "canister_id": "kbnzm-jiaaa-aaaai-ravfq-cai",
+       "kind": "backend",
+       "wasm_type": "assets",
+       "wasm_key": "certified-assets@0.3.0",
+       "wasm_hash": "75df75f39763077fd0333b4ac46ba03b2b23ec313fa85f79a2097bd98bb363d1",
+       "status": "installed",
+       "adopted": false,
+       "controllers": [
+        "62e75-t5hl5-jtm6x-nkw6a-jcykv-zr4pr-eohoq-mg53n-7meud-v7op3-fqe",
+        "kppue-syaaa-aaaai-raveq-cai"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Rust",
+     "description": "",
+     "built": true,
+     "canisters": [
+      {
+       "name": "rust-baton",
+       "canister_id": "kukib-iaaaa-aaaai-ravga-cai",
+       "kind": "backend",
+       "wasm_type": "baton",
+       "wasm_key": "orchestration-baton@1.5.1",
+       "wasm_hash": "2143faa8bc8e8e516ff065d30149ca2439aef733a0a23b8e104710e89a9b9ae1",
+       "status": "installed",
+       "adopted": false,
+       "controllers": [
+        "62e75-t5hl5-jtm6x-nkw6a-jcykv-zr4pr-eohoq-mg53n-7meud-v7op3-fqe",
+        "lfaw6-qiaaa-aaaai-ravdq-cai"
+       ]
+      },
+      {
+       "name": "rust-backend",
+       "canister_id": "ktlov-fyaaa-aaaai-ravgq-cai",
+       "kind": "backend",
+       "wasm_type": "rust",
+       "wasm_key": "hello-world-rust@1.1.0",
+       "wasm_hash": "b03837952de584d44b80d0749913736f356ae3800a3879213268dba7a0c96f9d",
+       "status": "installed",
+       "adopted": false,
+       "controllers": [
+        "62e75-t5hl5-jtm6x-nkw6a-jcykv-zr4pr-eohoq-mg53n-7meud-v7op3-fqe",
+        "kukib-iaaaa-aaaai-ravga-cai"
+       ]
+      },
+      {
+       "name": "rust-frontend",
+       "canister_id": "k2ifj-tqaaa-aaaai-ravha-cai",
+       "kind": "backend",
+       "wasm_type": "assets",
+       "wasm_key": "certified-assets@0.3.0",
+       "wasm_hash": "75df75f39763077fd0333b4ac46ba03b2b23ec313fa85f79a2097bd98bb363d1",
+       "status": "installed",
+       "adopted": false,
+       "controllers": [
+        "62e75-t5hl5-jtm6x-nkw6a-jcykv-zr4pr-eohoq-mg53n-7meud-v7op3-fqe",
+        "kukib-iaaaa-aaaai-ravga-cai"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Python",
+     "description": "",
+     "built": true,
+     "canisters": [
+      {
+       "name": "python-baton",
+       "canister_id": "k5jd5-6iaaa-aaaai-ravhq-cai",
+       "kind": "backend",
+       "wasm_type": "baton",
+       "wasm_key": "orchestration-baton@1.5.1",
+       "wasm_hash": "2143faa8bc8e8e516ff065d30149ca2439aef733a0a23b8e104710e89a9b9ae1",
+       "status": "installed",
+       "adopted": false,
+       "controllers": [
+        "62e75-t5hl5-jtm6x-nkw6a-jcykv-zr4pr-eohoq-mg53n-7meud-v7op3-fqe",
+        "lfaw6-qiaaa-aaaai-ravdq-cai"
+       ]
+      },
+      {
+       "name": "python-backend",
+       "canister_id": "iaunv-naaaa-aaaai-ravia-cai",
+       "kind": "backend",
+       "wasm_type": "basilisk",
+       "wasm_key": "hello-world-basilisk@1.4.0",
+       "wasm_hash": "f95e4cd6729ffcc6931b1ac302fe76dee366ffa10c72b50d9bd2688105859063",
+       "status": "installed",
+       "adopted": false,
+       "controllers": [
+        "62e75-t5hl5-jtm6x-nkw6a-jcykv-zr4pr-eohoq-mg53n-7meud-v7op3-fqe",
+        "k5jd5-6iaaa-aaaai-ravhq-cai"
+       ]
+      },
+      {
+       "name": "python-frontend",
+       "canister_id": "ihvlb-ayaaa-aaaai-raviq-cai",
+       "kind": "backend",
+       "wasm_type": "assets",
+       "wasm_key": "certified-assets@0.3.0",
+       "wasm_hash": "75df75f39763077fd0333b4ac46ba03b2b23ec313fa85f79a2097bd98bb363d1",
+       "status": "installed",
+       "adopted": false,
+       "controllers": [
+        "62e75-t5hl5-jtm6x-nkw6a-jcykv-zr4pr-eohoq-mg53n-7meud-v7op3-fqe",
+        "k5jd5-6iaaa-aaaai-ravhq-cai"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Website",
+   "description": "",
+   "commanders": [],
+   "stands": [
+    {
+     "name": "Website",
+     "description": "",
+     "built": false,
+     "canisters": [
+      {
+       "name": "website",
+       "canister_id": "kiosq-7aaaa-aaaai-ravea-cai",
+       "kind": "backend",
+       "wasm_type": "assets",
+       "wasm_key": "certified-assets@1.0.0",
+       "wasm_hash": "63d122d0149a29f4e48603efdd7d2bce656a6a83bac1e3207897c68e8e225bb6",
+       "status": "installed",
+       "adopted": false,
+       "controllers": [
+        "62e75-t5hl5-jtm6x-nkw6a-jcykv-zr4pr-eohoq-mg53n-7meud-v7op3-fqe",
+        "lcbqk-5qaaa-aaaai-ravda-cai"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "wasms": [
+  {
+   "key": "casals-backend@main",
+   "registry_namespace": "wasm",
+   "registry_path": "casals-backend@main.wasm.gz",
+   "wasm_hash": "0d5b59fa657bd3fd8b417e2022ee889a476c70d9c5e6ad584df65f4035b2df34",
+   "kind": "backend",
+   "wasm_type": "basilisk",
+   "memory_keep": ""
+  },
+  {
+   "key": "certified-assets@1.0.0",
+   "registry_namespace": "wasm",
+   "registry_path": "certified-assets@1.0.0.wasm.gz",
+   "wasm_hash": "63d122d0149a29f4e48603efdd7d2bce656a6a83bac1e3207897c68e8e225bb6",
+   "kind": "backend",
+   "wasm_type": "assets",
+   "memory_keep": ""
+  },
+  {
+   "key": "certified-assets@0.3.0",
+   "registry_namespace": "wasm",
+   "registry_path": "certified-assets@0.3.0.wasm.gz",
+   "wasm_hash": "75df75f39763077fd0333b4ac46ba03b2b23ec313fa85f79a2097bd98bb363d1",
+   "kind": "backend",
+   "wasm_type": "assets",
+   "memory_keep": ""
+  },
+  {
+   "key": "hello-world-basilisk@1.4.0",
+   "registry_namespace": "wasm",
+   "registry_path": "hello-world-basilisk@1.4.0.wasm.gz",
+   "wasm_hash": "f95e4cd6729ffcc6931b1ac302fe76dee366ffa10c72b50d9bd2688105859063",
+   "kind": "backend",
+   "wasm_type": "basilisk",
+   "memory_keep": ""
+  },
+  {
+   "key": "hello-world-basilisk@1.0.0",
+   "registry_namespace": "wasm",
+   "registry_path": "hello-world-basilisk@1.0.0.wasm.gz",
+   "wasm_hash": "d6ba35295c1ba72303b60ea3d0afd4338fc778354cc8deb07b225a237449ef29",
+   "kind": "backend",
+   "wasm_type": "basilisk",
+   "memory_keep": ""
+  },
+  {
+   "key": "hello-world-frontend@1.0.0",
+   "registry_namespace": "wasm",
+   "registry_path": "hello-world-frontend@1.0.0.wasm.gz",
+   "wasm_hash": "63d122d0149a29f4e48603efdd7d2bce656a6a83bac1e3207897c68e8e225bb6",
+   "kind": "backend",
+   "wasm_type": "assets",
+   "memory_keep": ""
+  },
+  {
+   "key": "hello-world-motoko@1.1.0",
+   "registry_namespace": "wasm",
+   "registry_path": "hello-world-motoko@1.1.0.wasm.gz",
+   "wasm_hash": "d79d514b41857546c3da7eba25bae726da647c59633abedc73c036394f59ba03",
+   "kind": "backend",
+   "wasm_type": "motoko",
+   "memory_keep": ""
+  },
+  {
+   "key": "hello-world-motoko@1.0.0",
+   "registry_namespace": "wasm",
+   "registry_path": "hello-world-motoko@1.0.0.wasm.gz",
+   "wasm_hash": "782bba4db1649343e562e4005776073e87e5e4babe2ddd3c60b3ee1883df81a3",
+   "kind": "backend",
+   "wasm_type": "motoko",
+   "memory_keep": ""
+  },
+  {
+   "key": "hello-world-rust@1.1.0",
+   "registry_namespace": "wasm",
+   "registry_path": "hello-world-rust@1.1.0.wasm.gz",
+   "wasm_hash": "b03837952de584d44b80d0749913736f356ae3800a3879213268dba7a0c96f9d",
+   "kind": "backend",
+   "wasm_type": "rust",
+   "memory_keep": ""
+  },
+  {
+   "key": "hello-world-rust@1.0.0",
+   "registry_namespace": "wasm",
+   "registry_path": "hello-world-rust@1.0.0.wasm.gz",
+   "wasm_hash": "b5403f98ce4a9bf21a4116a6128a7122094617606e81037e437ed113542ac9af",
+   "kind": "backend",
+   "wasm_type": "rust",
+   "memory_keep": ""
+  },
+  {
+   "key": "orchestration-baton@1.6.0",
+   "registry_namespace": "wasm",
+   "registry_path": "orchestration-baton@1.6.0.wasm.gz",
+   "wasm_hash": "76dc936cca49b6931467397fd5cd760bb47992fef3e702da596db725a277aeb9",
+   "kind": "backend",
+   "wasm_type": "baton",
+   "memory_keep": ""
+  },
+  {
+   "key": "orchestration-baton@1.5.1",
+   "registry_namespace": "wasm",
+   "registry_path": "orchestration-baton@1.5.1.wasm.gz",
+   "wasm_hash": "2143faa8bc8e8e516ff065d30149ca2439aef733a0a23b8e104710e89a9b9ae1",
+   "kind": "backend",
+   "wasm_type": "baton",
+   "memory_keep": ""
+  },
+  {
+   "key": "orchestration-multisig@1.7.0",
+   "registry_namespace": "wasm",
+   "registry_path": "orchestration-multisig@1.7.0.wasm.gz",
+   "wasm_hash": "68732f3a69213475a53971d51ca6a43c19610f8bbc5bbcf6a0c0404b7f6ae204",
+   "kind": "backend",
+   "wasm_type": "multisig",
+   "memory_keep": ""
+  },
+  {
+   "key": "orchestration-multisig@1.6.0",
+   "registry_namespace": "wasm",
+   "registry_path": "orchestration-multisig@1.6.0.wasm.gz",
+   "wasm_hash": "c8d3adecf9bea8d9e7811cfa5d9eda8f61723c770f85132b91c8b2cffb37974f",
+   "kind": "backend",
+   "wasm_type": "multisig",
+   "memory_keep": ""
+  }
+ ]
+}
