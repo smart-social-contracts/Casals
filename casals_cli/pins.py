@@ -136,13 +136,28 @@ def check_pins(sheet: dict, env: str, fetch=fetch_url, key: bytes | None = None,
     return out
 
 
+def summary(rows: list[dict]) -> dict:
+    """How many rows were checked against a signed release, and how many could not be: a sheet whose rows are not
+    from releases passes, and says so."""
+    counts = {result: sum(r["result"] == result for r in rows) for result in ("ok", "failed", "refused", "unpinned",
+                                                                               "not a release")}
+    unchecked = counts["not a release"] + counts["unpinned"]
+    line = (f"{counts['ok'] + counts['failed']} checked ({counts['failed']} failed), {counts['refused']} refused, "
+            f"{unchecked} not checked ({counts['not a release']} not from a release, {counts['unpinned']} unpinned)")
+    return {"checked": counts["ok"] + counts["failed"], "failed": counts["failed"], "refused": counts["refused"],
+            "not_checked": unchecked, "line": line}
+
+
 def cmd_pins(args) -> None:
     rows = check_pins(load_json_file(args.sheet), args.env)
+    counts = summary(rows)
     if getattr(args, "json", False):
-        emit_json({"ok": not any(r["result"] in ("failed", "refused") for r in rows), "rows": rows})
+        emit_json({"ok": not any(r["result"] in ("failed", "refused") for r in rows), "rows": rows,
+                   "summary": counts})
     else:
         for r in rows:
             print(f"{r['result']:13} {r['kind']:6} {r['row']:45} {r['detail']}")
+        print(counts["line"])
     bad = [r for r in rows if r["result"] in ("failed", "refused")]
     if bad:
         emit_error(f"{len(bad)} of {len(rows)} registry row(s) failed the check", rows=bad)

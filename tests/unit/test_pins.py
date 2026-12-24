@@ -105,3 +105,10 @@ def test_the_release_key_ships_with_the_cli(tmp_path):
                           str(pins.RELEASE_KEY)], capture_output=True, text=True, check=True,
                          env={**os.environ, "GNUPGHOME": str(tmp_path)}).stdout
     assert f"fpr:::::::::{pins.RELEASE_KEY_FINGERPRINT}:" in out.splitlines()
+
+
+def test_the_output_ends_with_what_was_not_checked(signer):
+    doc = sheet(wasm={"source": "local:build/app.wasm.gz"})
+    rows, _ = check(signer, doc)
+    assert pins.summary(rows) == {"checked": 1, "failed": 0, "refused": 0, "not_checked": 1, "line":
+                                  "1 checked (0 failed), 0 refused, 1 not checked (1 not from a release, 0 unpinned)"}
