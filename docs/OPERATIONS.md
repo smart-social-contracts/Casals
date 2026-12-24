@@ -282,6 +282,19 @@ Only drain fees plus a few billion cycles of dust are lost. To move a
 treasury without deleting the old conductor: `casals treasury-send --to
 <id> --all`.
 
+### Who writes to the store
+
+The store's `Commit` permission belongs to its controllers (the deployer that
+`casals up` makes one) and, for an hour after their last word, to an upload
+page or a `wasm_upload_begin` caller. The conductor keeps those grants in
+stable memory and sweeps them on a timer and when it starts, upgrades
+included: a grant that ran out is revoked, and so is Commit held by anyone
+else who is neither a controller of the store nor uploading. An account that
+was given Commit on the store by hand (a build account, say) loses it at the
+first sweep: make it a controller of the store or let it use the upload
+grant. A revoke the store refuses (stopped, out of cycles) is tried again an
+hour later, with one line in the conductor's log.
+
 ### Notification addresses
 
 Anyone with a grant saves their own notification address on the Settings page

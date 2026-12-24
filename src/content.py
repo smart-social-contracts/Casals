@@ -63,6 +63,19 @@ def body(file, content, key):
     return (yield from store.read(orchestra().store_id, f"/{content}{key}"))
 
 
+def mismatch(c, content, found, pin, expected, build):
+    """The refusal of a bundle other than the one pinned, with the way out for where the pin came from."""
+    head = f"store bundle {content} is {found[:12]}"
+    if expected:
+        return f"{head}, expected {expected[:12]}"
+    if build:
+        return (f"{head}, but the stand template of section '{c.stand.section.name}' pins {pin[:12]} (content_sha256). "
+                f"If {content} was uploaded again on purpose, write the template again with content_sha256 {found} "
+                "(section_set), then create the stand again")
+    return (f"{head}, not the {pin[:12]} this frontend was shipped with: it changed in the store since. Deploy it "
+            "again (content_deploy) to ship what the store holds now")
+
+
 def sync(c, expected="", content=None, build=""):
     """Write up to MAX_FILES files of `content` (the row's own by default) to `c`; returns how many are left.
     `build` names the stand whose build this is, if it is one: its progress is noted.
@@ -75,7 +88,7 @@ def sync(c, expected="", content=None, build=""):
     want = yield from listed(c, content)
     pin, found = expected or (c.content_sha256 if own else ""), bundle_hash(want)
     if pin and found != pin:
-        raise ValueError(f"store bundle {content} is {found[:12]}, expected {pin[:12]}")
+        raise ValueError(mismatch(c, content, found, pin, expected, build))
     if own and not c.content_sha256:
         c.content_sha256 = found
     live = yield from store.files(c.canister_id)
@@ -146,7 +159,7 @@ def content_deploy(principal, args):
     c.content, c.content_sha256 = namespace, pin
     try:
         yield from may_write(c)
-        remaining = yield from sync(c)
+        remaining = yield from sync(c, pin)
     except Exception:
         c.content, c.content_sha256 = before
         raise

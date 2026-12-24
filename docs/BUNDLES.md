@@ -105,6 +105,14 @@ Python API: `casals_cli.bundle` — `read_dir`, `read_tgz`, `write_tgz`,
   one that changed in the store meanwhile stops it with "store bundle X is …,
   expected …". A `content_deploy` pins anew; `canister_set` with another
   `content` clears the pin.
+- **The same namespace uploaded again.** A namespace that is uploaded again on
+  purpose (a `main` that follows a branch) keeps the old hash in every stand
+  template that pins it: `casals upgrade --content <namespace>` and the upload
+  page change the store and the frontends they deploy to, not the templates.
+  A new stand from such a template then stops with "the stand template of
+  section … pins …"; write the template again with the new `content_sha256`
+  (`section_set`, the error names the hash), then create the stand again. A
+  template without `content_sha256` pins nothing ahead of its stands.
 - **Planner.** Compares the store namespace with what the canister serves.
   Drift reads "bundle X → bundle Y", and a `sync_assets` item brings the
   canister to the namespace; files that left the bundle are deleted. A store

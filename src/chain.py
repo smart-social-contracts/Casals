@@ -33,6 +33,11 @@ def balance():
     return int(ic.canister_balance128())
 
 
+def log(text):
+    """A line in the conductor's canister log, which its controllers and log viewer read."""
+    ic.print(text)
+
+
 def instructions():
     """Instructions this message has run since its last await."""
     return int(ic.performance_counter(0))

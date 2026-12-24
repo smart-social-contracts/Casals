@@ -5,6 +5,7 @@ from model import Wasm, orchestra, page_of
 from op import op
 
 UPLOAD_SECS = 3600
+RETRY_SECS = 3600  # after a revoke the store refused (stopped, out of cycles): the sweep tries again
 
 FIELDS = ("path", "sha256", "kind", "type", "memory_keep")
 
@@ -40,31 +41,58 @@ def writers():
     return orchestra().store_writers
 
 
+def revoke(who):
+    """Take ``who``'s Commit on the store away; the error, if the store refused, else ""."""
+    try:
+        yield from store.permit(orchestra().store_id, who, False)
+        return ""
+    except Exception as e:
+        return f"{who}: {str(e)[:200]}"
+
+
+def retry_later(failed):
+    """A grant the store did not take back stays out of store_writers, so the sweep's pass over the store's own list
+    finds it again: arm that sweep, and say so once in the log."""
+    if failed:
+        chain.log(f"store Commit: {len(failed)} step(s) of the sweep did not go through, trying again in {RETRY_SECS} s: "
+                  f"{failed[0]}")
+        chain.set_timer(RETRY_SECS, sweep)
+
+
 def expire(now):
-    """Revoke the grant of every principal whose holds have all run out."""
+    """Revoke the grant of every principal whose holds have all run out; the errors of those the store refused."""
     held = writers()
     ended = [who for who, holders in held.items() if max(holders.values(), default=0) <= now]
     if ended:
         orchestra().store_writers = {who: h for who, h in held.items() if who not in ended}
+    failed = []
     for who in ended:
-        yield from store.permit(orchestra().store_id, who, False)
+        failed += [e for e in [(yield from revoke(who))] if e]
+    return failed
 
 
 def sweep():
     """On a timer, and when the conductor starts (after an upgrade too): end the holds that ran out, then revoke Commit
     from anyone else the store lets write except its controllers, such as a grant an earlier conductor kept only in
-    memory. Arms itself again for the next hold to run out."""
+    memory. Arms itself again for the next hold to run out, and sooner after a revoke the store refused."""
     store_id = orchestra().store_id
     if not store_id:
         return
-    yield from expire(chain.now())
+    failed = yield from expire(chain.now())
     try:
         keep = set((yield from chain.status(store_id))["controllers"]) | {chain.self_id()}
-        for who in (yield from store.permitted(store_id)):
-            if who not in keep and who not in writers():  # read again: a hold may have begun meanwhile
-                yield from store.permit(store_id, who, False)
     except Exception:
-        pass  # the conductor cannot read the store's controllers: it leaves the store's own list as it is
+        keep = None  # the conductor cannot read the store's controllers: it leaves the store's own list as it is
+    if keep is not None:
+        try:
+            listed = yield from store.permitted(store_id)
+            failed = []  # a grant whose revoke failed above is still on the list, so this pass tries it again
+        except Exception as e:
+            listed, failed = [], failed + [f"the store's list: {str(e)[:200]}"]
+        for who in listed:
+            if who not in keep and who not in writers():  # read again: a hold may have begun meanwhile
+                failed += [e for e in [(yield from revoke(who))] if e]
+    retry_later(failed)
     ends = [until for holders in writers().values() for until in holders.values()]
     if ends:
         chain.set_timer(max(1, min(ends) - chain.now()), sweep)
@@ -73,7 +101,7 @@ def sweep():
 def hold(principal, holder):
     """Grant ``principal`` Commit on the store for ``holder``, for UPLOAD_SECS from now; returns until when."""
     now = chain.now()
-    yield from expire(now)
+    retry_later((yield from expire(now)))
     held = writers()
     held.setdefault(principal, {})[holder] = now + UPLOAD_SECS
     orchestra().store_writers = held  # before the grant, so that a sweep meanwhile counts it
@@ -100,9 +128,8 @@ def release(principal, holder):
     if not mine:
         held.pop(principal, None)
     orchestra().store_writers = held
-    if not mine:
-        yield from store.permit(orchestra().store_id, principal, False)
-    yield from expire(chain.now())
+    failed = [e for e in [(yield from revoke(principal))] if e] if not mine else []
+    retry_later(failed + (yield from expire(chain.now())))
 
 
 @op("wasm.upload")

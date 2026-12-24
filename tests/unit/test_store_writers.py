@@ -89,7 +89,8 @@ def test_a_deploy_ships_one_bundle_in_every_round():
     content.bundles.clear()  # the listing a later round reads
     run_timers()
     assert call("content_status")["deploys"][0]["status"] == "failed"
-    assert f"expected {first[:12]}" in call("content_status")["deploys"][0]["error"]
+    assert f"not the {first[:12]} this frontend was shipped with" in call("content_status")["deploys"][0]["error"]
+    assert "Deploy it again (content_deploy)" in call("content_status")["deploys"][0]["error"]
     assert state["canisters"][Canister["web"].canister_id]["assets"].get("/f29.js") != b"swapped in between"
 
 
@@ -116,7 +117,10 @@ def test_a_new_stand_ships_the_bundle_its_template_names():
     realm_frontend(sha="ab" * 32)
     call("stand_create", section="Tenants", name="t1")
     run_timers()
-    assert "store bundle web/v9 is" in Stand["t1"].build_error and "expected abababababab" in Stand["t1"].build_error
+    found = bundle("/web/v9")
+    assert (f"store bundle web/v9 is {found[:12]}, but the stand template of section 'Tenants' pins abababababab"
+            in Stand["t1"].build_error)
+    assert f"write the template again with content_sha256 {found} (section_set)" in Stand["t1"].build_error
     realm_frontend(sha=bundle("/web/v9"))
     call("stand_create", section="Tenants", name="t2")
     run_timers()
@@ -163,3 +167,28 @@ def test_rows_stored_before_load_with_no_writers_and_no_pin():
     db.save("Orchestra", o._id, {k: v for k, v in db.load("Orchestra", o._id).items() if k != "store_writers"})
     assert Canister.load(c._id).content_sha256 == "" and orchestra().store_writers == {}
     assert Wasm["app@1"] and run(wasms.sweep()) is None
+
+
+def test_a_revoke_the_store_refuses_once_is_taken_up_by_the_same_sweep():
+    uploading()
+    state["permits"]["left-by-an-earlier-conductor"] = True
+    state["now"] += wasms.UPLOAD_SECS
+    state["fail"]["permit"] = "IC0508: canister is stopped"  # the revoke of the upload that ended
+    state["timers"].clear()
+    run(wasms.sweep())
+    assert state["permits"] == {"dev": False, "left-by-an-earlier-conductor": False}, "the pass over the list went on"
+    assert orchestra().store_writers == {} and "log" not in state and state["timers"] == []
+
+
+def test_a_revoke_the_store_refuses_while_its_list_cannot_be_read_is_tried_again_in_an_hour():
+    uploading()
+    state["now"] += wasms.UPLOAD_SECS
+    state["fail"].update(permit="IC0508: canister is stopped", permitted="IC0207: out of cycles")
+    state["timers"].clear()
+    run(wasms.sweep())
+    assert state["permits"]["dev"] is True and orchestra().store_writers == {}
+    assert state["log"] == ["store Commit: 2 step(s) of the sweep did not go through, trying again in 3600 s: "
+                            "dev: IC0508: canister is stopped"]
+    assert state["timers"] == [(wasms.RETRY_SECS, wasms.sweep)]
+    sweeps_due()
+    assert state["permits"]["dev"] is False and len(state["log"]) == 1 and state["timers"] == []

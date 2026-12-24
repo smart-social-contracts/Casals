@@ -83,6 +83,10 @@ def balance():
     return state["balance"]
 
 
+def log(text):
+    state.setdefault("log", []).append(text)
+
+
 def set_timer(secs, cb):
     state["timers"].append((secs, cb))
 
