@@ -58,3 +58,11 @@ def test_a_cached_copy_that_changed_is_refused(cache):
     template.cache_path().write_bytes(b"changed in the cache")
     with pytest.raises(SystemExit, match="refusing to build on it"):
         template.ensure(lambda *a: pytest.fail("no fetch over a cached copy"))
+
+
+def test_a_developer_build_takes_the_pinned_template_too():
+    recipe = (ROOT / "Makefile").read_text().split("build-backend:\n", 1)[1].split("\n\n", 1)[0]
+    pinned, built = recipe.index("python3 scripts/basilisk_template.py"), recipe.index("python3 -m basilisk")
+    assert pinned < built and 'BASILISK_TEMPLATE_WASM="$$template"' in recipe and '[ -f "$$template" ] ||' in recipe
+    migration = (ROOT / ".github" / "workflows" / "migration-0-6.yml").read_text()
+    assert "sha256sum -c -" in migration and "BASILISK_TEMPLATE_WASM=/tmp/cpython-template-0.15.1.wasm" in migration
