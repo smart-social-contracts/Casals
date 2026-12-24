@@ -1,6 +1,7 @@
 # A released 0.7.1 or 0.8 conductor upgraded to this branch keeps its rows and runs this branch's rules
-# (tests/migration/from_0_8.py), and the released 0.8.1-rc4 page's calls answer on it as before
-# (tests/migration/page_0_8.py). Each release's conductor is checked against the module hash its release lists.
+# (tests/migration/from_0_8.py); the released 0.8.1-rc4 page's calls answer on it as before, and again after the
+# way back to 0.8.1-rc4 (tests/migration/page_0_8.py). Each release's conductor is checked against the module
+# hash its release lists.
 name: Upgrade from the releases
 
 on:

@@ -8,14 +8,15 @@ for sign-in, the canister list, Commanders and the audit log (frontend/src/lib/a
 methods, the same arguments, its paging of 25 rows) run once on the release and once after the upgrade, as the
 controller, as a commander of one stand and as a newcomer who redeems an access code. Each call must succeed or fail
 as it did on the release, and each reply must still carry every field the release's reply carried, with the same
-type. Exits 1 and names each difference.
+type. Then the way back: the release installed again over this branch keeps every row it had and answers the same
+calls as before, and a stand's own limit set on this branch is there again after the next upgrade. Exits 1 and names
+each difference.
 
 Plain test principals only (pic.CONTROLLER and self-authenticating principals made from fixed seeds).
 """
 
 import argparse
 import hashlib
-import json
 import secrets
 import sys
 from pathlib import Path
@@ -153,6 +154,31 @@ def day(c, tag, web):
     return out
 
 
+def settle(c):
+    """Rounds until every stand is built, so that the rows read later do not change underneath."""
+    for _ in range(10):
+        if all(s.get("built_at") for s in c.run("orchestra_get", {}, query=True).get("stands", [])):
+            return
+        c.wait()
+    raise SystemExit("the stands are not built")
+
+
+def compare(before, after, when):
+    """Each call succeeds or fails as on the release, and keeps every field of its reply."""
+    for name, (ok_then, shape_then, error_then) in before.items():
+        ok_now, shape_now, error_now = after[name]
+        if ok_now != ok_then:
+            differences.append(f"{when}, {name}: {'succeeded' if ok_then else 'failed'} on the release, "
+                               f"{'succeeds' if ok_now else 'fails'} now ({error_now or error_then})")
+        elif name == "audit log: event types":
+            gone = sorted(set(shape_then) - set(shape_now))
+            if gone:
+                differences.append(f"{when}, {name}: no longer logged: {gone}")
+        else:
+            covers(f"{when}, {name}", shape_now, shape_then)
+        print(f"{'ok  ' if ok_now else 'err '} {when}: {name}" + (f"  ({error_now})" if error_now else ""))
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--old", required=True, help="a released conductor wasm (v0.8.1-rc4)")
@@ -165,30 +191,41 @@ def main():
         raise SystemExit("the release does not install")
     c.wait()
     web, _, _ = filled.fill(c)
-    c.wait()
+    settle(c)
     before = day(c, "release", web)
     c.wait()
+    rows_then = filled.rows(c)
     if c.install(a.new, "upgrade"):
         raise SystemExit("the upgrade is refused")
     c.wait()
-    after = day(c, "branch", web)
+    compare(before, day(c, "branch", web), "after the upgrade")
 
-    for name, (ok_then, shape_then, error_then) in before.items():
-        ok_now, shape_now, error_now = after[name]
-        if ok_now != ok_then:
-            differences.append(f"{name}: {'succeeded' if ok_then else 'failed'} on the release, "
-                               f"{'succeeds' if ok_now else 'fails'} now ({error_now or error_then})")
-        elif name == "audit log: event types":
-            gone = sorted(set(shape_then) - set(shape_now))
-            if gone:
-                differences.append(f"{name}: no longer logged: {gone}")
+    # The way back: the release installed again over this branch keeps the rows it had and answers its page. A
+    # stand's own limit, which the release does not know, is there again after the next upgrade.
+    filled.ok(c.run("stand_set", {"stand": "web", "limits": {"stand_creations_per_day": 3}}), "a limit of the stand")
+    c.wait()
+    refused = c.install(a.old, "upgrade")
+    if refused:
+        differences.append(f"the way back to the release is refused: {refused[:300]}")
+    else:
+        c.wait()
+        filled.kept(rows_then, filled.rows(c))
+        differences.extend(f"after the way back, {f}" for f in filled.failures)
+        compare(before, day(c, "back", web), "after the way back")
+        c.wait()
+        if c.install(a.new, "upgrade"):
+            differences.append("the upgrade after the way back is refused")
         else:
-            covers(name, shape_now, shape_then)
-        print(f"{'ok  ' if ok_now else 'err '} {name}" + (f"  ({error_now})" if error_now else ""))
-    print("audit log types after the upgrade:", json.dumps(after["audit log: event types"][1]))
+            c.wait()
+            web_stand = [st for st in c.run("orchestra_get", {}, query=True)["stands"] if st["name"] == "web"]
+            got = web_stand[0].get("limits", {}).get("stand_creations_per_day") if web_stand else None
+            if got != 3:
+                differences.append(f"upgraded again, the stand's own limit is {got}, not 3")
+
     for d in differences:
         print("DIFF", d)
-    print(f"{len(differences)} difference(s)" if differences else "the released page's calls answer as before")
+    print(f"{len(differences)} difference(s)" if differences else
+          "the released page's calls answer as before, after the upgrade and after the way back")
     sys.exit(1 if differences else 0)
 
 
