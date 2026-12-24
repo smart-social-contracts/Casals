@@ -8,6 +8,7 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "..", "..", "src")
 sys.path[:0] = [HERE, SRC]
+sys.path.append(os.path.join(HERE, "..", ".."))  # casals_cli, for the tests that hold the CLI and the conductor together
 
 import fake_chain  # noqa: E402
 

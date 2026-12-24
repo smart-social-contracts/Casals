@@ -245,6 +245,15 @@ done without touching the sheet from the Operator access page (*Assign* →
 to the conductor. To revoke, remove the alias (or the claimed commander) and
 `up` — the usual path.
 
+A code that has been public (the example code of this repository among them,
+`PUBLISHED_ACCESS_CODE_CHECKSUMS`) opens nothing off a local network: the
+sheet does not validate with it, and the conductor refuses it in `grant_set`
+and `grant_claim`, so an open slot that carries one is worth nothing. The
+conductor counts as local only when its sheet's network is `local`; one that
+cannot tell (carried over from an earlier release) is not. A slot somebody
+claimed before is that principal's own grant and stays: look at who holds it
+on the Operator access page and remove it if it is not who you meant.
+
 ### Moving a pre-store environment onto casals-store
 
 An environment deployed before the wasm store (its conductor block still had

@@ -3,10 +3,16 @@ import json
 
 import chain
 from auth import KEYS, Unauthorized, chain_of, check_delegation, find, grants, holds, keys, reader_scopes, readable
-from model import Canister, Grant, matching, page_of
+from model import Canister, Grant, matching, orchestra, page_of
 from op import op
 
 CLAIM_LIMIT, CLAIM_WINDOW = 5, 3600
+# Checksums of access codes that have been public: off a local network they open nothing. The same list as
+# casals_cli/access_code.py PUBLISHED_ACCESS_CODE_CHECKSUMS (test_grants.py checks that they agree).
+PUBLIC_CODES = frozenset({
+    "sha256:ccadbf8d475e57765abdd4150b80abaa1cf0467e2c79b2f7f4adebc53d9b0e31",
+    "sha256:0ee72a3fff6256024f93326689d0ac6e371020c41cfa925c30e4dfa63b4d9980",
+})
 REPLY_MAX = 4096
 failures = {}
 
@@ -15,9 +21,18 @@ def checksum(code):
     return "sha256:" + hashlib.sha256(code.strip().encode()).hexdigest()
 
 
+def local():
+    """Whether the orchestra runs on a local replica, as its sheet's network says (`casals up` stores it). A conductor
+    that cannot tell, one carried over from an earlier release say, is not local."""
+    return orchestra().network == "local"
+
+
 def grantee(text):
     """A grant goes to a principal in its canonical text, or to the slot of an access code's checksum."""
     if text.startswith("sha256:") and len(text) == 71 and set(text[7:]) <= set("0123456789abcdef"):
+        if text in PUBLIC_CODES and not local():
+            raise ValueError("that access code has been public, so it opens nothing here: mint a new one with "
+                             "`casals code new`")
         return text
     return chain.canonical(text, "principal")
 
@@ -87,6 +102,8 @@ def grant_claim(principal, args):
     recent = [t for t in failures.get(principal, []) if now - t < CLAIM_WINDOW]
     if len(recent) >= CLAIM_LIMIT:
         raise Exception("too many wrong access codes; try again later")
+    if checksum(args["code"]) in PUBLIC_CODES and not local():
+        raise Exception("this access code has been public, so it opens nothing here; ask for a new one")
     slots = grants(checksum(args["code"]))
     if not slots:
         if len(failures) > 2000:
