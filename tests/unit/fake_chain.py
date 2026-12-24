@@ -1,5 +1,8 @@
 import hashlib
 import os
+import re
+
+import ids
 
 ANONYMOUS = "2vxsx-fae"
 SELF = "conductor"
@@ -46,6 +49,18 @@ def gen(fn):
 
 def caller():
     return state["caller"]
+
+
+def canonical(text, what="principal"):
+    """Test ids are lower-case words joined by dashes, as real principals are; the real rule, from the principal's
+    bytes, is ids.canonical (test_ids.py)."""
+    if not (isinstance(text, str) and re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", text)):
+        raise ValueError(f"{what} {text!r} is not a principal in its canonical text")
+    return text
+
+
+def subnet(value):
+    return ids.subnet(value, canonical)
 
 
 def is_controller(principal):

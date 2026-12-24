@@ -282,6 +282,16 @@ Only drain fees plus a few billion cycles of dust are lost. To move a
 treasury without deleting the old conductor: `casals treasury-send --to
 <id> --all`.
 
+### Canister ids and principals
+
+The conductor takes a canister id, a principal or a subnet from a caller only in
+its canonical text: the one computed from the principal's bytes (lower case, in
+groups of five), as `icp` and the IC print it. Anything else, the same id in
+upper case or without its dashes included, is refused with the text it should
+be (`src/ids.py`). That holds for `canister_register`, grants and their `calls`,
+`config` and `controllers`, subnets, the monitor and the log viewer, the sheet's
+adopted canisters, and everything the conductor writes into a call.
+
 ### Stands created at runtime
 
 Products mint stands from a section's `stand_template` with `create_stand`

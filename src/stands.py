@@ -98,6 +98,8 @@ def edit(row, args, scope, principal):
             raise ValueError(f"'{args['name']}' already exists")
         rescope(f"{scope}:{row.name}", f"{scope}:{args['name']}")
         rename(row, args["name"])
+    if "subnet" in args:
+        chain.subnet(args["subnet"])
     for key in {"description", "policy", "subnet", "template"} & args.keys():
         setattr(row, key, args[key])
     if "template" in args and isinstance(row, Section):
@@ -134,7 +136,8 @@ def stand_create(principal, args):
         raise ValueError(f"stand '{stand.name}' is in section '{stand.section.name}'")
     created = stand is None
     if created:
-        stand = Stand(name=args["name"], description=args.get("description", ""), subnet=args.get("subnet", ""))
+        subnet = chain.subnet(args.get("subnet", ""))
+        stand = Stand(name=args["name"], description=args.get("description", ""), subnet=subnet)
         stand.section = section
     try:
         grow(stand, args.get("members", []), principal, rebuild=created)

@@ -15,6 +15,13 @@ def checksum(code):
     return "sha256:" + hashlib.sha256(code.strip().encode()).hexdigest()
 
 
+def grantee(text):
+    """A grant goes to a principal in its canonical text, or to the slot of an access code's checksum."""
+    if text.startswith("sha256:") and len(text) == 71 and set(text[7:]) <= set("0123456789abcdef"):
+        return text
+    return chain.canonical(text, "principal")
+
+
 def upsert(scope, principal):
     key = f"{scope}|{principal}"
     return Grant[key] or Grant(key=key, scope=scope, principal=principal)
@@ -49,9 +56,10 @@ def grant_list(principal, args):
 
 @op("grant.assign", at="scope")
 def grant_set(principal, args):
-    scope, target = args["scope"], args["principal"].strip()
+    scope, target = args["scope"], grantee(args["principal"].strip())
     perms = sorted(set(args.get("permissions", [])))
-    calls = [{"canister_id": c["canister_id"], "method": c["method"]} for c in args.get("calls", [])]
+    calls = [{"canister_id": chain.canonical(c["canister_id"], "canister_id"), "method": c["method"]}
+             for c in args.get("calls", [])]
     unknown = set(perms) - KEYS - {"*"}
     if unknown:
         raise ValueError(f"unknown permissions: {', '.join(sorted(unknown))}")

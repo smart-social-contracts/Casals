@@ -131,6 +131,8 @@ def orchestra_resolve(principal, args):
 def monitor_setting(m):
     """`{principal, url}` with `url` as the monitor's `<base>/v1/<this conductor>`; `{}` for no monitor."""
     principal, url = (m or {}).get("principal", "").strip(), (m or {}).get("url", "").strip().rstrip("/")
+    if principal:
+        chain.canonical(principal, "monitor principal")
     if url and "/v1/" not in url:
         url = f"{url}/v1/{chain.self_id()}"
     return {"principal": principal, "url": url} if principal else {}
@@ -151,6 +153,14 @@ def key_for(monitor, before, current):
     return current
 
 
+def check_principals(args):
+    """The settings that name principals name them in their canonical text: they go into calls to every canister."""
+    if args.get("log_viewer"):
+        chain.canonical(args["log_viewer"], "log_viewer")
+    for subnet in args.get("subnets") or []:
+        chain.subnet(subnet)
+
+
 @op("orchestra.settings")
 def orchestra_set(principal, args):
     # The log viewer reads what every canister prints. Choosing it is the conductor's controllers' decision, not one
@@ -164,6 +174,7 @@ def orchestra_set(principal, args):
         limits.clean(args["limits"])
     if "snapshots_keep" in args:
         check_keep(args["snapshots_keep"])
+    check_principals(args)
     o = orchestra()
     before = o.monitor.get("principal")
     # Draw the key before the new monitor is assigned: the monitor may read the key as soon as it is set, and an

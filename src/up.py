@@ -5,7 +5,7 @@ from canisters import provision, share_viewers
 from grants import upsert, view
 from model import Canister, Grant, Section, Stand, Wasm, first, matching, orchestra, page, page_of, resolve, set_build
 from op import op
-from orchestra import monitor_setting, new_read_key
+from orchestra import check_principals, monitor_setting, new_read_key
 from rounds import schedule, step
 from snapshots import check_keep
 from stands import build, build_failed, member_row, members
@@ -53,9 +53,15 @@ def orchestra_up(principal, args):
         raise ValueError(f"unknown permissions: {', '.join(sorted(unknown))}")
     if "snapshots_keep" in args:
         check_keep(args["snapshots_keep"])
+    check_principals(args)
+    monitor_setting(args.get("monitor"))
     for rung in [args] + [fields for _, _, fields, _ in items(args)]:
         if "limits" in rung:
             limits.clean(rung["limits"])
+        if rung is not args and rung.get("subnet"):
+            chain.subnet(rung["subnet"])
+        if rung.get("canister_id"):
+            chain.canonical(rung["canister_id"], "canister_id")
     todo = plan(args)
     if args.get("dry_run"):
         return {"plan": todo}

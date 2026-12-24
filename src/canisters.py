@@ -136,6 +136,17 @@ def stand_controllers(c, stand):
     return wanted
 
 
+def check_ids(c, stand, config, controllers):
+    """Every canister and controller named outright, not by a placeholder, is a principal in its canonical text."""
+    this = c.canister_id or "$this"
+    for call in resolve(config or [], stand, this):
+        if call.get("canister") and call["canister"] != this:
+            chain.canonical(call["canister"], f"{c.name}: config call {call.get('method')} canister")
+    for p in resolve(controllers or [], stand, this):
+        if p != this:
+            chain.canonical(p, f"{c.name}: controller")
+
+
 def check_reach(c, stand, config, controllers):
     """Config calls go to the canister or another canister of its stand, and its controllers are those, the conductor
     or the orchestra's multisig. The conductor runs the calls as itself, so without this whoever may create on one
@@ -219,7 +230,8 @@ def canister_create(principal, args):
     c = new_canister(args, wasm=w.key, kind=w.kind, install_arg=args.get("install_arg"),
                      controllers=args.get("controllers", []), config=args.get("config", []), config_by=principal)
     try:
-        if not orchestra_wide(principal):  # before any cycles go into it
+        check_ids(c, c.stand, c.config, c.controllers)  # before any cycles go into it
+        if not orchestra_wide(principal):
             check_reach(c, c.stand, c.config, c.controllers)
         yield from provision(c, controller)
     except Exception:
@@ -232,6 +244,7 @@ def canister_create(principal, args):
 
 @op("canister.create", at="stand")
 def canister_register(principal, args):
+    chain.canonical(args["canister_id"], "canister_id")  # so that one canister has one text to be found by
     known = first(Canister, "canister_id", args["canister_id"])
     if known or args["canister_id"] == chain.self_id():  # or whoever may deploy on one stand could reach another's
         raise ValueError(f"{args['canister_id']} is already in the orchestra" + (f" as '{known.name}'" if known else ""))
@@ -250,6 +263,7 @@ def canister_set(principal, args):
             raise Unauthorized("needs canister.config on the new stand")
         c.stand = find(Stand, args["stand"])
     if "config" in args:
+        check_ids(c, c.stand, args["config"], c.controllers)
         if not orchestra_wide(principal):
             check_reach(c, c.stand, args["config"], c.controllers)
         c.config_by = principal
