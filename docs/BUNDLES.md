@@ -106,10 +106,14 @@ Python API: `casals_cli.bundle` — `read_dir`, `read_tgz`, `write_tgz`,
   expected …". A `content_deploy` pins anew; `canister_set` with another
   `content` clears the pin.
 - **The same namespace uploaded again.** A namespace that is uploaded again on
-  purpose (a `main` that follows a branch) keeps the old hash in every stand
-  template that pins it: `casals upgrade --content <namespace>` and the upload
-  page change the store and the frontends they deploy to, not the templates.
-  A new stand from such a template then stops with "the stand template of
+  purpose (a `main` that follows a branch) has a new hash, and every stand
+  template that pins the old one has to carry the new one.
+  `casals upgrade --content <namespace>` does it: after the upload and the
+  deploys it writes the new `content_sha256` into each such template
+  (`section_set`) and lists the sections as `pinned`. When its caller may not
+  write one of them (no `section.edit` there), it says so and uploads nothing.
+  The upload page changes only the store, and says so after a bundle upload.
+  A new stand from a template left behind stops with "the stand template of
   section … pins …"; write the template again with the new `content_sha256`
   (`section_set`, the error names the hash), then create the stand again. A
   template without `content_sha256` pins nothing ahead of its stands.

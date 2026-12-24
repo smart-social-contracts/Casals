@@ -7,7 +7,9 @@ The sheet builds the orchestra once (`casals up`); a release is an operation.
                                 running that family (`canister_upgrade`), or
                                 files a baton proposal when the baton controls it;
   --content <namespace>         deploys the bundle to every frontend whose
-                                `content` is that namespace (`content_deploy`).
+                                `content` is that namespace (`content_deploy`),
+                                and writes its hash into every stand template
+                                that names the namespace, so new stands ship it.
 """
 
 from __future__ import annotations
@@ -67,6 +69,45 @@ def _upload_rows(ic, sheet: dict, *, sheet_path: str, project_root: str, store_i
     return slice_
 
 
+def templates_naming(view: dict, ns: str, stands: list[str], sections: list[str]) -> list[dict]:
+    """The sections whose stand template ships ``ns`` to a member: they pin its bundle hash (`content_sha256`), so a
+    new upload of ``ns`` is shipped to new stands only once the template carries the new hash. Narrowed to
+    ``--section``; with ``--stand`` only, none: that run is meant for a few stands."""
+    if stands and not sections:
+        return []
+    return [s for s in view.get("sections") or [] if (not sections or s["name"] in sections)
+            and any((m.get("content") or "") == ns for m in ((s.get("template") or {}).get("canisters") or []))]
+
+
+def sections_not_editable(ic, backend_id: str, principal: str, names: list[str]) -> list[str]:
+    """Of ``names``, the sections ``principal`` may not write the template of (section.edit there or on the whole
+    orchestra, or a controller of the conductor)."""
+    if not names or principal in (ic.read_controllers(backend_id) or []):
+        return []
+    held = query_all(ic, backend_id, "grant_list").get("grants") or []
+    scopes = {g["scope"] for g in held if g.get("principal") == principal
+              and {"section.edit", "*"} & set(g.get("permissions") or [])}
+    return [n for n in names if not {"orchestra", f"section:{n}"} & scopes]
+
+
+def repin_templates(ic, backend_id: str, sections: list[dict], ns: str, sha: str) -> list[dict]:
+    """Write ``sha`` as the `content_sha256` of every member of these templates that ships ``ns``."""
+    rows = []
+    for sec in sections:
+        template = json.loads(json.dumps(sec["template"]))
+        members = [m for m in template.get("canisters") or [] if (m.get("content") or "") == ns]
+        if not sha or all(m.get("content_sha256") == sha for m in members):
+            rows.append({"content": ns, "canister": f"section {sec['name']}", "result": "skipped",
+                         "detail": "its stand template already pins this bundle" if sha else "no bundle hash"})
+            continue
+        for m in members:
+            m["content_sha256"] = sha
+        res = ic.call_update(backend_id, "section_set", json.dumps({"section": sec["name"], "template": template}))
+        rows.append({"content": ns, "canister": f"section {sec['name']}", "result": "pinned" if _ok(res) else "failed",
+                     "detail": f"new stands ship bundle {sha[:12]}" if _ok(res) else _err_text(res)})
+    return rows
+
+
 def run_upgrade(ic, sheet_path: str, env: str, *, wasms: list[str], contents: list[str],
                 stands: list[str], sections: list[str], conductor_override: str | None = None,
                 project_root: str, yes: bool = False, meter=None) -> dict:
@@ -104,14 +145,23 @@ def run_upgrade(ic, sheet_path: str, env: str, *, wasms: list[str], contents: li
         if ns not in bundles:
             raise RuntimeError(f"--content {ns}: no registry.bundles row for it in {sheet_path}")
 
+    view = query_all(ic, backend_id, "orchestra_get")
+    if not _ok(view):
+        raise RuntimeError(f"orchestra_get failed: {view}")
+    # Before anything is uploaded: every stand template that pins one of these bundles is written again.
+    templates = {ns: templates_naming(view, ns, stands, sections) for ns in contents}
+    refused = sections_not_editable(ic, backend_id, deployer, sorted({s["name"] for ss in templates.values() for s in ss}))
+    if refused:
+        raise RuntimeError(
+            f"the stand templates of section(s) {', '.join(refused)} ship {', '.join(contents)}, and {deployer} may "
+            "not write them (section.edit). Nothing was uploaded. Run this as someone who may, or have them call "
+            "section_set {section, template} with the member's content_sha256 set to the new bundle hash after the "
+            "upload (`casals bundle <source> --verify` prints it)")
+
     # 1. the artifacts are in the store (each row's sha256 written back into `sheet`)
     _progress("upgrade: store upload")
     _upload_rows(ic, sheet, sheet_path=sheet_path, project_root=project_root, store_id=store_id, deployer=deployer,
                  wasm_families={f for f, _v in wanted}, namespaces=set(contents), meter=meter)
-
-    view = query_all(ic, backend_id, "orchestra_get")
-    if not _ok(view):
-        raise RuntimeError(f"orchestra_get failed: {view}")
     canisters = {c["name"]: c for c in view["canisters"] if c.get("canister_id") and _in_selection(c, stands, sections)}
     rows: list[dict] = []
     for family, version in wanted:
@@ -164,6 +214,9 @@ def run_upgrade(ic, sheet_path: str, env: str, *, wasms: list[str], contents: li
         for c in sorted(targets, key=lambda t: t["name"]):
             rows.append(_ship_content(ic, backend_id, c["name"], ns, store_hash))
             _progress(f"  {rows[-1]['result']:9} {c['name']}: {rows[-1]['detail']}")
+        for row in repin_templates(ic, backend_id, templates[ns], ns, store_hash):
+            rows.append(row)
+            _progress(f"  {row['result']:9} {row['canister']}: {row['detail']}")
 
     failed = [r for r in rows if r["result"] == "failed"]
     return {"ok": not failed, "sheet_name": sheet_name, "env": env, "backend_id": backend_id,
