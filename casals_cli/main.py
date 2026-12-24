@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 
-from casals_cli import __version__, commands, init, release, up, upgrade
+from casals_cli import __version__, commands, init, pins, release, up, upgrade
 from casals_cli.catalog import resolve_sheet
 from casals_cli.ic import IcClient
 from casals_cli.util import emit_error, emit_json
@@ -60,6 +60,10 @@ def _build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     _common_flags(common, suppress=True)
     sub = ap.add_subparsers(dest="command", required=True, parser_class=_subparser_class(common))
+
+    pins_p = sub.add_parser("pins", help="check every release pin of a sheet against the release's signed checksums "
+                                         "(reads public files only; no identity)")
+    pins_p.add_argument("sheet", help="path to casals.json")
 
     init_p = sub.add_parser("init", help="write an example sheet to start from (installs from a Casals release)")
     init_p.add_argument("example", nargs="?", default="minimal", choices=init.EXAMPLES,
@@ -232,6 +236,12 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
     if args.command == "init":
         init.cmd_init(args)
+        return
+    if args.command == "pins":
+        try:
+            pins.cmd_pins(args)
+        except Exception as exc:
+            emit_error(str(exc))
         return
     args.sheet_name = _sheet_name_from_args(args) if getattr(args, "sheet", None) else ""
     root = project_root()

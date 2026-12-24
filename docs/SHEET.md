@@ -205,7 +205,9 @@ Sources:
 A `.gz` source is inflated; downloads and inflated data are capped at 256 MiB.
 `sha256` is optional: the sha256 of the raw wasm, or the bundle hash
 ([BUNDLES.md](BUNDLES.md)). When present, a source that resolves to anything
-else is an error.
+else is an error. `casals pins` checks each `release:` row's sha256 against the
+release's signed checksum file, and for `production` refuses a row without one
+or with `@latest`.
 
 ## `domains[]`
 
