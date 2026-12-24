@@ -1,0 +1,201 @@
+"""Upgrade a released Casals 0.7.1 or 0.8 conductor to this branch, on PocketIC, and check that it keeps its rows and
+then holds them to this branch's rules with their defaults.
+
+    python3 tests/migration/from_0_8.py --old <released conductor wasm> --new <this branch's wasm>
+
+1. Install the release and fill it through its own calls: a section, two stands, canisters registered on them
+   (canisters of PocketIC's that the conductor controls), stand and orchestra grants with a call, a canister policy
+   and tags, a reserve, a monitor, a notification address, a wasm row, and one canister registered under its id in
+   upper case, which these releases accept. No limit is set.
+2. Upgrade to this branch: every field the release exported, and every canister row it showed, reads back the same.
+3. Use it: the limits show their defaults; a creation that would take the treasury under its reserve, or past a
+   stand's creations for the day, is refused; the monitor's ninth refill of a canister in a day is refused; an id in
+   another text is refused; a grant on one stand reaches no other; an access-code checksum of a code that has been
+   public is refused; the row with the upper-case id reads back, cannot be acted on, and is replaced by deleting it
+   and registering its canonical id.
+4. Upgrade again: nothing changes.
+
+Plain test principals only (pic.CONTROLLER and self-authenticating principals made from fixed seeds). Exits 1 and
+names each failed check when anything differs.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+os.environ.setdefault("POCKET_IC_BIN", os.path.expanduser("~/.cache/dfinity/versions/0.31.0/pocket-ic"))
+
+from ic.principal import Principal  # noqa: E402
+
+from pic import CONTROLLER, Conductor, principal  # noqa: E402
+
+ANN = principal("web-stand-operator")
+OPS = principal("orchestra-settings-operator")
+MONITOR = principal("the-monitor")
+PUBLIC_CODE = "sha256:0ee72a3fff6256024f93326689d0ac6e371020c41cfa925c30e4dfa63b4d9980"  # a code that has been public
+DEFAULTS = {"stand_canisters": 128, "stand_creations_per_day": 10, "canister_topups_per_day": 8,
+            "notification_addresses": 100}
+TC = 10**12
+failures = []
+
+
+def check(what, got, want):
+    if got != want:
+        failures.append(what)
+        print(f"FAIL {what}\n  got:  {json.dumps(got, sort_keys=True)[:600]}\n  want: {json.dumps(want, sort_keys=True)[:600]}")
+
+
+def contains(what, reply, text):
+    got = (reply or {}).get("error") or ""
+    if text not in got:
+        failures.append(what)
+        print(f"FAIL {what}\n  got:  {json.dumps(reply)[:600]}\n  want an error with: {text}")
+
+
+def ok(reply, what):
+    if not (isinstance(reply, dict) and reply.get("ok") is True):
+        raise SystemExit(f"{what}: {reply}")
+    return reply
+
+
+def canister_of_its_own(c):
+    """A canister of PocketIC's that the conductor controls (with the test's controller)."""
+    cid = c.pic.create_canister(settings={"controllers": [[Principal.from_str(CONTROLLER).bytes, c.id.bytes]],
+                                          "compute_allocation": [], "memory_allocation": [], "freezing_threshold": []})
+    c.pic.add_cycles(cid, 10**13)
+    return cid.to_str()
+
+
+def fill(c):
+    web, api, loud = (canister_of_its_own(c) for _ in range(3))
+    ok(c.run("section_create", {"name": "Product", "description": "the product"}), "section")
+    for stand in ("web", "api"):
+        ok(c.run("stand_create", {"section": "Product", "name": stand}), f"stand {stand}")
+    ok(c.run("canister_register", {"stand": "web", "name": "web-frontend", "canister_id": web, "kind": "frontend"}),
+       "register web")
+    ok(c.run("canister_register", {"stand": "api", "name": "api-backend", "canister_id": api}), "register api")
+    ok(c.run("canister_register", {"stand": "api", "name": "loud", "canister_id": loud.upper()}),
+       "register an upper-case id")
+    ok(c.run("grant_set", {"scope": "stand:web", "principal": ANN,
+                           "permissions": ["canister.create", "canister.config", "cycles.top_up", "stand.edit"],
+                           "calls": [{"canister_id": web, "method": "greet"}]}), "stand grant")
+    ok(c.run("grant_set", {"scope": "orchestra", "principal": OPS, "permissions": ["orchestra.settings"]}),
+       "orchestra grant")
+    ok(c.run("canister_set", {"canister": "web-frontend", "tags": ["site"], "policy": {"min": 10**16, "topup": 10**9}}),
+       "policy and tags")
+    ok(c.run("orchestra_set", {"reserve": TC, "monitor": {"principal": MONITOR, "url": "https://monitor.test"}}),
+       "reserve and monitor")
+    ok(c.run("me_set", {"email": "ann@example.org"}, ANN), "notification address")
+    ok(c.run("wasm_authorize", {"key": "app@1", "path": "/wasm/app@1", "sha256": "ab" * 32}), "wasm row")
+    return web, api, loud
+
+
+def rows(c):
+    """Every row the conductor exports, keyed, and the canister rows orchestra_get shows (wasm_hash, status, …)."""
+    doc = c.run("orchestra_export", {}, query=True)
+    out = {("setting", k): v for k, v in doc.items() if k not in ("ok", "wasms", "grants", "sections", "next")}
+    out.update({("wasm", w["key"]): w for w in doc.get("wasms", [])})
+    out.update({("grant", f"{g['scope']}|{g['principal']}"): g for g in doc.get("grants", [])})
+    for sec in doc.get("sections", []):
+        out[("section", sec["name"])] = {k: v for k, v in sec.items() if k != "stands"}
+        for st in sec.get("stands", []):
+            out[("stand", st["name"])] = {k: v for k, v in st.items() if k != "canisters"}
+            out.update({("canister", cn["name"]): cn for cn in st.get("canisters", [])})
+    view = c.run("orchestra_get", {}, query=True)
+    out.update({("shown", cn["name"]): cn for cn in view.get("canisters", [])})
+    return out
+
+
+def kept(before, after):
+    """Every key of every row from before, with its value from before (fields added since are extra)."""
+    for key, row in before.items():
+        if key not in after:
+            check(f"{key} is still there", None, row)
+        elif isinstance(row, dict):
+            check(f"{key} reads back", {k: after[key].get(k) for k in row}, row)
+        else:
+            check(f"{key} reads back", after[key], row)
+
+
+def use(c, web, api, loud):
+    view = c.run("orchestra_get", {}, query=True)
+    check("limits on their defaults", view.get("limits"), DEFAULTS)
+    check("each stand on the defaults, nothing created today",
+          {s["name"]: (s.get("limits"), s.get("created_today")) for s in view.get("stands", [])},
+          {st: ({k: v for k, v in DEFAULTS.items() if k != "notification_addresses"}, 0) for st in ("web", "api")})
+    names = sorted(cn["name"] for cn in view.get("canisters", []))
+
+    balance = c.run("cycles_get", {}, query=True)["treasury"]["balance"]
+    ok(c.run("orchestra_set", {"reserve": balance}), "a reserve as large as the treasury")
+    contains("a grant holder's creation keeps the reserve",
+             c.run("canister_create", {"stand": "web", "name": "new-1", "wasm": "app@1"}, ANN),
+             "would leave the treasury under its reserve")
+    ok(c.run("orchestra_set", {"reserve": TC}), "the reserve as before")
+    ok(c.run("stand_set", {"stand": "web", "limits": {"stand_creations_per_day": 0}}), "no creations on web today")
+    contains("a stand's creations for the day", c.run("canister_create", {"stand": "web", "name": "new-2",
+                                                                          "wasm": "app@1"}, ANN),
+             "stand_creations_per_day) is 0")
+    ok(c.run("stand_set", {"stand": "web", "limits": {}}), "web back on the defaults")
+    contains("a stand's limits are a controller's", c.run("stand_set", {"stand": "web", "limits": {}}, ANN),
+             "only a controller of the conductor sets limits")
+    check("nothing was created", sorted(cn["name"] for cn in c.run("orchestra_get", {}, query=True)["canisters"]),
+          names)
+
+    refills = [c.run("cycles_top_up", {"canister": "web-frontend"}, MONITOR) for _ in range(9)]
+    check("eight refills a day", [r.get("topped_up", [{}])[0].get("topped_up") for r in refills[:8]], [10**9] * 8)
+    contains("the ninth is refused", refills[8], "may get 8 top-ups")
+    events = c.run("orchestra_events", {"type": "topup_limit_reached"}, query=True).get("events", [])
+    check("the operator sees it once", len(events), 1)
+
+    contains("an id in another text", c.run("canister_register", {"stand": "api", "name": "again",
+                                                                   "canister_id": api.upper()}),
+             "is not a principal in its canonical text")
+    contains("a grant on one stand reaches no other",
+             c.run("canister_create", {"stand": "web", "name": "new-3", "wasm": "app@1",
+                                       "config": [{"canister": api, "method": "set", "arg": "()"}]}, ANN),
+             f"goes to {api}, not to a canister of stand 'web'")
+    contains("a code that has been public", c.run("grant_set", {"scope": "stand:web", "principal": PUBLIC_CODE,
+                                                                 "permissions": ["*"]}), "has been public")
+
+    contains("the upper-case row cannot be acted on", c.run("canister_start", {"canister": "loud"}),
+             f"is not a principal in its canonical text (did you mean {loud}?)")
+    ok(c.run("canister_delete", {"canister": "loud"}), "delete the upper-case row")
+    ok(c.run("canister_register", {"stand": "api", "name": "loud", "canister_id": loud}), "register its canonical id")
+    check("the canonical row acts", c.run("canister_start", {"canister": "loud"}).get("ok"), True)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--old", required=True, help="a released conductor wasm (v0.7.1, v0.8.x)")
+    p.add_argument("--new", required=True)
+    a = p.parse_args()
+    print("old", hashlib.sha256(Path(a.old).read_bytes()).hexdigest(), "new",
+          hashlib.sha256(Path(a.new).read_bytes()).hexdigest())
+    c = Conductor()
+    check("install the release", c.install(a.old, "install"), "")
+    c.wait()
+    web, api, loud = fill(c)
+    before = rows(c)
+    check("the release kept the upper-case id", before[("canister", "loud")]["canister_id"], loud.upper())
+
+    check("upgrade to this branch", c.install(a.new, "upgrade"), "")
+    c.wait()
+    kept(before, rows(c))
+    use(c, web, api, loud)
+    c.wait()
+    after_use = rows(c)
+
+    check("upgrade to this branch again", c.install(a.new, "upgrade"), "")
+    c.wait()
+    check("the second upgrade changes nothing", rows(c), after_use)
+
+    print(f"{len(failures)} check(s) failed" if failures else "all checks passed")
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

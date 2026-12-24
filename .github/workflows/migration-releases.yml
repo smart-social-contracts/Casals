@@ -1,0 +1,58 @@
+# A released 0.7.1 or 0.8 conductor upgraded to this branch keeps its rows and runs this branch's rules
+# (tests/migration/from_0_8.py). Each release's conductor is checked against the module hash its release lists.
+name: Upgrade from the releases
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  from-releases:
+    name: v0.7.1 and v0.8.1-rc4 conductors upgrade to this branch (PocketIC)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.10"
+
+      - name: Toolchains
+        run: |
+          python3 -m venv /tmp/venv-new
+          /tmp/venv-new/bin/pip install -q pip==26.1.1
+          /tmp/venv-new/bin/pip install -q ic-basilisk==0.14.2 ic-basilisk-toolkit==0.5.3 \
+            ic-python-db==0.12.0 ic-python-logging==0.3.4
+          pip install -q pocket-ic==3.1.2 ic-py==1.0.1
+          curl -sSfL -o /tmp/pocket-ic.gz \
+            https://github.com/dfinity/pocketic/releases/download/11.0.0/pocket-ic-x86_64-linux.gz
+          echo "c5ba1ae43fe59281bc68cde0d45442452ecb1d04aefdf3f320c94d6f08612db3  /tmp/pocket-ic.gz" | sha256sum -c -
+          gunzip /tmp/pocket-ic.gz && chmod +x /tmp/pocket-ic
+
+      - name: The released conductors, as their releases list them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.8.1-rc4 -R "$GITHUB_REPOSITORY" -D /tmp/rc4 -p casals-backend-v0.8.1-rc4.wasm.gz
+          gh release download v0.7.1 -R "$GITHUB_REPOSITORY" -D /tmp/v071 -p casals_backend.wasm.gz
+          gunzip /tmp/rc4/casals-backend-v0.8.1-rc4.wasm.gz /tmp/v071/casals_backend.wasm.gz
+          sha256sum -c - << 'SUMS'
+          c49f9b4b791558815a160f275ca6b293818308b433c8c9734dcaa15f85a42ca0  /tmp/rc4/casals-backend-v0.8.1-rc4.wasm
+          497f13f45d24427e7f9f7d22bc8b819c825a3a73623b5edc0b0001ea0380ca35  /tmp/v071/casals_backend.wasm
+          SUMS
+
+      - name: Build this branch
+        run: PATH="/tmp/venv-new/bin:$PATH" make build-backend
+
+      - name: Upgrade from each release, act, upgrade again
+        env:
+          POCKET_IC_BIN: /tmp/pocket-ic
+        run: |
+          for old in /tmp/rc4/casals-backend-v0.8.1-rc4.wasm /tmp/v071/casals_backend.wasm; do
+            python3 tests/migration/from_0_8.py --old "$old" --new .basilisk/casals_backend/casals_backend.wasm
+          done
