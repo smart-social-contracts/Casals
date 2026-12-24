@@ -68,6 +68,10 @@ def orchestra_up(principal, args):
     for cls, key, fields, parent in items(args):
         if cls[key] is None:
             row = cls(**{cls.__alias__: key}, **fields)
+            if cls is Section:
+                row.template_by = principal
+            if cls is Canister:
+                row.config_by = principal
             if parent is not None:
                 setattr(row, type(parent).__name__.lower(), parent)
     for s in matching(Stand, "state", "failed"):

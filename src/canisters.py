@@ -5,7 +5,7 @@ import limits
 import locks
 import snapshots
 import store
-from auth import Unauthorized, find, holds
+from auth import Unauthorized, find, holds, orchestra_wide
 from content import check_page
 import sweeper
 from model import Canister, Event, Stand, Wasm, each, first, orchestra, rename, resolve
@@ -136,7 +136,30 @@ def stand_controllers(c, stand):
     return wanted
 
 
+def check_reach(c, stand, config, controllers):
+    """Config calls go to the canister or another canister of its stand, and its controllers are those, the conductor
+    or the orchestra's multisig. The conductor runs the calls as itself, so without this whoever may create on one
+    stand would act on every canister the conductor controls."""
+    this = c.canister_id or "$this"  # before the canister exists
+    own = {this} | {m.canister_id for m in stand.canisters if m.canister_id}
+    for call in resolve(config or [], stand, this):
+        target = call.get("canister") or this
+        if target not in own:
+            raise Unauthorized(f"{c.name}: the config call {call.get('method')} goes to {target}, not to a canister of "
+                               f"stand '{stand.name}'; only a controller of the conductor or an orchestra-wide * grant "
+                               "reaches other canisters")
+    keep = own | {chain.self_id(), resolve(orchestra().multisig_id)}
+    for p in resolve(controllers or [], stand, this):
+        if p not in keep:
+            raise Unauthorized(f"{c.name}: controller {p} is not the canister, a canister of stand '{stand.name}', the "
+                               "conductor or the multisig; only a controller of the conductor or an orchestra-wide * "
+                               "grant names other controllers")
+
+
 def hand_off(c, stand=None):
+    stand = stand or c.stand
+    if not orchestra_wide(c.config_by):
+        check_reach(c, stand, c.config, c.controllers)
     for call in resolve(c.config, stand, c.canister_id):
         yield from configure(c, call)
     controllers = stand_controllers(c, stand)
@@ -194,8 +217,10 @@ def canister_create(principal, args):
         stand = find(Stand, args["stand"])
         limits.check_holding(stand, len(stand.canisters) + 1)
     c = new_canister(args, wasm=w.key, kind=w.kind, install_arg=args.get("install_arg"),
-                     controllers=args.get("controllers", []), config=args.get("config", []))
+                     controllers=args.get("controllers", []), config=args.get("config", []), config_by=principal)
     try:
+        if not orchestra_wide(principal):  # before any cycles go into it
+            check_reach(c, c.stand, c.config, c.controllers)
         yield from provision(c, controller)
     except Exception:
         if not c.canister_id:  # refused or failed before it existed: nothing to keep a row for
@@ -224,6 +249,10 @@ def canister_set(principal, args):
         if not holds(principal, "canister.config", f"stand:{find(Stand, args['stand']).name}"):
             raise Unauthorized("needs canister.config on the new stand")
         c.stand = find(Stand, args["stand"])
+    if "config" in args:
+        if not orchestra_wide(principal):
+            check_reach(c, c.stand, args["config"], c.controllers)
+        c.config_by = principal
     if "name" in args:
         rename(c, unused(args["name"]))
     for key in SETTABLE & args.keys():

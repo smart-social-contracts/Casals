@@ -60,6 +60,11 @@ def holds(principal, key, scope):
     return chain.is_controller(principal) or bool({key, "*"} & keys(principal, scope))
 
 
+def orchestra_wide(principal):
+    """A controller of the conductor or a holder of `*` on the whole orchestra: who may reach any canister."""
+    return bool(principal) and (chain.is_controller(principal) or "*" in keys(principal, "orchestra"))
+
+
 def covers(have, perms):
     return "*" in have or ("*" not in perms and set(perms) <= have)
 

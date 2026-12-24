@@ -110,6 +110,15 @@ Rules that span keys:
   conductor and gains the multisig.
 - A raw principal anywhere outside `environments.<env>.principals` (or
   `bindings`) is refused: name it as an alias and use `$principal:<alias>`.
+- A stand-template member's `config` calls go to the member itself or another
+  canister of its stand (`$this`, `$stand.<role>`), and its `controllers` are
+  those, `$self` or `$multisig`, unless whoever last wrote the template is a
+  controller of the conductor or holds `*` on the whole orchestra (a sheet's
+  template is the deployer's). The conductor checks it when it hands the member
+  off; a stand whose template breaks it stops with the reason in
+  `build_error`. `canister_create` and `canister_set` hold their `config` and
+  `controllers` to the same rule for any other caller, before anything is
+  created.
 
 ## `sections[]` and `stands[]`
 

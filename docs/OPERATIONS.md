@@ -302,6 +302,12 @@ is missing. It needs `stand.create` on the stand, which a template's
 `commanders` block can give the stand's own canister (`$stand.backend`), so a
 realm asks for its next quarter itself.
 
+A member's `config` calls run as the conductor, so they reach only the
+member and the canisters of its own stand, and its controllers are those, the
+conductor or the multisig, unless whoever wrote them is a controller or holds
+`*` on the orchestra ([SHEET.md](SHEET.md#canister-block)). The same holds for
+`canister_create` and `canister_set` `config`.
+
 Unless a controller of the conductor asks, a stand is held to its limits
 (`stand_canisters`, `stand_creations_per_day`, [SHEET.md](SHEET.md#limits)) and
 a creation never takes the treasury under its reserve. `stand_create` and

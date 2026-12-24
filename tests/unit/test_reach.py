@@ -1,0 +1,155 @@
+"""What a grant that is not orchestra-wide may make the conductor do when it creates a canister: its config calls
+and controllers stay on the canister's own stand."""
+
+import hashlib
+import json
+import os
+import sys
+
+from fake_chain import run_timers, state
+from kit import call, grant
+from model import Canister, Section, Stand, Wasm, orchestra
+from test_canisters import catalog
+from test_stands import tenants
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+
+from casals_cli.normalize import section  # noqa: E402
+
+TO_MGMT = [{"canister": "aaaaa-aa", "method": "update_settings", "arg": '(record { canister_id = principal "c2-id" })'}]
+
+
+def test_a_scoped_creator_cannot_send_calls_outside_its_stand():
+    catalog()
+    grant("ann", "stand:d1", "canister.create")
+    before = state["balance"]
+    out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1", config=TO_MGMT)
+    assert "the config call update_settings goes to aaaaa-aa, not to a canister of stand 'd1'" in out["error"]
+    assert Canister["x"] is None and state["balance"] == before and not state["canisters"]
+    out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1",
+               config=[{"canister": "$canister:c2", "method": "set", "arg": "()"}])
+    assert "goes to c2-id" in out["error"]
+    state["replies"][("c1-id", "set")] = "()"
+    state["replies"][("can-1", "init")] = "()"
+    config = [{"canister": "$canister:c1", "method": "set", "arg": "()"}, {"method": "init", "arg": "()"}]
+    assert call("canister_create", "ann", stand="d1", name="x", wasm="app@1", config=config)["ok"]
+
+
+def test_a_scoped_creator_names_only_controllers_of_its_stand():
+    catalog()
+    grant("ann", "stand:d1", "canister.create")
+    out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1", controllers=["$self", "mallory"])
+    assert "controller mallory is not the canister, a canister of stand 'd1'" in out["error"]
+    assert "c2-id" in call("canister_create", "ann", stand="d1", name="x", wasm="app@1",
+                           controllers=["$canister:c2"])["error"]
+    out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1",
+               controllers=["$self", "$this", "msig", "$canister:c1"])
+    assert out["ok"] and state["canisters"][out["canister_id"]]["controllers"] == ["conductor", out["canister_id"], "msig",
+                                                                                   "c1-id"]
+
+
+def test_a_controller_or_an_orchestra_wide_grant_reaches_any_canister():
+    catalog()
+    grant("ops", "orchestra", "*")
+    state["replies"][("aaaaa-aa", "update_settings")] = "()"
+    assert call("canister_create", "ops", stand="d1", name="x", wasm="app@1", config=TO_MGMT,
+                controllers=["$self", "someone"])["ok"]
+    assert call("canister_create", stand="d1", name="y", wasm="app@1", config=TO_MGMT)["ok"]
+    grant("ann", "orchestra", "canister.create")  # orchestra-wide, but not everything
+    assert "goes to aaaaa-aa" in call("canister_create", "ann", stand="d1", name="z", wasm="app@1", config=TO_MGMT)["error"]
+
+
+def test_config_set_later_stays_on_the_stand():
+    catalog()
+    grant("ann", "stand:d1", "canister.config")
+    assert "goes to aaaaa-aa" in call("canister_set", "ann", canister="c1", config=TO_MGMT)["error"]
+    assert Canister["c1"].config == []
+    assert call("canister_set", "ann", canister="c1", config=[{"method": "init", "arg": "()"}])["ok"]
+    assert Canister["c1"].config_by == "ann"
+
+
+def test_a_template_from_a_scoped_editor_keeps_its_calls_on_the_stand():
+    tenants()
+    grant("ed", "section:Tenants", "section.edit")
+    template = json.loads(json.dumps(Section["Tenants"].template))
+    template["canisters"][0]["config"] = [{"canister": "$canister:c2", "method": "set", "arg": "()"}]
+    assert call("section_set", "ed", section="Tenants", template=template)["ok"]
+    assert Section["Tenants"].template_by == "ed"
+    call("stand_create", section="Tenants", name="t1")
+    run_timers()
+    assert "t1-backend: the config call set goes to c2-id, not to a canister of stand 't1'" in Stand["t1"].build_error
+    assert not any(c[:3] == ("call", "c2-id", "set") for c in state["calls"])
+    state["replies"][("c2-id", "set")] = "()"
+    assert call("section_set", section="Tenants", template=template)["ok"]  # the same, from a controller
+    call("stand_create", section="Tenants", name="t2")
+    run_timers()
+    assert Stand["t2"].built_at and not Stand["t2"].build_error
+
+
+def gaas_template():
+    """The realm stand template of gos-as-a-service's production sheet (casals.json at e4ab407), as `casals up`
+    hands it to the conductor."""
+    tmpl = {
+        "name_pattern": "*", "created_by": "$canister:realm-installer",
+        "baton": {"commanders": [{"principal": "$multisig", "weight": 2}, "$self", "$stand.backend"], "threshold": 2,
+                  "manages": ["backend", "frontend", "quarter"], "hand_off": "sole"},
+        "commanders": [{"principal": "$stand.backend", "permissions": "stand.create"}],
+        "canisters": [
+            {"name": "{stand}-baton", "cycles": {"min_balance_tc": 5}, "kind": "backend", "mode": "managed",
+             "wasm": "orchestration-baton@2.2.0", "install_arg": {"top_commander": "$self"}, "controllers": ["$multisig"]},
+            {"name": "{stand}-backend", "kind": "backend", "mode": "managed", "wasm": "realm-backend@0.7.0",
+             "install_arg": "(\"$canister:realm-installer\")", "controllers": ["$stand.baton", "$multisig", "$this"]},
+            {"name": "{stand}-frontend", "kind": "frontend", "mode": "managed", "wasm": "ic-frontend@1.0.1",
+             "controllers": ["$stand.baton", "$stand.backend"],
+             "grants": [{"principal": "$stand.backend", "permission": "Commit"}],
+             "content": "release/realm/0.7.0/frontend",
+             "files": {"/canister_ids.js": "globalThis.__CANISTER_IDS={realm_backend:\"$stand.backend\","
+                                           "file_registry:\"$canister:file-registry\","
+                                           "internet_identity:\"https://identity.ic0.app\"};\n"},
+             "health": [{"http": "/index.html", "status": 200}]},
+            {"name": "{stand}-quarter-{n}", "kind": "backend", "mode": "managed", "wasm": "realm-backend@0.7.0",
+             "install_arg": "(\"\")", "optional": True,
+             "controllers": ["$stand.baton", "$multisig", "$this", "$stand.backend"]},
+        ],
+    }
+    sec = json.loads(json.dumps({"name": "Deployments", "arrangements": {"stand_template": tmpl}, "stands": []})
+                     .replace("$multisig", "$canister:multisig"))
+    return section(sec, {}, "store", {}, False)["template"]
+
+
+def test_the_realm_installer_builds_a_realm_within_its_stand():
+    o = orchestra()
+    o.store_id, o.multisig_id, o.vars = "store", "msig-id", {"$self": "conductor"}
+    infra = Section(name="Infra")
+    for stand, name, cid in (("governance", "multisig", "msig-id"), ("installer", "realm-installer", "installer-id"),
+                             ("file-registry", "file-registry", "fr-id")):
+        st = Stand(name=stand)
+        st.section = infra
+        Canister(name=name, canister_id=cid).stand = st
+    for key, data in (("orchestration-baton@2.2.0", b"\0asm-baton"), ("realm-backend@0.7.0", b"\0asm-realm"),
+                      ("ic-frontend@1.0.1", b"\0asm-web")):
+        state["store"][f"/wasm/{key}"] = data
+        Wasm(key=key, path=f"/wasm/{key}", sha256=hashlib.sha256(data).hexdigest(),
+             kind="frontend" if key.startswith("ic-frontend") else "backend")
+    state["store"]["/release/realm/0.7.0/frontend/index.html"] = b"<html>"
+    for n in range(1, 8):
+        for method in ("set_config", "add_commander", "add_managed_canister"):
+            state["replies"][(f"can-{n}", method)] = '{"ok": true}'
+        state["replies"][(f"can-{n}", "grant_permission")] = "()"
+    grant("ed", "section:Deployments", "section.edit")
+    Section(name="Deployments")
+    assert call("section_set", "ed", section="Deployments", template=gaas_template())["ok"]  # held to the rule
+    grant("installer-id", "section:Deployments", "stand.create")  # the template's created_by
+    # The installer's own call (gos-as-a-service src/realm_installer/main.py, build_stand_create_args).
+    assert call("stand_create", "installer-id", section="Deployments", name="valencia", description="realm València")["ok"]
+    run_timers()
+    assert Stand["valencia"].built_at and not Stand["valencia"].build_error
+    ids = {c.name: c.canister_id for c in Stand["valencia"].canisters}
+    assert state["canisters"][ids["valencia-backend"]]["controllers"] == [ids["valencia-baton"], "msig-id",
+                                                                          ids["valencia-backend"]]
+    backend = ids["valencia-backend"]
+    assert call("stand_grow", backend, stand="valencia", members=["valencia-quarter-1"])["ok"]
+    run_timers()
+    quarter = Canister["valencia-quarter-1"]
+    assert quarter.status == "ready" and state["canisters"][quarter.canister_id]["controllers"] == [
+        ids["valencia-baton"], "msig-id", quarter.canister_id, backend]

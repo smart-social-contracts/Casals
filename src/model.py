@@ -62,6 +62,7 @@ class Section(Entity):
     policy = Json({})
     subnet = String(default="")
     limits = Json({})
+    template_by = String(default="")  # who last wrote the template; its members' config_by
     stands = OneToMany("Stand", "section")
 
 
@@ -115,6 +116,7 @@ class Canister(Entity):
     files = Json({})
     controllers = Json([])
     config = Json([])
+    config_by = String(default="")  # who wrote config and controllers: unless orchestra-wide, they stay on the stand
     policy = Json({})
     tags = Json([])
     cycles = Integer(default=0)

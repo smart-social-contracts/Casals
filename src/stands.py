@@ -27,7 +27,8 @@ def member_row(stand, raw):
     spec = resolve({k: v for k, v in raw.items() if k not in ("controllers", "config")}, stand)
     c = Canister(name=spec["name"], wasm=spec["wasm"], kind=spec.get("kind", "backend"), public=spec.get("public", False),
                  install_arg=spec.get("install_arg"), content=spec.get("content", ""), files=spec.get("files", {}),
-                 controllers=raw.get("controllers", []), config=raw.get("config", []), policy=spec.get("policy") or {})
+                 controllers=raw.get("controllers", []), config=raw.get("config", []), policy=spec.get("policy") or {},
+                 config_by=stand.section.template_by)
     c.stand = stand
     return c
 
@@ -99,6 +100,8 @@ def edit(row, args, scope, principal):
         rename(row, args["name"])
     for key in {"description", "policy", "subnet", "template"} & args.keys():
         setattr(row, key, args[key])
+    if "template" in args and isinstance(row, Section):
+        row.template_by = principal  # its members' calls stay on their stand unless this principal is orchestra-wide
     if own_limits is not None:
         row.limits = own_limits
 
