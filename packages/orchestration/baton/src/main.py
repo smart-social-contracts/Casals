@@ -147,6 +147,8 @@ from pipeline import (
     phase_verify_gen,
     restart_canisters_gen,
     revert_upgraded_gen,
+    rollback_outcome_gen,
+    unsnapshotted,
     validate_payload_targets,
     action_bake_window_seconds,
     validate_targets_in_managed,
@@ -404,8 +406,8 @@ def _run_phase_gen(action_id: str, record: dict) -> Async[text]:
         if status == STATUS_STOPPING:
             ok, stopped, detail = yield from phase_stop_gen(record)
             if not ok:
-                yield from restart_canisters_gen(stopped)
-                record["status"] = STATUS_FAILED_STOP
+                problems = yield from restart_canisters_gen(stopped)
+                record["status"] = yield from rollback_outcome_gen(record, STATUS_FAILED_STOP, problems)
                 _save_action(record)
                 return _err(detail)
             record["status"] = STATUS_SNAPSHOTTING
@@ -416,8 +418,8 @@ def _run_phase_gen(action_id: str, record: dict) -> Async[text]:
         if status == STATUS_SNAPSHOTTING:
             ok, detail = yield from phase_snapshot_gen(record)
             if not ok:
-                yield from restart_canisters_gen(record["affected_canisters"])
-                record["status"] = STATUS_FAILED_SNAPSHOT
+                problems = yield from restart_canisters_gen(record["affected_canisters"])
+                record["status"] = yield from rollback_outcome_gen(record, STATUS_FAILED_SNAPSHOT, problems)
                 _save_action(record)
                 return _err(detail)
             record["status"] = STATUS_UPGRADING
@@ -428,13 +430,20 @@ def _run_phase_gen(action_id: str, record: dict) -> Async[text]:
 
         if status == STATUS_UPGRADING:
             check_test_trap(_config, STATUS_UPGRADING, int(record.get("upgrade_index") or 0))
-            result, detail = yield from phase_upgrade_step_gen(record, _config)
+            upgraded_count = int(record.get("upgrade_index") or 0)
+            missing = unsnapshotted(record, upgraded_count)
+            if missing:  # a member is upgraded only with a snapshot to go back to
+                result, detail = "failed", f"no snapshot of {', '.join(missing)}: not upgraded"
+                append_phase_log(record, phase_entry("UPGRADE", _now(), "failed", detail))
+            else:
+                result, detail = yield from phase_upgrade_step_gen(record, _config)
             _save_action(record)
             if result == "failed":
                 upgraded_count = int(record.get("upgrade_index") or 0)
-                yield from revert_upgraded_gen(record, upgraded_count)
-                yield from restart_canisters_gen(record["affected_canisters"])
-                record["status"] = STATUS_REVERTED_PARTIAL_FAILURE
+                problems = yield from revert_upgraded_gen(record, upgraded_count)
+                problems += yield from restart_canisters_gen(record["affected_canisters"])
+                undone = STATUS_FAILED_SNAPSHOT if missing and not upgraded_count else STATUS_REVERTED_PARTIAL_FAILURE
+                record["status"] = yield from rollback_outcome_gen(record, undone, problems)
                 _save_action(record)
                 return _err(detail)
             if result == "done":
@@ -452,7 +461,8 @@ def _run_phase_gen(action_id: str, record: dict) -> Async[text]:
         if status == STATUS_STARTING:
             ok, detail = yield from phase_start_gen(record)
             if not ok:
-                record["status"] = STATUS_REVERTED_PARTIAL_FAILURE
+                problems = yield from full_revert_and_restart_gen(record)
+                record["status"] = yield from rollback_outcome_gen(record, STATUS_REVERTED_PARTIAL_FAILURE, problems)
                 _save_action(record)
                 return _err(detail)
             record["status"] = STATUS_VERIFYING
@@ -463,8 +473,8 @@ def _run_phase_gen(action_id: str, record: dict) -> Async[text]:
         if status == STATUS_VERIFYING:
             ok, detail = yield from phase_verify_gen(record)
             if not ok:
-                yield from full_revert_and_restart_gen(record)
-                record["status"] = STATUS_REVERTED_FAILED_VERIFY
+                problems = yield from full_revert_and_restart_gen(record)
+                record["status"] = yield from rollback_outcome_gen(record, STATUS_REVERTED_FAILED_VERIFY, problems)
                 _save_action(record)
                 return _err(detail)
             record["status"] = STATUS_FINALIZING
@@ -485,8 +495,8 @@ def _run_phase_gen(action_id: str, record: dict) -> Async[text]:
                 return _ok(action_id=action_id, status=STATUS_FINALIZING, waiting=True)
             ok, _ = finalize_hook_log(record, _post_upgrade_hook)
             if not ok:
-                yield from full_revert_and_restart_gen(record)
-                record["status"] = STATUS_REVERTED_FAILED_VERIFY
+                problems = yield from full_revert_and_restart_gen(record)
+                record["status"] = yield from rollback_outcome_gen(record, STATUS_REVERTED_FAILED_VERIFY, problems)
                 _save_action(record)
                 return _err("post-upgrade validation hook failed")
             yield from _keep_newest_snapshots_gen(record, record["affected_canisters"], record.get("snapshot_refs"))

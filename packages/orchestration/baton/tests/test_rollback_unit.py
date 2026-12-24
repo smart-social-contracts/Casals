@@ -1,0 +1,267 @@
+"""A managed upgrade reads the result of every stop, start and snapshot load: a step the IC refused, or whose answer
+was lost and did not happen, is not taken for done, and an action whose rollback did not go through ends in
+NEEDS_ATTENTION with each member's state in its log, never as reverted."""
+
+from __future__ import annotations
+
+import os
+import sys
+import types
+
+import pytest
+
+SRC = os.path.join(os.path.dirname(__file__), "..", "src")
+sys.path.insert(0, SRC)
+
+import main  # noqa: E402
+import pipeline  # noqa: E402
+from basilisk import CallResult  # noqa: E402
+from models import (  # noqa: E402
+    STATUS_COMPLETE,
+    STATUS_FAILED_SNAPSHOT,
+    STATUS_FAILED_STOP,
+    STATUS_NEEDS_ATTENTION,
+    STATUS_REVERTED_FAILED_VERIFY,
+    STATUS_REVERTED_PARTIAL_FAILURE,
+    STATUS_SNAPSHOTTING,
+    STATUS_STARTING,
+    STATUS_STOPPING,
+    STATUS_UPGRADING,
+    STATUS_VERIFYING,
+    decode_record,
+    encode_record,
+)
+
+A, B = "ryjl3-tyaaa-aaaaa-aaaba-cai", "rrkah-fqaaa-aaaaa-aaaaq-cai"
+OLD, NEW = "aa" * 32, "bb" * 32
+
+
+class Map:
+    def __init__(self):
+        self.d = {}
+
+    def get(self, k):
+        return self.d.get(k)
+
+    def insert(self, k, v):
+        self.d[k] = v
+
+    def remove(self, k):
+        self.d.pop(k, None)
+
+    def contains_key(self, k):
+        return k in self.d
+
+    def items(self):
+        return sorted(self.d.items())
+
+    def range(self, start, end=None, limit=1000):
+        return [(k, v) for k, v in sorted(self.d.items()) if k >= start and (end is None or k < end)][:limit]
+
+
+class Mgmt:
+    """The management canister for two members. ``fail[(method, cid)]`` makes that call fail once: "refuse" (nothing
+    happens), "lose" (it happens, but the answer is an error), "unreadable" (canister_status fails)."""
+
+    def __init__(self):
+        self.canisters = {cid: {"status": "running", "module": OLD, "snaps": {}} for cid in (A, B)}
+        self.fail, self.calls = {}, []
+
+    def __getattr__(self, method):
+        if method.startswith("_"):
+            raise AttributeError(method)
+        return lambda arg: (method, arg)
+
+    def answer(self, request):
+        method, arg = request
+        cid = str(arg["canister_id"])
+        self.calls.append((method, cid))
+        how = self.fail.pop((method, cid), None)
+        if how in ("refuse", "unreadable"):
+            return {"Err": f"IC0503: {method} refused"}
+        try:
+            result = self.apply(method, self.canisters[cid], arg)
+        except RuntimeError as exc:
+            return {"Err": str(exc)}
+        return {"Err": "IC0504: no answer"} if how == "lose" else {"Ok": result}
+
+    @staticmethod
+    def apply(method, c, arg):
+        if method == "stop_canister":
+            c["status"] = "stopped"
+        elif method == "start_canister":
+            c["status"] = "running"
+        elif method == "take_canister_snapshot":
+            snap = bytes([len(c["snaps"]) + 1])
+            c["snaps"][snap.hex()] = c["module"]
+            return {"id": snap}
+        elif method == "load_canister_snapshot":
+            if c["status"] != "stopped":
+                raise RuntimeError("IC0503: the canister must be stopped")
+            c["module"] = c["snaps"][bytes(arg["snapshot_id"]).hex()]
+        elif method == "canister_status":
+            return {"status": {c["status"]: None}, "module_hash": bytes.fromhex(c["module"]), "cycles": 10**13}
+        return None
+
+
+@pytest.fixture
+def ic(monkeypatch):
+    mgmt = Mgmt()
+    clock = types.SimpleNamespace(time=lambda: 1_700_000_000 * 10**9)
+    for name in ("_actions", "_order", "_open", "_config", "_summary"):
+        monkeypatch.setattr(main, name, Map())
+    monkeypatch.setattr(main, "ic", clock)
+    monkeypatch.setattr(pipeline, "ic", clock)
+    monkeypatch.setattr(pipeline, "management_canister", mgmt)
+    monkeypatch.setattr(main, "_arm_resume_timer", lambda action_id, delay_secs=0: None)
+    return mgmt
+
+
+def drive(mgmt, gen):
+    try:
+        request = next(gen)
+        while True:
+            request = gen.send(mgmt.answer(request))
+    except StopIteration as done:
+        return done.value
+
+
+def action(status, **extra):
+    return {"action_id": "7", "action_type": "managed_upgrade", "status": status, "affected_canisters": [A, B],
+            "payload": {"targets": [{"canister_id": c, "wasm_hash": NEW, "registry_namespace": "wasm",
+                                     "registry_path": "app.wasm"} for c in (A, B)]},
+            "phase_log": [], **extra}
+
+
+def run(mgmt, record):
+    drive(mgmt, main._run_phase_gen(record["action_id"], record))
+    return record
+
+
+def snapshotted(mgmt):
+    """An action after its snapshot phase, as a 2.2.0 baton stored it: no pre_module_hashes."""
+    for c in mgmt.canisters.values():
+        c["status"] = "stopped"
+        c["snaps"]["01"] = c["module"]
+    return action(STATUS_UPGRADING, snapshot_refs={A: "01", B: "01"}, upgrade_index=0)
+
+
+def upgraded(mgmt, record):
+    for c in mgmt.canisters.values():
+        c["module"] = NEW
+    record.update(status=STATUS_STARTING, upgrade_index=2)
+    return record
+
+
+def rollback_lines(record):
+    return [e["detail"] for e in record["phase_log"] if e["phase"] == "ROLLBACK"]
+
+
+def test_a_refused_call_is_an_error_in_either_shape():
+    for refused in ({"Err": "refused"}, CallResult(None, "refused")):
+        with pytest.raises(RuntimeError, match="refused"):
+            pipeline._unwrap(refused)
+    assert pipeline._unwrap({"Ok": None}) is None and pipeline._unwrap(CallResult({"id": b"1"}, None)) == {"id": b"1"}
+
+
+def test_a_stop_the_ic_refuses_stops_the_upgrade(ic):
+    ic.fail[("stop_canister", B)] = "refuse"
+    record = run(ic, action(STATUS_STOPPING))
+    assert record["status"] == STATUS_FAILED_STOP
+    assert ic.canisters[A]["status"] == ic.canisters[B]["status"] == "running"
+
+
+def test_a_stop_whose_answer_was_lost_counts_when_the_canister_did_stop(ic):
+    ic.fail[("stop_canister", A)] = "lose"
+    record = run(ic, action(STATUS_STOPPING))
+    assert record["status"] == STATUS_SNAPSHOTTING and ic.canisters[A]["status"] == "stopped"
+
+
+def test_a_restart_that_fails_after_a_failed_stop_needs_attention(ic):
+    ic.fail.update({("stop_canister", B): "refuse", ("start_canister", A): "refuse"})
+    record = run(ic, action(STATUS_STOPPING))
+    assert record["status"] == STATUS_NEEDS_ATTENTION
+    assert rollback_lines(record) == [f"start_canister {A}: IC0503: start_canister refused",
+                                      f"{A}: stopped, module {OLD}", f"{B}: running, module {OLD}"]
+
+
+def test_a_snapshot_the_ic_names_no_id_for_is_a_failed_snapshot(ic, monkeypatch):
+    for c in ic.canisters.values():
+        c["status"] = "stopped"
+    monkeypatch.setattr(Mgmt, "apply", staticmethod(lambda method, c, arg: (
+        {"id": b""} if method == "take_canister_snapshot" else c.update(status="running"))))
+    record = run(ic, action(STATUS_SNAPSHOTTING))
+    assert record["status"] == STATUS_FAILED_SNAPSHOT and not (record.get("snapshot_refs") or {}).get(A)
+
+
+def test_no_member_is_upgraded_without_its_snapshot(ic, monkeypatch):
+    record = snapshotted(ic)
+    del record["snapshot_refs"][B]
+    installs = []
+    monkeypatch.setattr(main, "phase_upgrade_step_gen", lambda *a: installs.append(a) or iter(()))
+    run(ic, record)
+    assert installs == [] and record["status"] == STATUS_FAILED_SNAPSHOT
+    assert ic.canisters[A]["status"] == ic.canisters[B]["status"] == "running"
+    assert any(f"no snapshot of {B}: not upgraded" in e["detail"] for e in record["phase_log"])
+
+
+def test_a_failed_start_after_the_upgrade_puts_every_member_back(ic):
+    record = upgraded(ic, snapshotted(ic))
+    record["pre_module_hashes"] = {A: OLD, B: OLD}
+    ic.fail[("start_canister", B)] = "refuse"
+    run(ic, record)
+    assert record["status"] == STATUS_REVERTED_PARTIAL_FAILURE
+    assert {c["module"] for c in ic.canisters.values()} == {OLD} and {c["status"] for c in ic.canisters.values()} == {
+        "running"}
+
+
+def test_a_rollback_whose_snapshot_load_fails_is_not_recorded_as_reverted(ic, monkeypatch):
+    record = upgraded(ic, snapshotted(ic))
+    record["pre_module_hashes"] = {A: OLD, B: OLD}
+    run(ic, record)  # STARTING
+    assert record["status"] == STATUS_VERIFYING
+    monkeypatch.setattr(main, "phase_verify_gen", lambda record: _fails())
+    ic.fail[("load_canister_snapshot", B)] = "refuse"
+    run(ic, record)
+    assert record["status"] == STATUS_NEEDS_ATTENTION and record["status"] != STATUS_REVERTED_FAILED_VERIFY
+    assert rollback_lines(record) == [f"load_canister_snapshot {B}: IC0503: load_canister_snapshot refused",
+                                      f"{A}: running, module {OLD}", f"{B}: running, module {NEW}"]
+
+
+def _fails():
+    return (False, "health_check returned 'down'")
+    yield
+
+
+def test_a_lost_answer_to_a_load_counts_only_when_the_code_from_before_runs(ic):
+    record = upgraded(ic, snapshotted(ic))
+    record["pre_module_hashes"] = {A: OLD, B: OLD}
+    ic.fail.update({("start_canister", A): "refuse", ("load_canister_snapshot", B): "lose"})
+    run(ic, record)
+    assert record["status"] == STATUS_REVERTED_PARTIAL_FAILURE and ic.canisters[B]["module"] == OLD
+
+
+def test_an_action_stored_half_way_by_the_baton_before_reads_and_runs_on(ic, monkeypatch):
+    """A 2.2.0 record keeps no pre_module_hashes: it runs on as before, and a load whose answer was lost cannot be
+    checked, so it counts as failed."""
+    stored = encode_record(upgraded(ic, snapshotted(ic)))
+    record = decode_record(stored)
+    assert "pre_module_hashes" not in record and record["status"] == STATUS_STARTING
+    monkeypatch.setattr(main, "phase_verify_gen", lambda record: _passes())
+    monkeypatch.setattr(main, "finalize_hook_log", lambda record, hook: (True, ""))
+    monkeypatch.setattr(main, "_keep_newest_snapshots_gen", lambda *a: iter(()))
+    for _ in range(3):
+        run(ic, record)
+    assert record["status"] == STATUS_COMPLETE
+
+    record = decode_record(stored)
+    ic.canisters[A]["status"] = ic.canisters[B]["status"] = "stopped"
+    ic.fail.update({("start_canister", A): "refuse", ("load_canister_snapshot", A): "lose"})
+    run(ic, record)
+    assert record["status"] == STATUS_NEEDS_ATTENTION
+    assert f"load_canister_snapshot {A}: IC0504: no answer" in rollback_lines(record)
+
+
+def _passes():
+    return (True, "")
+    yield

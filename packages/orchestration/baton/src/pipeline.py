@@ -10,6 +10,7 @@ from config import DEFAULT_INSTALL_CYCLES_BUFFER
 from models import (
     ACTION_TYPE_CONTROLLER_GRANT,
     STATUS_APPROVED,
+    STATUS_NEEDS_ATTENTION,
     STATUS_PENDING,
     STATUS_PRE_FLIGHT,
     append_phase_log,
@@ -124,16 +125,86 @@ def _hex_blob(data) -> str:
 
 
 def _unwrap(res):
+    """The reply of a call, or a RuntimeError with the IC's reason. A refused call comes back as a value, not as an
+    exception: a dict in the canister, an object with ``Ok`` and ``Err`` (one of them None) elsewhere."""
     if isinstance(res, dict):
-        if "Ok" in res:
-            return res["Ok"]
-        if "Err" in res:
+        if res.get("Err") is not None:
             raise RuntimeError(str(res["Err"]))
-    if hasattr(res, "Ok"):
-        return res.Ok
-    if hasattr(res, "Err"):
+        return res.get("Ok")
+    if getattr(res, "Err", None) is not None:
         raise RuntimeError(str(res.Err))
-    return res
+    return getattr(res, "Ok", res)
+
+
+def _call(method: str, arg: dict) -> Async[Any]:
+    return _unwrap((yield getattr(management_canister, method)(arg)))
+
+
+def read_status_gen(cid: str) -> Async[tuple[str, str]]:
+    """``(status, module hash)`` of ``cid`` as the IC says now; raises when it cannot be read."""
+    st = yield from _call("canister_status", {"canister_id": _principal(cid)})
+    module_hash = _hex_blob(st.get("module_hash") if isinstance(st, dict) else getattr(st, "module_hash", None))
+    return _status_name(st.get("status") if isinstance(st, dict) else getattr(st, "status", None)), module_hash
+
+
+def _step_gen(cid: str, method: str, arg: dict, took_effect: Callable[[str, str], bool]) -> Async[str]:
+    """One stop, start or snapshot load: "" once it took effect, else why not. A call can fail without an answer
+    and still have happened, so after a failure the canister's status decides (``took_effect(status, hash)``)."""
+    try:
+        yield from _call(method, arg)
+        return ""
+    except Exception as exc:
+        failure = f"{method} {cid}: {exc}"
+    try:
+        status, module_hash = yield from read_status_gen(cid)
+    except Exception:
+        return failure
+    return "" if took_effect(status, module_hash) else failure
+
+
+def stop_gen(cid: str) -> Async[str]:
+    return (yield from _step_gen(cid, "stop_canister", {"canister_id": _principal(cid)},
+                                 lambda status, _h: status == "stopped"))
+
+
+def start_gen(cid: str) -> Async[str]:
+    return (yield from _step_gen(cid, "start_canister", {"canister_id": _principal(cid)},
+                                 lambda status, _h: status == "running"))
+
+
+def load_snapshot_gen(record: dict[str, Any], cid: str) -> Async[str]:
+    """Put ``cid`` back on the snapshot the action took of it; "" once it runs its code from before, else why not."""
+    snap_hex = (record.get("snapshot_refs") or {}).get(cid)
+    if not snap_hex:
+        return f"load_canister_snapshot {cid}: the action has no snapshot of it"
+    before = (record.get("pre_module_hashes") or {}).get(cid) or ""
+    return (yield from _step_gen(cid, "load_canister_snapshot",
+                                 {"canister_id": _principal(cid), "snapshot_id": bytes.fromhex(snap_hex)},
+                                 lambda _s, module_hash: bool(before) and module_hash == before))
+
+
+def unsnapshotted(record: dict[str, Any], from_index: int = 0) -> list[str]:
+    """Members still to be upgraded that the action has no snapshot of: none of them may be touched."""
+    refs = record.get("snapshot_refs") or {}
+    return [t["canister_id"] for t in record["payload"]["targets"][from_index:] if not refs.get(t["canister_id"])]
+
+
+def rollback_outcome_gen(record: dict[str, Any], undone_status: str, problems: list[str]) -> Async[str]:
+    """The status a failed action ends in: ``undone_status`` once every step that undid it took effect. Else
+    NEEDS_ATTENTION, and the phase log says which step did not and how each member stands: running or not, and on
+    which module."""
+    if not problems:
+        return undone_status
+    for problem in problems:
+        append_phase_log(record, phase_entry("ROLLBACK", _now(), "failed", problem))
+    for cid in record["affected_canisters"]:
+        try:
+            status, module_hash = yield from read_status_gen(cid)
+            detail = f"{cid}: {status}, module {module_hash or 'none'}"
+        except Exception as exc:
+            detail = f"{cid}: status unreadable ({exc})"
+        append_phase_log(record, phase_entry("ROLLBACK", _now(), "failed", detail))
+    return STATUS_NEEDS_ATTENTION
 
 
 def _status_name(status_val) -> str:
@@ -188,6 +259,7 @@ def phase_pre_flight_gen(
             detail = f"canister {cid} not running (status={status})"
             append_phase_log(record, phase_entry("PRE_FLIGHT", _now(), "failed", detail))
             return False, detail
+        record.setdefault("pre_module_hashes", {})[cid] = module_hash  # what a snapshot load brings back
         cycles = int(st.get("cycles") if isinstance(st, dict) else getattr(st, "cycles", 0))
         if cycles < cycles_buffer:
             detail = f"insufficient cycles on {cid}: {cycles} < {cycles_buffer}"
@@ -201,24 +273,23 @@ def phase_stop_gen(record: dict[str, Any]) -> Async[tuple[bool, list[str], str]]
     append_phase_log(record, phase_entry("STOP", _now(), "ok", "enter"))
     stopped: list[str] = []
     for cid in record["affected_canisters"]:
-        try:
-            yield management_canister.stop_canister({"canister_id": _principal(cid)})
-            stopped.append(cid)
-            append_phase_log(record, phase_entry("STOP", _now(), "ok", f"stopped {cid}"))
-        except Exception as exc:
-            detail = f"stop failed on {cid}: {exc}"
+        problem = yield from stop_gen(cid)
+        if problem:
+            detail = f"stop failed on {cid}: {problem}"
             append_phase_log(record, phase_entry("STOP", _now(), "failed", detail))
             return False, stopped, detail
+        stopped.append(cid)
+        append_phase_log(record, phase_entry("STOP", _now(), "ok", f"stopped {cid}"))
     append_phase_log(record, phase_entry("STOP", _now(), "ok", f"stopped {len(stopped)}"))
     return True, stopped, ""
 
 
-def restart_canisters_gen(canister_ids: list[str]) -> Async[None]:
+def restart_canisters_gen(canister_ids: list[str]) -> Async[list[str]]:
+    """Start each canister again; why each one that did not start did not."""
+    problems = []
     for cid in canister_ids:
-        try:
-            yield management_canister.start_canister({"canister_id": _principal(cid)})
-        except Exception:
-            pass
+        problems += [p for p in [(yield from start_gen(cid))] if p]
+    return problems
 
 
 def phase_snapshot_gen(record: dict[str, Any]) -> Async[tuple[bool, str]]:
@@ -228,8 +299,10 @@ def phase_snapshot_gen(record: dict[str, Any]) -> Async[tuple[bool, str]]:
         try:
             snap_res = yield management_canister.take_canister_snapshot({"canister_id": _principal(cid)})
             snap = _unwrap(snap_res)
-            snap_id = snap.get("id") if isinstance(snap, dict) else getattr(snap, "id", None)
-            refs[cid] = _hex_blob(snap_id)
+            snap_id = _hex_blob(snap.get("id") if isinstance(snap, dict) else getattr(snap, "id", None))
+            if not snap_id:
+                raise RuntimeError("the IC named no snapshot")
+            refs[cid] = snap_id
             append_phase_log(record, phase_entry("SNAPSHOT", _now(), "ok", f"snapshot {cid}"))
         except Exception as exc:
             detail = f"snapshot failed on {cid}: {exc}"
@@ -343,33 +416,23 @@ def phase_upgrade_step_gen(
     return "ok", ""
 
 
-def revert_upgraded_gen(record: dict[str, Any], up_to_index: int) -> Async[None]:
-    targets = record["payload"]["targets"]
-    refs = record.get("snapshot_refs") or {}
-    for i in range(up_to_index):
-        cid = targets[i]["canister_id"]
-        snap_hex = refs.get(cid)
-        if not snap_hex:
-            continue
-        try:
-            yield management_canister.load_canister_snapshot({
-                "canister_id": _principal(cid),
-                "snapshot_id": bytes.fromhex(snap_hex),
-            })
-        except Exception:
-            pass
+def revert_upgraded_gen(record: dict[str, Any], up_to_index: int) -> Async[list[str]]:
+    """Load the snapshot of each member upgraded so far (they are stopped); why each one that is not back is not."""
+    problems = []
+    for target in record["payload"]["targets"][:up_to_index]:
+        problems += [p for p in [(yield from load_snapshot_gen(record, target["canister_id"]))] if p]
+    return problems
 
 
 def phase_start_gen(record: dict[str, Any]) -> Async[tuple[bool, str]]:
     append_phase_log(record, phase_entry("START", _now(), "ok", "enter"))
     for cid in record["affected_canisters"]:
-        try:
-            yield management_canister.start_canister({"canister_id": _principal(cid)})
-            append_phase_log(record, phase_entry("START", _now(), "ok", f"started {cid}"))
-        except Exception as exc:
-            detail = f"start failed on {cid}: {exc}"
+        problem = yield from start_gen(cid)
+        if problem:
+            detail = f"start failed on {cid}: {problem}"
             append_phase_log(record, phase_entry("START", _now(), "failed", detail))
             return False, detail
+        append_phase_log(record, phase_entry("START", _now(), "ok", f"started {cid}"))
     append_phase_log(record, phase_entry("START", _now(), "ok", "all started"))
     return True, ""
 
@@ -446,29 +509,17 @@ def phase_verify_gen(record: dict[str, Any]) -> Async[tuple[bool, str]]:
     return True, ""
 
 
-def full_revert_and_restart_gen(record: dict[str, Any]) -> Async[None]:
+def full_revert_and_restart_gen(record: dict[str, Any]) -> Async[list[str]]:
+    """Stop every member, load its snapshot and start it again; why each step that did not take effect did not. A
+    member that would not stop is not loaded (a snapshot loads only into a stopped canister)."""
+    problems, stopped = [], []
     for cid in record["affected_canisters"]:
-        try:
-            yield management_canister.stop_canister({"canister_id": _principal(cid)})
-        except Exception:
-            pass
-    refs = record.get("snapshot_refs") or {}
-    for cid in record["affected_canisters"]:
-        snap_hex = refs.get(cid)
-        if not snap_hex:
-            continue
-        try:
-            yield management_canister.load_canister_snapshot({
-                "canister_id": _principal(cid),
-                "snapshot_id": bytes.fromhex(snap_hex),
-            })
-        except Exception:
-            pass
-    for cid in record["affected_canisters"]:
-        try:
-            yield management_canister.start_canister({"canister_id": _principal(cid)})
-        except Exception:
-            pass
+        problem = yield from stop_gen(cid)
+        problems += [problem] if problem else []
+        stopped += [] if problem else [cid]
+    for cid in stopped:
+        problems += [p for p in [(yield from load_snapshot_gen(record, cid))] if p]
+    return problems + (yield from restart_canisters_gen(record["affected_canisters"]))
 
 
 def finalize_hook_log(record: dict[str, Any], hook: Callable[[dict], tuple[bool, str]] | None) -> tuple[bool, str]:

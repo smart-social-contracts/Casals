@@ -1,7 +1,9 @@
 # Baton orchestrator
 
 Application-agnostic managed-canister upgrade orchestrator (Basilisk / Python),
-version 2.4.0 (`BATON_VERSION` in `src/config.py`; `get_config` reports it).
+version 2.4.1 (`BATON_VERSION` in `src/config.py`; `get_config` reports it). The
+newest built one is `seed/templates/orchestration-baton@2.2.0.wasm.gz`; the
+next build is 2.4.1.
 
 See [issue #9](https://github.com/smart-social-contracts/Casals/issues/9).
 
@@ -62,6 +64,21 @@ Since 2.3.0 each record's summary is stored when the record is saved, and
 listing reads those instead of decoding records (the upgrade to 2.3.0 fills
 them in once). Summaries also drop `provision`. A summary over 64 KB is not
 stored; listing then builds it from the full record.
+
+## When a managed upgrade fails
+
+Since 2.4.1 every stop, start and snapshot load of a managed upgrade is read
+back: a call the IC refused is a failure, and one that failed without an answer
+counts as done only when the canister's status shows it (stopped, running, or
+the module from before after a load). No member is upgraded without a snapshot
+to go back to. A failed stop or snapshot restarts the members it stopped
+(`FAILED_STOP`, `FAILED_SNAPSHOT`); a failed upgrade loads the upgraded
+members' snapshots and restarts them (`REVERTED_PARTIAL_FAILURE`); a failed
+start, check or post-upgrade hook stops every member, loads its snapshot and
+starts it (`REVERTED_PARTIAL_FAILURE`, `REVERTED_FAILED_VERIFY`). When a step of
+that rollback does not take effect, the action ends in `NEEDS_ATTENTION`
+instead, and its log lists each step that failed and, for each member,
+whether it runs and on which module.
 
 ## Controller grants (not for production)
 
