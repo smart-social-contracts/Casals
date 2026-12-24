@@ -352,7 +352,7 @@
           <div>
             <label class="label" for="canister-topups">Top-ups one canister gets a day</label>
             <input id="canister-topups" type="number" min="0" step="1" class="input w-28" bind:value={canisterTopups} />
-            <p class="text-xs text-primary-400 mt-1">Default {o.limit_defaults.canister_topups_per_day}. When a canister reaches it, the Cycles page and the Activity log say so, and the monitor's refills of it are refused until midnight UTC.</p>
+            <p class="text-xs text-primary-400 mt-1">Default {o.limit_defaults.canister_topups_per_day}. A top-up counts by its size in the canister's own top-up amount (1 TC where it has none). When a canister reaches the limit, the Cycles page and the Activity log say so, and further top-ups of it are refused until midnight UTC.</p>
           </div>
         </fieldset>
         {#if $isController === true}

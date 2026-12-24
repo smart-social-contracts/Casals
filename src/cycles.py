@@ -1,10 +1,12 @@
 import chain
 import limits
 from auth import find, is_monitor, reader_scopes, readable
+from canisters import tc
 from model import Canister, Event, Stand, each, orchestra, page_of
 from op import op
 
 SUBNET_SECS = 3600
+TOPUP_UNIT = 1_000_000_000_000  # what one top-up is on a canister whose policy names no top-up amount
 
 
 def is_treasury(c):
@@ -38,19 +40,26 @@ def row(c):
             "topups_per_day": limits.of_stand(c.stand)["canister_topups_per_day"]}
 
 
-def check_topup(c, principal):
-    """Refuse a top-up past the canister's daily limit, unless a controller of the conductor asks. The first refusal
-    of a day goes into the events, where the Activity page shows it."""
-    most = limits.of_stand(c.stand)["canister_topups_per_day"]
-    if chain.is_controller(principal) or limits.count_today(c.topups) < most:
-        return
+def topup_size(c):
+    return policy(c)["topup"] or TOPUP_UNIT
+
+
+def check_topup(c, principal, amount):
+    """How many of the canister's top-ups for the day ``amount`` uses: its size in the canister's own top-up, rounded
+    up, so that a large amount is not one top-up. Past the daily limit it is refused, unless a controller of the
+    conductor asks; the first refusal of a day goes into the events, where the Activity page shows it."""
+    most, used, size = limits.of_stand(c.stand)["canister_topups_per_day"], limits.count_today(c.topups), topup_size(c)
+    needed = -(-amount // size)
+    if chain.is_controller(principal) or used + needed <= most:
+        return needed
     if c.topups.get("noted") != limits.today():
         c.topups = {**c.topups, "noted": limits.today()}
         Event(type="topup_limit_reached", caller=principal, canister_id=c.canister_id, ts=chain.now(),
               payload={"canister": c.name, "stand": c.stand.name, "canister_topups_per_day": most})
-    raise ValueError(f"'{c.name}' had its {most} top-ups for today; its limit (canister_topups_per_day) is {most}. "
-                     "It is topped up again after midnight UTC, or a controller of the conductor tops it up or raises "
-                     "the limit with stand_set {stand, limits}")
+    left = max(most - used, 0)
+    raise ValueError(f"'{c.name}' may get {most} top-ups of {tc(size)} a day (canister_topups_per_day); it had {used} "
+                     f"today and this one counts as {needed}, so {left} ({tc(left * size)}) are left until midnight UTC. "
+                     "A controller of the conductor tops it up, or raises the limit with stand_set {stand, limits}")
 
 
 @op("reader", read=True)
@@ -98,18 +107,17 @@ def cycles_top_up(principal, args):
             amounts.append(p["topup"] if c.cycles < p["min"] else 0)
         else:
             amounts.append(int(args.get("amount", p["topup"])))
-    for c, amount in zip(targets, amounts):  # every limit before any cycles move
-        if amount > 0:
-            check_topup(c, principal)
+    uses = [check_topup(c, principal, amount) if amount > 0 else 0  # every limit before any cycles move
+            for c, amount in zip(targets, amounts)]
     out = []
-    for c, amount in zip(targets, amounts):
+    for c, amount, use in zip(targets, amounts, uses):
         if amount > 0:
             # Counted before the await, so that two top-ups in flight cannot both pass the limit.
-            c.topups = limits.counted(c.topups, 1)
+            c.topups = limits.counted(c.topups, use)
             try:
                 yield from spend(c.canister_id, amount)
             except Exception:
-                c.topups = limits.counted(c.topups, -1)
+                c.topups = limits.counted(c.topups, -use)
                 raise
             c.cycles += amount
         out.append({"canister": c.name, "topped_up": amount})

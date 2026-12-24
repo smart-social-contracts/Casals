@@ -236,7 +236,7 @@ monitor):
 |---|---|---|
 | `stand_canisters` | 128 | The most canisters one stand holds. |
 | `stand_creations_per_day` | 10 | The most canisters created on one stand in a day (UTC); each takes a creation deposit. |
-| `canister_topups_per_day` | 24 | The most top-ups (`cycles_top_up`) each canister of the stand gets in a day (UTC). |
+| `canister_topups_per_day` | 8 | The most top-ups (`cycles_top_up`) each canister of the stand gets in a day (UTC). A top-up counts by its size in the canister's own top-up amount (its `top_up_tc`), rounded up: the monitor's refills count one each, a top-up of three times the amount counts three. On a canister whose policy has no top-up amount, each 1 TC counts one. |
 
 The top-level block sets them for the orchestra, a stand template's for the
 stands of its section, a stand's own for that stand; the nearest one that sets

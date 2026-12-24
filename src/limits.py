@@ -10,8 +10,8 @@ from model import orchestra
 DAY = 86_400
 # The largest stand known on 24 Dec 2026 is a realm with 85 quarters: 88 canisters. A realm allows 500 quarters, so
 # one that grows past 128 canisters needs a controller to raise its stand's limit. The hosted monitor already mails
-# about a canister refilled 3 times in a day; 24 is one top-up an hour.
-DEFAULTS = {"stand_canisters": 128, "stand_creations_per_day": 10, "canister_topups_per_day": 24}
+# about a canister refilled 3 times in a day; 8 leaves more than twice that.
+DEFAULTS = {"stand_canisters": 128, "stand_creations_per_day": 10, "canister_topups_per_day": 8}
 
 
 def clean(patch):

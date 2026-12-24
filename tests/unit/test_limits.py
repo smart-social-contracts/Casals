@@ -199,10 +199,11 @@ def test_a_canister_is_topped_up_at_most_its_daily_limit():
         state["canisters"][cid]["cycles"] = 0
     before = state["balance"]
     out = call("cycles_top_up", "mon", canister="api")
-    assert "'api' had its 3 top-ups for today" in out["error"] and "canister_topups_per_day" in out["error"]
+    assert "'api' may get 3 top-ups of 0.5 TC a day (canister_topups_per_day); it had 3 today" in out["error"]
+    assert "so 0 (0 TC) are left until midnight UTC" in out["error"]
     assert "insufficient treasury" not in out["error"] and state["balance"] == before
     grant("ann", "stand:d1", "cycles.top_up")
-    assert "had its 3 top-ups" in call("cycles_top_up", "ann", canister="api", amount=100)["error"]
+    assert "it had 3 today" in call("cycles_top_up", "ann", canister="api", amount=100)["error"]
     state["now"] += limits.DAY
     assert call("cycles_top_up", "mon", canister="api")["topped_up"][0]["topped_up"] == 5 * 10**11
 
@@ -215,7 +216,7 @@ def test_the_operator_sees_once_a_day_that_a_canister_reached_its_top_up_limit()
     call("cycles_top_up", "mon", canister="api")
     state["canisters"][Canister["api"].canister_id]["cycles"] = 0
     for _ in range(3):
-        assert "had its 1 top-ups" in call("cycles_top_up", "mon", canister="api")["error"]
+        assert "may get 1 top-ups" in call("cycles_top_up", "mon", canister="api")["error"]
     noted = [e for e in each(Event) if e.type == "topup_limit_reached"]
     assert [(e.canister_id, e.payload) for e in noted] == [
         (Canister["api"].canister_id, {"canister": "api", "stand": "d1", "canister_topups_per_day": 1})]
@@ -230,8 +231,39 @@ def test_a_stand_top_up_moves_nothing_when_one_canister_is_at_its_limit():
     call("canister_create", stand="d1", name="api2", wasm="app@1")
     Canister["api"].topups = {"day": limits.today(), "count": limits.DEFAULTS["canister_topups_per_day"]}
     before = state["balance"]
-    assert "'api' had its 24 top-ups" in call("cycles_top_up", "ann", stand="d1", amount=100)["error"]
+    assert "'api' may get 8 top-ups" in call("cycles_top_up", "ann", stand="d1", amount=100)["error"]
     assert state["balance"] == before and limits.count_today(Canister["api2"].topups) == 0
+    # The monitor asks per canister, so a busy one does not hold up the others.
+    state["canisters"][Canister["api2"].canister_id]["cycles"] = 0
+    assert call("cycles_top_up", "mon", canister="api2")["topped_up"][0]["topped_up"] == 5 * 10**11
+
+
+def test_a_top_up_counts_by_its_size_in_the_canisters_own_top_up():
+    cid = low_canister()  # its policy tops up 0.5 TC; the default limit is 8 a day
+    grant("ann", "stand:d1", "cycles.top_up")
+    assert call("cycles_top_up", "ann", canister="api", amount=8 * 5 * 10**11)["ok"]
+    assert limits.count_today(Canister["api"].topups) == 8
+    state["canisters"][cid]["cycles"] = 0
+    assert "it had 8 today" in call("cycles_top_up", "mon", canister="api")["error"]
+    state["now"] += limits.DAY
+    before = state["balance"]
+    out = call("cycles_top_up", "ann", canister="api", amount=8 * 5 * 10**11 + 1)
+    assert "this one counts as 9, so 8 (4 TC) are left until midnight UTC" in out["error"]
+    assert state["balance"] == before and limits.count_today(Canister["api"].topups) == 0
+    assert call("cycles_top_up", "ann", canister="api", amount=5 * 10**11 + 1)["ok"]
+    assert limits.count_today(Canister["api"].topups) == 2
+    state["canisters"][cid]["cycles"] = 0
+    assert call("cycles_top_up", "mon", canister="api")["topped_up"][0]["topped_up"] == 5 * 10**11
+    assert limits.count_today(Canister["api"].topups) == 3
+
+
+def test_without_a_top_up_amount_a_top_up_counts_in_tera_cycles():
+    low_canister()
+    orchestra().policy = {}
+    grant("ann", "stand:d1", "cycles.top_up")
+    assert call("cycles_top_up", "ann", canister="api", amount=25 * 10**11)["ok"]
+    assert limits.count_today(Canister["api"].topups) == 3
+    assert "top-ups of 1 TC a day" in call("cycles_top_up", "ann", canister="api", amount=6 * 10**12)["error"]
 
 
 def test_a_controller_tops_up_past_the_limit_and_the_reserve_holds_as_before():
