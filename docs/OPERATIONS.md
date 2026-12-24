@@ -302,6 +302,14 @@ is missing. It needs `stand.create` on the stand, which a template's
 `commanders` block can give the stand's own canister (`$stand.backend`), so a
 realm asks for its next quarter itself.
 
+Unless a controller of the conductor asks, a stand is held to its limits
+(`stand_canisters`, `stand_creations_per_day`, [SHEET.md](SHEET.md#limits)) and
+a creation never takes the treasury under its reserve. `stand_create` and
+`stand_grow` refuse such a request at once, with the limit and what to do; a
+build that meets one later (the stand filled up meanwhile) stops with it in
+`build_error`. Each stand row of `orchestra_get` shows its `limits` and
+`created_today`.
+
 ## DNS
 
 `casals up` does not write DNS records; the `dns` block in `environments.<env>` is read only by product CLIs. Since 2026-10-29 the registrar and DNS for `ic-casals.tech` are at Infomaniak (`ns11.infomaniak.ch`, `ns12.infomaniak.ch`). Edit records at manager.infomaniak.com → Domain → DNS zone → **Advanced view**.

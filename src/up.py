@@ -1,4 +1,5 @@
 import chain
+import limits
 from auth import KEYS
 from canisters import provision, share_viewers
 from grants import upsert, view
@@ -10,12 +11,12 @@ from snapshots import check_keep
 from stands import build, build_failed, member_row, members
 
 SETTINGS = ("name", "description", "env", "network", "vars", "store_id", "frontend_id", "multisig_id",
-            "reserve", "policy", "currency", "subnets", "monitor", "log_viewer", "snapshots_keep")
+            "reserve", "policy", "currency", "subnets", "monitor", "log_viewer", "snapshots_keep", "limits")
 FIELDS = {
     Wasm: ("path", "sha256", "kind", "type", "memory_keep"),
     Grant: ("scope", "principal", "permissions", "calls"),
-    Section: ("description", "template", "policy", "subnet"),
-    Stand: ("description", "policy", "subnet"),
+    Section: ("description", "template", "policy", "subnet", "limits"),
+    Stand: ("description", "policy", "subnet", "limits"),
     Canister: ("canister_id", "kind", "wasm", "status", "adopted", "public", "install_arg", "content", "files",
                "controllers", "config", "policy", "tags"),
 }
@@ -52,6 +53,9 @@ def orchestra_up(principal, args):
         raise ValueError(f"unknown permissions: {', '.join(sorted(unknown))}")
     if "snapshots_keep" in args:
         check_keep(args["snapshots_keep"])
+    for rung in [args] + [fields for _, _, fields, _ in items(args)]:
+        if "limits" in rung:
+            limits.clean(rung["limits"])
     todo = plan(args)
     if args.get("dry_run"):
         return {"plan": todo}
@@ -111,7 +115,7 @@ def build_all(name):
         c = unprovisioned()
         if c:
             try:
-                yield from provision(c)
+                yield from provision(c, controller=True)  # orchestra_up is a controller's
             except Exception as e:
                 build_failed(c.stand.name, f"{c.name}: {e}")
                 return True

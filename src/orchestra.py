@@ -1,4 +1,5 @@
 import chain
+import limits
 import progress
 from auth import Unauthorized, grants, holds, is_monitor, reader_scopes, readable
 from canisters import share_viewers
@@ -7,7 +8,8 @@ from op import op
 from rounds import step
 from snapshots import check_keep
 
-SETTABLE = ("name", "description", "currency", "subnets", "reserve", "policy", "monitor", "log_viewer", "snapshots_keep")
+SETTABLE = ("name", "description", "currency", "subnets", "reserve", "policy", "monitor", "log_viewer", "snapshots_keep",
+            "limits")
 SHOWN = ("name", "description", "currency", "reserve", "policy", "subnets", "creatable_subnets", "subnets_at",
          "monitor", "log_viewer", "aliases", "built_at", "balances_at", "store_id", "frontend_id", "multisig_id",
          "snapshots_keep")
@@ -24,7 +26,8 @@ def canister_view(c):
 
 def stand_view(s):
     return {"name": s.name, "section": s.section.name, "description": s.description, "built_at": s.built_at,
-            "build_error": s.build_error, "members": s.members, "release": s.release, "progress": progress.of(s.name)}
+            "build_error": s.build_error, "members": s.members, "release": s.release, "progress": progress.of(s.name),
+            "limits": limits.of_stand(s), "created_today": limits.count_today(s.created)}
 
 
 def tree(scopes, args):
@@ -72,9 +75,10 @@ def orchestra_get(principal, args):
         stands, next_stand = page_of(Stand, args, "stands")
         stand_rows = [stand_view(s) for s in stands if readable(scopes, f"stand:{s.name}")]
     seen = None if scopes is None else visible_sections(scopes)
-    return {**shown, "canister_id": chain.self_id(), "scoped": scopes is not None, "canisters": canisters,
-            "sections": [{"name": s.name, "description": s.description, "template": s.template} for s in sections
-                         if seen is None or s.name in seen],
+    return {**shown, "limits": limits.effective(o.limits), "limit_defaults": limits.DEFAULTS,
+            "canister_id": chain.self_id(), "scoped": scopes is not None, "canisters": canisters,
+            "sections": [{"name": s.name, "description": s.description, "template": s.template, "limits": s.limits}
+                         for s in sections if seen is None or s.name in seen],
             "stands": stand_rows,
             "next": {"canisters": next_canister, "sections": next_section, "stands": next_stand},
             "email": o.contacts.get(principal, ""), "contacts": o.contacts if sees_contacts(principal) else {}}
@@ -153,6 +157,11 @@ def orchestra_set(principal, args):
     # a narrower orchestra.settings grant (a cycles operator, say) should carry.
     if "log_viewer" in args and not chain.is_controller(principal):
         raise Unauthorized("only a controller of the conductor sets the log viewer")
+    # The limits bound what grant holders may spend, orchestra.settings holders included.
+    if "limits" in args and not chain.is_controller(principal):
+        raise Unauthorized("only a controller of the conductor sets limits")
+    if "limits" in args:
+        limits.clean(args["limits"])
     if "snapshots_keep" in args:
         check_keep(args["snapshots_keep"])
     o = orchestra()

@@ -139,6 +139,8 @@ def bind_stand_roles(stand: dict) -> dict:
 def section(sec: dict, keys: dict, store_id: str, adopted: dict, controller_grants: bool) -> dict:
     out = {"name": sec["name"], "description": sec.get("description", ""), "subnet": sec.get("subnet", ""), "stands": []}
     tmpl = section_arrangement(sec)
+    if tmpl and tmpl.get("limits"):
+        out["limits"] = tmpl["limits"]
     if tmpl:
         baton = tmpl.get("baton")
         out["template"] = {"canisters": [canister(c, keys, baton, "$stand.baton", store_id, controller_grants) for c in tmpl["canisters"]],
@@ -152,7 +154,8 @@ def section(sec: dict, keys: dict, store_id: str, adopted: dict, controller_gran
         rows = [canister({**c, "canister_id": adopted.get(c["name"], "")}, keys, baton, ref, store_id, controller_grants)
                 for c in st.get("canisters") or [] if not c.get("retire")]
         out["stands"].append({"name": st["name"], "description": st.get("description", ""),
-                              "subnet": st.get("subnet", ""), "canisters": rows})
+                              "subnet": st.get("subnet", ""), "canisters": rows,
+                              **({"limits": st["limits"]} if st.get("limits") else {})})
     return out
 
 
@@ -214,5 +217,6 @@ def normalize(sheet: dict, env: str, *, deployer: str, ids: dict, uploads: list[
         "policy": policy(cycles) or {"min": 0, "topup": 0}, "monitor": env_monitor(resolved, env) or {},
         "log_viewer": env_block(resolved, env).get("log_viewer", ""),
         "snapshots_keep": int((resolved.get("snapshots") or {}).get("keep") or 2),
+        "limits": resolved.get("limits") or {},
         "wasms": wasms, "sections": sections, "grants": doc_grants,
     }

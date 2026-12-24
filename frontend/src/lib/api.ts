@@ -53,6 +53,16 @@ export interface StandRow {
   members: string[];
   /** The stand release the stand's members last moved to together (`baton_release_settle`). */
   release?: string;
+  /** What the stand may create without a controller, from its own rung, its section's or the orchestra's. */
+  limits?: Limits;
+  /** Canisters created on it since midnight UTC. */
+  created_today?: number;
+}
+
+/** What a stand may take from the treasury without a controller of the conductor (src/limits.py). */
+export interface Limits {
+  stand_canisters: number;
+  stand_creations_per_day: number;
 }
 
 export interface SectionRow {
@@ -60,6 +70,8 @@ export interface SectionRow {
   description: string;
   /** Resolved stand template for stands minted in this section. */
   template: Record<string, any> | null;
+  /** The section's own limits for its stands; the orchestra's fill in the rest. */
+  limits?: Partial<Limits>;
 }
 
 export interface Orchestra {
@@ -68,6 +80,9 @@ export interface Orchestra {
   currency: string;
   reserve: number;
   policy: Policy;
+  /** Orchestra-wide, defaults filled in; a section or stand may set its own. Only a controller changes them. */
+  limits: Limits;
+  limit_defaults: Limits;
   subnets: string[];
   creatable_subnets: string[];
   subnets_at: number;
@@ -284,7 +299,7 @@ export const orchestraResolve = (args: { name: string } | { path: string }) =>
 /** The whole orchestra as an `orchestra_up` document (readers of everything only). */
 export const orchestraExport = () =>
   queryAll<ExportDoc>('orchestra_export').then((doc) => ({ ...doc, sections: mergeSections(doc.sections) as ExportDoc['sections'] }));
-export const orchestraSet = (patch: Partial<Pick<Orchestra, 'name' | 'description' | 'currency' | 'subnets' | 'reserve' | 'policy' | 'monitor' | 'snapshots_keep'>>) =>
+export const orchestraSet = (patch: Partial<Pick<Orchestra, 'name' | 'description' | 'currency' | 'subnets' | 'reserve' | 'policy' | 'monitor' | 'snapshots_keep'>> & { limits?: Partial<Limits> }) =>
   update('orchestra_set', patch);
 export const aliasSet = (principal: string, name: string | null) => update('alias_set', { principal, name });
 export const meSet = (email: string) => update('me_set', { email });

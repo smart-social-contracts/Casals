@@ -1,0 +1,180 @@
+import limits
+import rounds
+from fake_chain import run_timers, state
+from ic_python_db import Database
+from kit import call, grant
+from model import Canister, Section, Stand, orchestra
+from test_canisters import catalog
+from test_stands import tenants
+
+TC = 10**12
+
+
+def realm():
+    """A built template stand whose backend holds stand.create on it, as a realm's does."""
+    tenants()
+    call("stand_create", section="Tenants", name="t1")
+    run_timers()
+    return Canister["t1-backend"].canister_id
+
+
+def spendable(cycles):
+    orchestra().reserve = state["balance"] - cycles
+
+
+def test_a_grant_holder_cannot_create_into_the_reserve():
+    catalog()
+    grant("ann", "stand:d1", "canister.create")
+    spendable(TC)
+    out = call("canister_create", "ann", stand="d1", name="api", wasm="app@1")
+    assert "would leave the treasury under its reserve" in out["error"] and "add cycles" in out["error"]
+    assert Canister["api"] is None
+    spendable(2 * TC)
+    assert call("canister_create", "ann", stand="d1", name="api", wasm="app@1")["ok"]
+
+
+def test_a_controller_may_take_the_default_deposit_out_of_the_reserve():
+    catalog()
+    spendable(TC)
+    assert call("canister_create", stand="d1", name="api", wasm="app@1")["ok"]
+    Stand["d1"].policy = {"create": 50 * TC}
+    assert "under its reserve" in call("canister_create", stand="d1", name="big", wasm="app@1")["error"]
+
+
+def test_the_stand_backend_cannot_grow_its_stand_into_the_reserve():
+    backend = realm()
+    spendable(TC)
+    out = call("stand_grow", backend, stand="t1", members=["{stand}-worker-1"])
+    assert "would leave the treasury under its reserve" in out["error"]
+    assert Stand["t1"].members == [] and rounds.queue == []
+    spendable(10 * TC)
+    assert call("stand_grow", backend, stand="t1", members=["{stand}-worker-1"])["ok"]
+    run_timers()
+    assert Canister["t1-worker-1"].status == "ready"
+
+
+def test_a_stand_creates_at_most_its_daily_limit():
+    backend = realm()
+    assert Stand["t1"].created == {"day": limits.today(), "count": 2}
+    assert call("orchestra_set", limits={"stand_creations_per_day": 4})["ok"]
+    assert call("stand_grow", backend, stand="t1", members=["{stand}-worker-1", "{stand}-worker-2"])["ok"]
+    run_timers()
+    out = call("stand_grow", backend, stand="t1", members=["{stand}-worker-3"])
+    assert "has created 4 canisters today" in out["error"] and "stand_creations_per_day) is 4" in out["error"]
+    assert "midnight UTC" in out["error"] and Canister["t1-worker-3"] is None
+    state["now"] += limits.DAY
+    assert call("stand_grow", backend, stand="t1", members=["{stand}-worker-3"])["ok"]
+    run_timers()
+    assert Canister["t1-worker-3"].status == "ready" and limits.count_today(Stand["t1"].created) == 1
+
+
+def test_the_build_holds_the_daily_limit_when_the_stand_filled_up_meanwhile():
+    backend = realm()
+    grant("ann", "stand:t1", "canister.create")
+    Stand["t1"].limits = {"stand_creations_per_day": 3}
+    assert call("stand_grow", backend, stand="t1", members=["{stand}-worker-1"])["ok"]
+    assert call("canister_create", "ann", stand="t1", name="extra", wasm="app@1")["ok"]
+    run_timers()
+    assert "stand_creations_per_day) is 3" in Stand["t1"].build_error
+    assert not Canister["t1-worker-1"].canister_id
+
+
+def test_a_failed_creation_is_not_counted():
+    catalog()
+    grant("ann", "stand:d1", "canister.create")
+    state["fail"]["create"] = "subnet full"
+    assert "subnet full" in call("canister_create", "ann", stand="d1", name="api", wasm="app@1")["error"]
+    assert limits.count_today(Stand["d1"].created) == 0
+
+
+def test_a_stand_holds_at_most_its_limit():
+    backend = realm()
+    assert call("section_set", section="Tenants", limits={"stand_canisters": 3})["ok"]
+    assert call("stand_grow", backend, stand="t1", members=["{stand}-worker-1"])["ok"]
+    run_timers()
+    out = call("stand_grow", backend, stand="t1", members=["{stand}-worker-2"])
+    assert "would hold 4 canisters; its limit (stand_canisters) is 3" in out["error"] and "stand_set" in out["error"]
+    grant("ann", "stand:t1", "canister.create")
+    assert "stand_canisters" in call("canister_create", "ann", stand="t1", name="extra", wasm="app@1")["error"]
+    assert call("stand_set", stand="t1", limits={"stand_canisters": 4})["ok"]
+    assert call("canister_create", "ann", stand="t1", name="extra", wasm="app@1")["ok"]
+
+
+def test_a_controller_is_not_held_to_the_limits():
+    realm()
+    orchestra().limits = {"stand_canisters": 2, "stand_creations_per_day": 0}
+    spendable(0)
+    assert call("stand_grow", stand="t1", members=["{stand}-worker-1"])["ok"]
+    run_timers()
+    assert Canister["t1-worker-1"].status == "ready" and Stand["t1"].asked_by == "ctl"
+    assert call("canister_create", stand="t1", name="extra", wasm="app@1")["ok"]
+
+
+def test_a_refused_new_stand_leaves_nothing_behind():
+    tenants()
+    grant("installer", "section:Tenants", "stand.create")
+    spendable(3 * TC)
+    out = call("stand_create", "installer", section="Tenants", name="r1")
+    assert "2 canisters on stand 'r1'" in out["error"] and "under its reserve" in out["error"]
+    assert Stand["r1"] is None and state["timers"] == []
+    spendable(4 * TC)
+    assert call("stand_create", "installer", section="Tenants", name="r1")["created"]
+    run_timers()
+    assert Stand["r1"].built_at and limits.count_today(Stand["r1"].created) == 2
+
+
+def test_limits_are_a_controllers_setting_and_shown_with_their_defaults():
+    tenants()
+    grant("ops", "orchestra", "*")
+    for op, args in (("orchestra_set", {}), ("section_set", {"section": "Tenants"}), ("stand_set", {"stand": "d1"})):
+        out = call(op, "ops", **args, limits={"stand_canisters": 500})
+        assert "only a controller of the conductor sets limits" in out["error"], op
+    assert orchestra().limits == {} and Section["Tenants"].limits == {} and Stand["d1"].limits == {}
+    assert "unknown limits: canisters" in call("orchestra_set", limits={"canisters": 1})["error"]
+    assert "whole number" in call("stand_set", stand="d1", limits={"stand_canisters": -1})["error"]
+    assert "whole number" in call("stand_set", stand="d1", limits={"stand_canisters": True})["error"]
+    view = call("orchestra_get")
+    assert view["limits"] == view["limit_defaults"] == {"stand_canisters": 128, "stand_creations_per_day": 10}
+    assert call("orchestra_set", limits={"stand_creations_per_day": 20})["ok"]
+    assert call("section_set", section="s1", limits={"stand_canisters": 50})["ok"]
+    view = call("orchestra_get")
+    assert view["limits"] == {"stand_canisters": 128, "stand_creations_per_day": 20}
+    assert next(s for s in view["sections"] if s["name"] == "s1")["limits"] == {"stand_canisters": 50}
+    d1 = next(s for s in view["stands"] if s["name"] == "d1")
+    assert d1["limits"] == {"stand_canisters": 50, "stand_creations_per_day": 20} and d1["created_today"] == 0
+
+
+def test_the_sheet_sets_the_limits():
+    from test_up import setup, sheet
+
+    setup()
+    doc = sheet(limits={"stand_creations_per_day": 30})
+    doc["sections"][1]["limits"] = {"stand_canisters": 12}
+    doc["sections"][1]["stands"][0]["limits"] = {"stand_canisters": 6}
+    assert call("orchestra_up", **doc)["ok"]
+    assert orchestra().limits == {"stand_creations_per_day": 30}
+    assert Section["App"].limits == {"stand_canisters": 12} and Stand["Hello"].limits == {"stand_canisters": 6}
+    assert call("orchestra_export")["sections"][1]["limits"] == {"stand_canisters": 12}
+
+
+def test_the_sheet_cannot_set_an_unknown_limit():
+    from test_up import setup, sheet
+
+    setup()
+    doc = sheet()
+    doc["sections"][1]["stands"][0]["limits"] = {"stand_cycles": 6}
+    assert "unknown limits: stand_cycles" in call("orchestra_up", **doc)["error"]
+    assert Section["App"] is None
+
+
+def test_a_stand_stored_by_the_release_before_loads_with_no_limits_of_its_own():
+    tenants()
+    db = Database.get_instance()
+    stand = Stand["d1"]
+    row = {k: v for k, v in db.load("Stand", stand._id).items() if k not in ("limits", "created", "asked_by")}
+    db.save("Stand", stand._id, row)
+    o = orchestra()
+    db.save("Orchestra", o._id, {k: v for k, v in db.load("Orchestra", o._id).items() if k != "limits"})
+    loaded = Stand.load(stand._id)
+    assert (loaded.limits, loaded.created, loaded.asked_by) == ({}, {}, "")
+    assert limits.of_stand(loaded) == limits.DEFAULTS

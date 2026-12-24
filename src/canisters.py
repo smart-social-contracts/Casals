@@ -1,6 +1,7 @@
 import json
 
 import chain
+import limits
 import locks
 import snapshots
 import store
@@ -65,28 +66,50 @@ def create_deposit(c):
     """The cycles a new canister is created with: the first ``create`` on its policy rungs (canister, stand,
     section, orchestra), else CREATE_CYCLES. The IC keeps the creation fee out of it (0.5 TC on a 13-node
     subnet, more on larger ones); the rest is the canister's first balance."""
-    for rung in (c.policy, c.stand.policy, c.stand.section.policy, orchestra().policy):
+    return deposit_for(c.policy, c.stand)
+
+
+def deposit_for(policy, stand):
+    for rung in (policy, stand.policy, stand.section.policy, orchestra().policy):
         if (rung or {}).get("create"):
             return int(rung["create"])
     return CREATE_CYCLES
 
 
-def check_deposit(amount):
-    """A policy may ask for more than the default, but not for the orchestra's reserve: whoever may edit one stand
-    could otherwise spend it."""
-    o = orchestra()
-    if amount > max(CREATE_CYCLES, chain.balance() - o.reserve):
-        raise ValueError(f"a deposit of {amount} cycles is more than the treasury can spend above its reserve")
+def tc(cycles):
+    return f"{cycles / 1e12:g} TC"
+
+
+def check_deposit(amount, controller, what):
+    """A creation leaves the treasury its reserve, unless a controller of the conductor asks for it, and then it may
+    take only the default deposit out of the reserve: whoever may edit one stand's policy could otherwise spend it."""
+    reserve = orchestra().reserve
+    spendable = chain.balance() - reserve
+    if amount > max(CREATE_CYCLES if controller else 0, spendable):
+        advice = " or lower its creation deposit" if controller else ", or a controller of the conductor creates it"
+        raise ValueError(f"creating {what} takes {tc(amount)} and would leave the treasury under its reserve of "
+                         f"{tc(reserve)} ({tc(max(spendable, 0))} above it): add cycles to the treasury{advice}")
     return amount
 
 
-def provision(c):
+def provision(c, controller=False):
+    """Create ``c`` on the chain if it is not there yet, then install it. Unless ``controller`` (a controller of the
+    conductor asked), the creation is held to the treasury's reserve and to its stand's daily limit."""
     o = orchestra()
     if not c.canister_id:
         subnet = c.stand.subnet or c.stand.section.subnet
         if o.subnets and subnet not in o.subnets:
             raise ValueError(f"subnet '{subnet}' is not in the whitelist")
-        c.canister_id = yield from chain.create([chain.self_id()], check_deposit(create_deposit(c)), subnet)
+        amount = check_deposit(create_deposit(c), controller, c.name)
+        if not controller:
+            limits.check_creations(c.stand, 1)
+        # Counted before the await, so that two creations in flight on one stand cannot both pass the check.
+        c.stand.created = limits.counted(c.stand.created, 1)
+        try:
+            c.canister_id = yield from chain.create([chain.self_id()], amount, subnet)
+        except Exception:
+            c.stand.created = limits.counted(c.stand.created, -1)
+            raise
     yield from install(c, find(Wasm, c.wasm), "reinstall" if c.wasm_hash else "install")
     yield from chain.update_settings(c.canister_id, viewers=viewers(), log_viewers=log_viewers())
     c.status = "installed"
@@ -166,9 +189,18 @@ def new_canister(args, **fields):
 @op("canister.create", at="stand")
 def canister_create(principal, args):
     w = find(Wasm, args["wasm"])
+    controller = chain.is_controller(principal)
+    if not controller:
+        stand = find(Stand, args["stand"])
+        limits.check_holding(stand, len(stand.canisters) + 1)
     c = new_canister(args, wasm=w.key, kind=w.kind, install_arg=args.get("install_arg"),
                      controllers=args.get("controllers", []), config=args.get("config", []))
-    yield from provision(c)
+    try:
+        yield from provision(c, controller)
+    except Exception:
+        if not c.canister_id:  # refused or failed before it existed: nothing to keep a row for
+            c.delete()
+        raise
     yield from hand_off(c, c.stand)
     return {"canister_id": c.canister_id}
 

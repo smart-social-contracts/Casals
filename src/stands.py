@@ -1,7 +1,8 @@
 import chain
+import limits
 import progress
-from auth import find
-from canisters import destroy, hand_off, provision, require_control
+from auth import Unauthorized, find
+from canisters import check_deposit, deposit_for, destroy, hand_off, provision, require_control
 from content import sync
 from grants import rescope, upsert
 from locks import check_free
@@ -10,12 +11,14 @@ from op import op
 from rounds import schedule, step
 
 
-def members(stand):
+def members(stand, wanted=None):
+    """The template rows of ``stand`` with its optional ``wanted`` members (by default those it has)."""
+    wanted = stand.members if wanted is None else wanted
     out = []
     for spec in stand.section.template["canisters"]:
         name = spec["name"].replace("{stand}", stand.name)
         pre, _, post = name.partition("{n}")
-        names = [m for m in stand.members if m.startswith(pre) and m.endswith(post)] if spec.get("optional") else [name]
+        names = [m for m in wanted if m.startswith(pre) and m.endswith(post)] if spec.get("optional") else [name]
         out += [{**spec, "name": n} for n in names]
     return out
 
@@ -39,6 +42,10 @@ def unbuilt():
     return [s.name for s in matching(Stand, "state", "pending") if s.section.template]
 
 
+def by_controller(stand):
+    return bool(stand.asked_by) and chain.is_controller(stand.asked_by)
+
+
 @step("stand", build_failed, unbuilt)
 def build(name):
     stand = find(Stand, name)
@@ -48,7 +55,7 @@ def build(name):
         if c.status == "created":
             installed = sum(m.status != "created" for m in stand.canisters)
             progress.note(name, "provision", c.name, installed, len(stand.canisters))
-            yield from provision(c)
+            yield from provision(c, by_controller(stand))
             return False
     for c in stand.canisters:
         if c.status == "installed" and (c.content or c.files) and (yield from sync(c, build=name)):
@@ -80,7 +87,11 @@ def forget(stand):
     stand.delete()
 
 
-def edit(row, args, scope):
+def edit(row, args, scope, principal):
+    # A section's or stand's own editor would otherwise lift what bounds it.
+    if "limits" in args and not chain.is_controller(principal):
+        raise Unauthorized("only a controller of the conductor sets limits")
+    own_limits = limits.clean(args["limits"]) if "limits" in args else None
     if "name" in args:
         if type(row)[args["name"]]:
             raise ValueError(f"'{args['name']}' already exists")
@@ -88,18 +99,20 @@ def edit(row, args, scope):
         rename(row, args["name"])
     for key in {"description", "policy", "subnet", "template"} & args.keys():
         setattr(row, key, args[key])
+    if own_limits is not None:
+        row.limits = own_limits
 
 
 @op("controller")
 def section_create(principal, args):
     if Section[args["name"]]:
         raise ValueError(f"section '{args['name']}' already exists")
-    edit(Section(name=args["name"]), {k: v for k, v in args.items() if k != "name"}, "section")
+    edit(Section(name=args["name"]), {k: v for k, v in args.items() if k != "name"}, "section", principal)
 
 
 @op("section.edit", at="section")
 def section_set(principal, args):
-    edit(find(Section, args["section"]), args, "section")
+    edit(find(Section, args["section"]), args, "section", principal)
 
 
 @op("controller", at="section")
@@ -120,7 +133,12 @@ def stand_create(principal, args):
     if created:
         stand = Stand(name=args["name"], description=args.get("description", ""), subnet=args.get("subnet", ""))
         stand.section = section
-    grow(stand, args.get("members", []), rebuild=created)
+    try:
+        grow(stand, args.get("members", []), principal, rebuild=created)
+    except ValueError:
+        if created:  # refused: no stand is left behind
+            stand.delete()
+        raise
     return {"name": stand.name, "members": stand.members, "created": created}
 
 
@@ -134,7 +152,7 @@ def stand_grow(principal, args):
     unknown = [m for m in args.get("members", []) if not optional(stand, m.replace("{stand}", stand.name))]
     if unknown:
         raise ValueError(f"{', '.join(unknown)}: not an optional row of the '{stand.section.name}' template")
-    grow(stand, args.get("members", []))
+    grow(stand, args.get("members", []), principal)
     return {"name": stand.name, "members": stand.members}
 
 
@@ -146,18 +164,32 @@ def optional(stand, member):
     return False
 
 
-def grow(stand, members, rebuild=False):
+def grow(stand, members, principal, rebuild=False):
     """Record ``members`` on ``stand`` and build what is missing; a failed build is retried."""
     wanted = sorted(set(stand.members) | {m.replace("{stand}", stand.name) for m in members})
     if stand.section.template and (rebuild or wanted != stand.members or stand.build_error):
-        stand.members = wanted
+        if not chain.is_controller(principal):
+            check_growth(stand, wanted)
+        stand.members, stand.asked_by = wanted, principal
         set_build(stand)
         schedule("stand", stand.name)
 
 
+def check_growth(stand, wanted):
+    """Refuse at once what the build would refuse later: more canisters than the stand's limits, or deposits that
+    would take the treasury under its reserve."""
+    rows = {c.name: c for c in stand.canisters}
+    planned = members(stand, wanted)
+    new = [spec for spec in planned if not (rows.get(spec["name"]) and rows[spec["name"]].canister_id)]
+    limits.check_holding(stand, len(set(rows) | {spec["name"] for spec in planned}))
+    limits.check_creations(stand, len(new))
+    check_deposit(sum(deposit_for(spec.get("policy"), stand) for spec in new), False,
+                  f"{len(new)} canister{'s' * (len(new) != 1)} on stand '{stand.name}'")
+
+
 @op("stand.edit", at="stand")
 def stand_set(principal, args):
-    edit(find(Stand, args["stand"]), args, "stand")
+    edit(find(Stand, args["stand"]), args, "stand", principal)
 
 
 @op("stand.delete", at="stand")

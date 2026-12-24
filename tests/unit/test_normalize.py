@@ -191,3 +191,27 @@ def test_create_tc_sets_the_deposit_a_new_canister_gets():
     assert not any("create_tc" in e for e in validate(sheet))
     low = {**sheet, "cycles": {"backend": {"create_tc": 0.5}}}
     assert any("cycles.backend.create_tc must be at least 0.6" in e for e in validate(low))
+
+
+def test_the_sheet_sets_what_a_stand_may_create_without_a_controller():
+    from casals_cli.sheetv2 import validate
+
+    tmpl = {"name_pattern": "*", "created_by": "aaaaa-aa", "canisters": [{"name": "{stand}-backend", "wasm": "w"}],
+            "limits": {"stand_canisters": 20}}
+    sheet = {"version": 2, "name": "t", "environments": {"local": {"network": "local"}},
+             "limits": {"$comment": "ours", "stand_creations_per_day": 5},
+             "sections": [{"name": "Deployments", "arrangements": {"stand_template": tmpl},
+                           "stands": [{"name": "s1", "limits": {"stand_canisters": 3}, "canisters": []}]}]}
+    doc = normalize(sheet, "local", deployer="2vxsx-fae", ids={}, uploads=[])
+    sec = next(s for s in doc["sections"] if s["name"] == "Deployments")
+    assert doc["limits"] == {"stand_creations_per_day": 5} and sec["limits"] == {"stand_canisters": 20}
+    assert sec["stands"][0]["limits"] == {"stand_canisters": 3}
+    assert normalize({**sheet, "limits": None}, "local", deployer="2vxsx-fae", ids={}, uploads=[])["limits"] == {}
+    assert not any("limits" in e for e in validate(sheet))
+    tmpl["limits"] = {"stand_cycles": 1}
+    sheet["sections"][0]["stands"][0]["limits"] = {"stand_canisters": -1}
+    errors = [e for e in validate({**sheet, "limits": []}) if "limit" in e]
+    assert errors == ["limits must be an object",
+                      "sections[0].arrangements.stand_template.limits.stand_cycles: unknown limit "
+                      "(known: stand_canisters, stand_creations_per_day)",
+                      "sections[0].stands[0].limits.stand_canisters must be a whole number from 0"]

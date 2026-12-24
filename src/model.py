@@ -51,6 +51,7 @@ class Orchestra(Entity):
     contacts = Json({})
     snapshots_keep = Integer(default=2)
     up_cursor = Integer(default=1)  # next grant id the `up` round re-resolves
+    limits = Json({})  # src/limits.py; a section's and a stand's own come first
 
 
 class Section(Entity):
@@ -60,6 +61,7 @@ class Section(Entity):
     template = Json(None)
     policy = Json({})
     subnet = String(default="")
+    limits = Json({})
     stands = OneToMany("Stand", "section")
 
 
@@ -78,6 +80,9 @@ class Stand(Entity):
     subnet = String(default="")
     release = String(default="")
     baton_synced = Integer(default=0)  # proposed_at of the last baton action baton_sync applied
+    limits = Json({})
+    created = Json({})  # {day, count}: the canisters created on it that day (src/limits.py)
+    asked_by = String(default="")  # who last asked for members; its build is held to the limits unless a controller
     canisters = OneToMany("Canister", "stand")
 
     def __init__(self, **kw):

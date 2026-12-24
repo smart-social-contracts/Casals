@@ -50,6 +50,9 @@
   let topupTc = $state('');
   let reserveTc = $state('');
   let snapshotsKeep = $state(2);
+  let standCanisters = $state(0);
+  let standCreations = $state(0);
+  let savingLimits = $state(false);
   let hostedBase = $state('');
   let monitorUrl = $state('');
   let monitorPrincipal = $state('');
@@ -83,6 +86,7 @@
       [name, description, currency] = [x.name, x.description, x.currency || 'USD'];
       [minTc, topupTc, reserveTc] = [tc(x.policy.min), tc(x.policy.topup), tc(x.reserve)];
       snapshotsKeep = x.snapshots_keep ?? 2;
+      [standCanisters, standCreations] = [x.limits.stand_canisters, x.limits.stand_creations_per_day];
       [monitorUrl, monitorPrincipal] = [x.monitor.url ?? '', x.monitor.principal ?? ''];
       hostedBase = monitorBaseFromInstanceUrl(monitorUrl) || HOSTED_MONITOR_BASE;
       email = x.email;
@@ -142,6 +146,20 @@
       toasts.error(e?.message ?? 'Failed to save settings');
     } finally {
       saving = false;
+    }
+  }
+
+  async function saveLimits(event: Event) {
+    event.preventDefault();
+    savingLimits = true;
+    try {
+      await orchestraSet({ limits: { stand_canisters: Number(standCanisters), stand_creations_per_day: Number(standCreations) } });
+      toasts.success('Limits saved');
+      await load();
+    } catch (e: any) {
+      toasts.error(e?.message ?? 'Failed to save the limits');
+    } finally {
+      savingLimits = false;
     }
   }
 
@@ -305,6 +323,31 @@
         </fieldset>
         {#if canEdit}
           <div class="flex justify-end"><button type="submit" class="btn-primary btn-sm" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button></div>
+        {/if}
+      </form>
+    </div>
+
+    <div class="card p-5">
+      <h2 class="text-sm font-semibold text-primary-800 mb-1">Limits</h2>
+      <p class="text-xs text-primary-400">What one stand may create from the treasury when anyone but a controller of the conductor asks: its own commanders, a stand's backend, an installer. A section or a stand can have its own. A creation never takes the treasury under its reserve unless a controller asks.</p>
+      {#if $isController !== true}
+        <p class="text-sm text-primary-500 bg-primary-50 rounded-lg px-4 py-3 mt-3">Only a controller of the conductor changes the limits.</p>
+      {/if}
+      <form class="space-y-4 mt-4" onsubmit={saveLimits}>
+        <fieldset class="grid grid-cols-1 sm:grid-cols-2 gap-4" disabled={$isController !== true}>
+          <div>
+            <label class="label" for="stand-canisters">Canisters on one stand</label>
+            <input id="stand-canisters" type="number" min="0" step="1" class="input w-28" bind:value={standCanisters} />
+            <p class="text-xs text-primary-400 mt-1">Default {o.limit_defaults.stand_canisters}.</p>
+          </div>
+          <div>
+            <label class="label" for="stand-creations">Canisters one stand creates a day</label>
+            <input id="stand-creations" type="number" min="0" step="1" class="input w-28" bind:value={standCreations} />
+            <p class="text-xs text-primary-400 mt-1">Default {o.limit_defaults.stand_creations_per_day}; the day starts at midnight UTC.</p>
+          </div>
+        </fieldset>
+        {#if $isController === true}
+          <div class="flex justify-end"><button type="submit" class="btn-primary btn-sm" disabled={savingLimits}>{savingLimits ? 'Saving…' : 'Save limits'}</button></div>
         {/if}
       </form>
     </div>

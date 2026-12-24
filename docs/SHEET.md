@@ -29,6 +29,7 @@ corpus under [`tests/e2e/orchestras/`](../tests/e2e/orchestras).
 | `domains` | no | Custom domains for frontends. |
 | `cycles` | yes | Orchestra-wide cycle policy (may be `{}`). |
 | `snapshots` | no | `{"keep": N}`: snapshots each canister keeps, newest first, 1 to 9 (default 2). See [RELEASES.md](RELEASES.md#snapshots). |
+| `limits` | no | What one stand may create without a controller of the conductor; see [`limits`](#limits). |
 
 ## `environments.<env>`
 
@@ -116,7 +117,7 @@ A section: `name`, `description`, `commanders`, `subnet`, `subnet_type`,
 `stands`, and optionally `arrangements.stand_template`.
 
 A stand: `name`, `description`, `commanders`, `subnet`, `subnet_type`, `baton`,
-and `canisters` (canister blocks).
+`limits` (its own, see [`limits`](#limits)) and `canisters` (canister blocks).
 
 New canisters are created on the stand's `subnet` (a principal), else the
 stand's `subnet_type` (a CMC subnet type such as `fiduciary`), else the
@@ -149,6 +150,7 @@ What `create_stand` builds for a stand minted at runtime.
 | `created_by` | Required. The principal that calls `create_stand`; Casals makes it a section commander with `stand.create`. |
 | `canisters` | Required, non-empty. Names use `{stand}` (the stand name) and `{n}` (a number, for optional repeated members). |
 | `baton`, `commanders`, `controllers`, `subnet`, `subnet_type` | As on a stand. |
+| `limits` | The limits of every stand of this section, where a stand has none of its own. |
 
 ## Commanders
 
@@ -223,6 +225,24 @@ a minimum that covers a release with room to spare:
 {"name": "{stand}-baton", "wasm": "orchestration-baton@2.2.0", "controllers": ["$multisig"],
  "cycles": {"min_balance_tc": 5}}
 ```
+
+## `limits`
+
+What one stand may take from the treasury when anyone but a controller of the
+conductor asks (its commanders, a stand's backend growing it, an installer):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `stand_canisters` | 128 | The most canisters one stand holds. |
+| `stand_creations_per_day` | 10 | The most canisters created on one stand in a day (UTC); each takes a creation deposit. |
+
+The top-level block sets them for the orchestra, a stand template's for the
+stands of its section, a stand's own for that stand; the nearest one that sets
+a key wins, then the default. Whatever the limits, a creation never takes the
+treasury under its reserve (`cycles.conductor_min_balance_tc`) unless a
+controller asks for it. A refusal names the limit and what to do. After day
+one, a controller changes them with `orchestra_set`, `section_set` or
+`stand_set` `{limits}` (the Settings page for the orchestra's).
 
 ## Placeholders
 
