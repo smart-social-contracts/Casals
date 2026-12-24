@@ -8,11 +8,13 @@ on:
 permissions:
   contents: read
 
+# The build has a read-only token; only the job that drafts the release may write, and it builds nothing: it
+# takes the files the build job made, as they are.
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
 
     steps:
       - name: Checkout code
@@ -26,7 +28,7 @@ jobs:
       - name: Basilisk venv
         run: |
           python3 -m venv .venv-basilisk
-          .venv-basilisk/bin/pip install --upgrade pip
+          .venv-basilisk/bin/pip install pip==26.1.1
           .venv-basilisk/bin/pip install \
             ic-basilisk==0.14.2 ic-basilisk-toolkit==0.5.3 \
             ic-python-db==0.12.0 ic-python-logging==0.3.4
@@ -131,6 +133,34 @@ jobs:
           print(f"{man['bundle_sha256']}  casals-frontend-{tag}.tar.gz (bundle)")
           PY
           cat checksums.txt
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-files
+          if-no-files-found: error
+          path: |
+            casals-backend-${{ github.ref_name }}.wasm.gz
+            casals-backend-${{ github.ref_name }}.did
+            casals-frontend-${{ github.ref_name }}.tar.gz
+            casals-frontend-${{ github.ref_name }}.manifest.json
+            certified-assets@0.3.0.wasm.gz
+            certified-assets@1.0.0.wasm.gz
+            orchestration-baton@1.6.1.wasm.gz
+            orchestration-baton@2.2.0.wasm.gz
+            casals-maintenance@1.0.0.wasm.gz
+            orchestration-multisig@1.8.0.wasm.gz
+            checksums.txt
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: release-files
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2

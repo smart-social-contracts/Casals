@@ -38,7 +38,7 @@ jobs:
 
       - name: Build
         run: |
-          python -m pip install --upgrade pip build twine
+          python -m pip install pip==26.1.1 build==1.4.0 twine==6.2.0
           python -m build
           twine check dist/*
           python -c "import sys, zipfile; n = zipfile.ZipFile(sys.argv[1]).namelist(); bad = [x for x in n if not x.startswith(('casals_cli/', 'ic_casals-'))]; sys.exit(f'outside casals_cli/: {bad}' if bad else 0)" dist/*.whl

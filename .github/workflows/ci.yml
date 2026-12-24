@@ -54,7 +54,7 @@ jobs:
       # Every op through the dispatcher against tests/unit/fake_chain.py, the
       # auth matrix, and the coverage gate (pyproject.toml). No replica.
       - name: Run unit tests
-        run: pip install pytest-cov ic-python-db==0.12.0 && make unit PYTEST_ARGS=-v
+        run: pip install ic-python-db==0.12.0 && make unit PYTEST_ARGS=-v
 
   backend-did:
     name: casals_backend.did is what a build emits
@@ -72,7 +72,7 @@ jobs:
       - name: Basilisk venv
         run: |
           python3 -m venv .venv-basilisk
-          .venv-basilisk/bin/pip install --upgrade pip
+          .venv-basilisk/bin/pip install pip==26.1.1
           .venv-basilisk/bin/pip install \
             ic-basilisk==0.14.2 ic-basilisk-toolkit==0.5.3 \
             ic-python-db==0.12.0 ic-python-logging==0.3.4

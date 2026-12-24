@@ -20,7 +20,7 @@ def steps(workflow, job):
     return doc["jobs"][job]["steps"]
 
 
-@pytest.mark.parametrize("workflow, job", [("release.yml", "release"), ("ci.yml", "backend-did")])
+@pytest.mark.parametrize("workflow, job", [("release.yml", "build"), ("ci.yml", "backend-did")])
 def test_every_conductor_build_is_handed_the_pinned_template(workflow, job):
     runs = [s.get("run") or "" for s in steps(workflow, job)]
     pinned = next(i for i, r in enumerate(runs) if "scripts/basilisk_template.py" in r)

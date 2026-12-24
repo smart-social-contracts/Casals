@@ -19,7 +19,21 @@ TAG = "v0.7.3"
 
 def release_steps() -> dict:
     workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
-    return {s["name"]: s for s in workflow["jobs"]["release"]["steps"]}
+    return {s["name"]: s for job in workflow["jobs"].values() for s in job["steps"] if "name" in s}
+
+
+def test_the_job_that_may_write_builds_nothing_and_publishes_what_the_build_made():
+    """The build runs with a read-only token; the job that drafts the release only takes its files."""
+    for name in ("release.yml", "release-verify.yml", "publish-pypi.yml"):
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text())
+        for job_name, job in workflow["jobs"].items():
+            if "write" in (job.get("permissions") or {}).get("contents", "") and "steps" in job:
+                assert not any("run" in s for s in job["steps"]), f"{name} {job_name} runs commands with a write token"
+                assert all(re.search(r"@[0-9a-f]{40}$", s["uses"]) for s in job["steps"]), job_name
+    jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+    assert jobs["build"]["permissions"] == {"contents": "read"} and jobs["release"]["needs"] == "build"
+    made = jobs["build"]["steps"][-1]["with"]["path"].split()
+    assert sorted(made) == sorted(release_steps()["Create GitHub Release"]["with"]["files"].split())
 
 
 def test_the_release_attaches_and_checksums_every_file_under_its_versioned_name(tmp_path):
@@ -65,3 +79,22 @@ def test_the_names_an_example_asks_for_are_the_names_the_release_attaches():
         for source in re.findall(r'"release:[^"]+@' + re.escape(TAG) + r':([^"]+)"', example_sheet(example, TAG)):
             assert source in attached
     assert asset_name("casals_backend.did", TAG) in attached
+
+
+def test_every_action_and_tool_in_the_workflows_names_its_version():
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        text = path.read_text()
+        for uses in re.findall(r"uses:\s*(\S+)", text):
+            assert uses.startswith("./") or re.search(r"@[0-9a-f]{40}$", uses), f"{path.name}: {uses}"
+        commands = [line.split("#")[0] for line in text.splitlines()
+                    if not line.strip().startswith(("#", "name:", "- name:"))]
+        for line in commands:
+            for tool, rest in re.findall(r"(pip install|npm (?:i|install) -g) ([^&;|]+)", line):
+                for arg in rest.replace("\\", " ").split():
+                    if tool.startswith("npm"):
+                        assert "@" in arg.lstrip("@"), f"{path.name}: npm {arg} names no version"
+                    elif arg[0] not in "-$\"'/" and not arg.endswith((".txt", ".whl")):
+                        assert "==" in arg, f"{path.name}: pip install {arg} names no version"
+    for req in ("requirements.txt", "requirements-dev.txt"):
+        for line in (ROOT / req).read_text().split("\n"):
+            assert not line or line.startswith("-r ") or "==" in line, f"{req}: {line}"
