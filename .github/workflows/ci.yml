@@ -77,8 +77,13 @@ jobs:
             ic-basilisk==0.14.2 ic-basilisk-toolkit==0.5.3 \
             ic-python-db==0.12.0 ic-python-logging==0.3.4
 
+      # The template release.yml builds on (scripts/basilisk_template.py checks its sha256).
+      - name: Pinned CPython template
+        run: echo "BASILISK_TEMPLATE_WASM=$(python3 scripts/basilisk_template.py)" >> "$GITHUB_ENV"
+
       - name: Build the conductor
         run: |
+          [ -f "$BASILISK_TEMPLATE_WASM" ] || { echo "::error::no pinned template: basilisk would fetch its own"; exit 1; }
           export PATH="$PWD/.venv-basilisk/bin:$PATH"
           export CANISTER_CANDID_PATH="$(pwd)/casals_backend.did"
           rm casals_backend.did  # a Basilisk that wrote it elsewhere then shows as a deletion, not a clean diff

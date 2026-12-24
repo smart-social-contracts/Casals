@@ -50,8 +50,14 @@ jobs:
             src/main.py
           echo "Stamped /version: canister=casals_backend sha=${COMMIT} built_at=${BUILT_AT_ISO} version=${TAG}"
 
+      # basilisk builds on BASILISK_TEMPLATE_WASM when that file exists: a copy checked against the sha256 in
+      # scripts/basilisk_template.py, not the copy it would download itself.
+      - name: Pinned CPython template
+        run: echo "BASILISK_TEMPLATE_WASM=$(python3 scripts/basilisk_template.py)" >> "$GITHUB_ENV"
+
       - name: Build conductor WASM
         run: |
+          [ -f "$BASILISK_TEMPLATE_WASM" ] || { echo "::error::no pinned template: basilisk would fetch its own"; exit 1; }
           export PATH="$PWD/.venv-basilisk/bin:$PATH"
           export CANISTER_CANDID_PATH="$(pwd)/casals_backend.did"
           python -m basilisk casals_backend src/main.py

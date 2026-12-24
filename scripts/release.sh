@@ -12,7 +12,9 @@
 # never collides with the `@main` key the sheet installed.
 #
 # Builds are reproducible per commit: SOURCE_DATE_EPOCH is pinned to the
-# committer time (override by exporting it). Nothing here touches the network.
+# committer time (override by exporting it). The backend is built on the CPython
+# template pinned in scripts/basilisk_template.py, fetched once into the cache;
+# nothing else here touches the network.
 #
 # Usage: scripts/release.sh [--version V] [--out DIR] [--skip-backend] [--skip-frontend]
 set -euo pipefail
@@ -67,7 +69,9 @@ step() {
 }
 
 if [[ $do_backend -eq 1 ]]; then
-  echo "== backend: make build-backend"
+  echo "== backend: make build-backend (pinned template)"
+  BASILISK_TEMPLATE_WASM="$(python3 scripts/basilisk_template.py)"
+  export BASILISK_TEMPLATE_WASM
   step backend-build make build-backend
   wasm=".basilisk/casals_backend/casals_backend.wasm"
   [[ -s "$wasm" ]] || { echo "no wasm at $wasm" >&2; exit 1; }
