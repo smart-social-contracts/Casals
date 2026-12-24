@@ -49,7 +49,9 @@ placeholder can read (`$env.website_host`, `$env.flags.x`).
 | `dns` | `{"provider": "none" \| "manual" \| "cloudflare", "zone", "token_env", "ttl"}`. `token_env` applies to `cloudflare` only. Read by product CLIs; `casals up` reports domains as unverifiable. |
 
 On any network other than `local`, a `sha256:` slot whose checksum belongs to a
-code published in this repository is refused.
+code that has been public is refused (`PUBLISHED_ACCESS_CODE_CHECKSUMS` in
+`casals_cli/access_code.py`, the example code of this repository among them).
+Mint a new one with `casals code new`.
 
 ## `conductor`
 

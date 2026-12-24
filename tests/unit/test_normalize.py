@@ -216,3 +216,24 @@ def test_the_sheet_sets_what_a_stand_may_create_without_a_controller():
                       "(known: stand_canisters, stand_creations_per_day, canister_topups_per_day, "
                       "notification_addresses)",
                       "sections[0].stands[0].limits.stand_canisters must be a whole number from 0"]
+
+
+def test_a_checksum_whose_code_is_public_opens_nothing_off_a_local_network():
+    from casals_cli.access_code import is_published_code
+    from casals_cli.sheetv2 import validate
+
+    public = "sha256:0ee72a3fff6256024f93326689d0ac6e371020c41cfa925c30e4dfa63b4d9980"
+    assert is_published_code(public) and is_published_code(public.upper().replace("SHA256", "sha256"))
+    fresh = "sha256:" + "5" * 64
+    for network, refused in (("ic", True), ("local", False)):
+        sheet = {"version": 2, "name": "t", "environments": {"remote": {"network": network, "principals": {
+                     "admin": public, "new": fresh}}},
+                 "conductor": {"commanders": [{"principal": "$principal:admin", "permissions": "*"},
+                                              {"principal": "$principal:new", "permissions": "*"},
+                                              {"principal": public, "permissions": "*"}]},
+                 "sections": []}
+        errors = [e for e in validate(sheet, "remote") if "access-code checksum is of a code that is public" in e]
+        assert [e.split(":")[0] for e in errors] == ([
+            "environments.remote.principals.admin", "conductor.commanders[0].principal",
+            "conductor.commanders[2].principal"] if refused else []), network
+        assert all("casals code new" in e for e in errors)

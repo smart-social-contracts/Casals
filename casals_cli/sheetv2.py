@@ -1591,14 +1591,14 @@ def _validate_published_access_codes(sheet: dict, env: str, errors: list[str]) -
             continue
         if _is_published_access_checksum(value):
             errors.append(
-                f"environments.{env}.principals.{alias}: access-code checksum is published "
-                f"in this repository and is refused on network {network!r}"
+                f"environments.{env}.principals.{alias}: access-code checksum is of a code that is public "
+                f"and is refused on network {network!r}: mint a new one with `casals code new`"
             )
     for path, principal in _iter_commander_principals(sheet):
         if _commander_uses_published_checksum(principal, principals):
             errors.append(
-                f"{path}: access-code checksum is published in this repository "
-                f"and is refused on network {network!r}"
+                f"{path}: access-code checksum is of a code that is public "
+                f"and is refused on network {network!r}: mint a new one with `casals code new`"
             )
 
 
