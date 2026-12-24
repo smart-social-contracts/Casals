@@ -1,6 +1,7 @@
 import chain
+import limits
 from auth import find, is_monitor, reader_scopes, readable
-from model import Canister, Stand, each, orchestra, page_of
+from model import Canister, Event, Stand, each, orchestra, page_of
 from op import op
 
 SUBNET_SECS = 3600
@@ -31,7 +32,25 @@ def spend(cid, amount):
 def row(c):
     out = {"name": c.name, "canister_id": c.canister_id, "stand": c.stand.name, "section": c.stand.section.name,
            "cycles": c.cycles, **policy(c)}
-    return {**out, "treasury": True, "reserve": orchestra().reserve} if is_treasury(c) else out
+    if is_treasury(c):
+        return {**out, "treasury": True, "reserve": orchestra().reserve}
+    return {**out, "topups_today": limits.count_today(c.topups),
+            "topups_per_day": limits.of_stand(c.stand)["canister_topups_per_day"]}
+
+
+def check_topup(c, principal):
+    """Refuse a top-up past the canister's daily limit, unless a controller of the conductor asks. The first refusal
+    of a day goes into the events, where the Activity page shows it."""
+    most = limits.of_stand(c.stand)["canister_topups_per_day"]
+    if chain.is_controller(principal) or limits.count_today(c.topups) < most:
+        return
+    if c.topups.get("noted") != limits.today():
+        c.topups = {**c.topups, "noted": limits.today()}
+        Event(type="topup_limit_reached", caller=principal, canister_id=c.canister_id, ts=chain.now(),
+              payload={"canister": c.name, "stand": c.stand.name, "canister_topups_per_day": most})
+    raise ValueError(f"'{c.name}' had its {most} top-ups for today; its limit (canister_topups_per_day) is {most}. "
+                     "It is topped up again after midnight UTC, or a controller of the conductor tops it up or raises "
+                     "the limit with stand_set {stand, limits}")
 
 
 @op("reader", read=True)
@@ -71,16 +90,27 @@ def cycles_top_up(principal, args):
             raise ValueError("the conductor is the treasury: it cannot top itself up")
     else:
         targets = [c for c in find(Stand, args["stand"]).canisters if not is_treasury(c)]
-    out = []
+    amounts = []
     for c in targets:
         p = policy(c)
         if is_monitor(principal):
             c.cycles = (yield from chain.status(c.canister_id))["cycles"]
-            amount = p["topup"] if c.cycles < p["min"] else 0
+            amounts.append(p["topup"] if c.cycles < p["min"] else 0)
         else:
-            amount = int(args.get("amount", p["topup"]))
+            amounts.append(int(args.get("amount", p["topup"])))
+    for c, amount in zip(targets, amounts):  # every limit before any cycles move
         if amount > 0:
-            yield from spend(c.canister_id, amount)
+            check_topup(c, principal)
+    out = []
+    for c, amount in zip(targets, amounts):
+        if amount > 0:
+            # Counted before the await, so that two top-ups in flight cannot both pass the limit.
+            c.topups = limits.counted(c.topups, 1)
+            try:
+                yield from spend(c.canister_id, amount)
+            except Exception:
+                c.topups = limits.counted(c.topups, -1)
+                raise
             c.cycles += amount
         out.append({"canister": c.name, "topped_up": amount})
     return {"topped_up": out, "treasury": treasury()}

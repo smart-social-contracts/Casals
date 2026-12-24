@@ -229,12 +229,14 @@ a minimum that covers a release with room to spare:
 ## `limits`
 
 What one stand may take from the treasury when anyone but a controller of the
-conductor asks (its commanders, a stand's backend growing it, an installer):
+conductor asks (its commanders, a stand's backend growing it, an installer, the
+monitor):
 
 | Key | Default | Meaning |
 |---|---|---|
 | `stand_canisters` | 128 | The most canisters one stand holds. |
 | `stand_creations_per_day` | 10 | The most canisters created on one stand in a day (UTC); each takes a creation deposit. |
+| `canister_topups_per_day` | 24 | The most top-ups (`cycles_top_up`) each canister of the stand gets in a day (UTC). |
 
 The top-level block sets them for the orchestra, a stand template's for the
 stands of its section, a stand's own for that stand; the nearest one that sets

@@ -1257,7 +1257,7 @@ def _validate_cycles_block(value: Any, path: str, errors: list[str]) -> None:
 
 
 SNAPSHOTS_KEEP_MAX = 9  # the IC holds 10 per canister; an upgrade takes one before pruning
-LIMITS = ("stand_canisters", "stand_creations_per_day")  # the conductor's src/limits.py DEFAULTS
+LIMITS = ("stand_canisters", "stand_creations_per_day", "canister_topups_per_day")  # the conductor's src/limits.py
 
 
 def _validate_limits_block(value: Any, path: str, errors: list[str]) -> None:

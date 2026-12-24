@@ -134,14 +134,15 @@ def test_limits_are_a_controllers_setting_and_shown_with_their_defaults():
     assert "whole number" in call("stand_set", stand="d1", limits={"stand_canisters": -1})["error"]
     assert "whole number" in call("stand_set", stand="d1", limits={"stand_canisters": True})["error"]
     view = call("orchestra_get")
-    assert view["limits"] == view["limit_defaults"] == {"stand_canisters": 128, "stand_creations_per_day": 10}
+    assert view["limits"] == view["limit_defaults"] == limits.DEFAULTS
     assert call("orchestra_set", limits={"stand_creations_per_day": 20})["ok"]
     assert call("section_set", section="s1", limits={"stand_canisters": 50})["ok"]
     view = call("orchestra_get")
-    assert view["limits"] == {"stand_canisters": 128, "stand_creations_per_day": 20}
+    assert view["limits"] == {**limits.DEFAULTS, "stand_creations_per_day": 20}
     assert next(s for s in view["sections"] if s["name"] == "s1")["limits"] == {"stand_canisters": 50}
     d1 = next(s for s in view["stands"] if s["name"] == "d1")
-    assert d1["limits"] == {"stand_canisters": 50, "stand_creations_per_day": 20} and d1["created_today"] == 0
+    assert d1["limits"] == {**limits.DEFAULTS, "stand_canisters": 50, "stand_creations_per_day": 20}
+    assert d1["created_today"] == 0
 
 
 def test_the_sheet_sets_the_limits():
@@ -178,3 +179,71 @@ def test_a_stand_stored_by_the_release_before_loads_with_no_limits_of_its_own():
     loaded = Stand.load(stand._id)
     assert (loaded.limits, loaded.created, loaded.asked_by) == ({}, {}, "")
     assert limits.of_stand(loaded) == limits.DEFAULTS
+
+
+def low_canister():
+    """A canister under its policy minimum, which the monitor asks the conductor to top up."""
+    from test_cycles_and_reads import funded
+
+    cid = funded()
+    orchestra().monitor = {"principal": "mon"}
+    state["canisters"][cid]["cycles"] = 0
+    return cid
+
+
+def test_a_canister_is_topped_up_at_most_its_daily_limit():
+    cid = low_canister()
+    Stand["d1"].limits = {"canister_topups_per_day": 3}
+    for _ in range(3):
+        assert call("cycles_top_up", "mon", canister="api")["topped_up"][0]["topped_up"] == 5 * 10**11
+        state["canisters"][cid]["cycles"] = 0
+    before = state["balance"]
+    out = call("cycles_top_up", "mon", canister="api")
+    assert "'api' had its 3 top-ups for today" in out["error"] and "canister_topups_per_day" in out["error"]
+    assert "insufficient treasury" not in out["error"] and state["balance"] == before
+    grant("ann", "stand:d1", "cycles.top_up")
+    assert "had its 3 top-ups" in call("cycles_top_up", "ann", canister="api", amount=100)["error"]
+    state["now"] += limits.DAY
+    assert call("cycles_top_up", "mon", canister="api")["topped_up"][0]["topped_up"] == 5 * 10**11
+
+
+def test_the_operator_sees_once_a_day_that_a_canister_reached_its_top_up_limit():
+    from model import Event, each
+
+    low_canister()
+    orchestra().limits = {"canister_topups_per_day": 1}
+    call("cycles_top_up", "mon", canister="api")
+    state["canisters"][Canister["api"].canister_id]["cycles"] = 0
+    for _ in range(3):
+        assert "had its 1 top-ups" in call("cycles_top_up", "mon", canister="api")["error"]
+    noted = [e for e in each(Event) if e.type == "topup_limit_reached"]
+    assert [(e.canister_id, e.payload) for e in noted] == [
+        (Canister["api"].canister_id, {"canister": "api", "stand": "d1", "canister_topups_per_day": 1})]
+    assert [e["type"] for e in call("orchestra_events")["events"]][0] == "topup_limit_reached"
+    row = next(r for r in call("cycles_get")["canisters"] if r["name"] == "api")
+    assert (row["topups_today"], row["topups_per_day"]) == (1, 1)
+
+
+def test_a_stand_top_up_moves_nothing_when_one_canister_is_at_its_limit():
+    low_canister()
+    grant("ann", "stand:d1", "cycles.top_up")
+    call("canister_create", stand="d1", name="api2", wasm="app@1")
+    Canister["api"].topups = {"day": limits.today(), "count": limits.DEFAULTS["canister_topups_per_day"]}
+    before = state["balance"]
+    assert "'api' had its 24 top-ups" in call("cycles_top_up", "ann", stand="d1", amount=100)["error"]
+    assert state["balance"] == before and limits.count_today(Canister["api2"].topups) == 0
+
+
+def test_a_controller_tops_up_past_the_limit_and_the_reserve_holds_as_before():
+    low_canister()
+    Canister["api"].topups = {"day": limits.today(), "count": 99}
+    assert call("cycles_top_up", canister="api", amount=100)["topped_up"] == [{"canister": "api", "topped_up": 100}]
+    assert "insufficient treasury" in call("cycles_top_up", canister="api", amount=10**15)["error"]
+    assert limits.count_today(Canister["api"].topups) == 100
+
+
+def test_a_failed_top_up_is_not_counted():
+    low_canister()
+    state["fail"]["deposit"] = "rejected"
+    assert "rejected" in call("cycles_top_up", "mon", canister="api")["error"]
+    assert limits.count_today(Canister["api"].topups) == 0

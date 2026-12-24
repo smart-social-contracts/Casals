@@ -310,6 +310,11 @@ build that meets one later (the stand filled up meanwhile) stops with it in
 `build_error`. Each stand row of `orchestra_get` shows its `limits` and
 `created_today`.
 
+The daily count belongs to the stand: a stand deleted and created again the
+same day starts at 0, as any new stand does. Whoever may create stands in a
+section may create more of them, so for that holder (an installer) the bound is
+the reserve, not the per-stand counts.
+
 ## DNS
 
 `casals up` does not write DNS records; the `dns` block in `environments.<env>` is read only by product CLIs. Since 2026-10-29 the registrar and DNS for `ic-casals.tech` are at Infomaniak (`ns11.infomaniak.ch`, `ns12.infomaniak.ch`). Edit records at manager.infomaniak.com → Domain → DNS zone → **Advanced view**.
@@ -334,6 +339,8 @@ Balance checks and auto top-ups can run in casals-monitor, a hosted service, ins
 In **Settings → Cycle operations**, choose **Off-chain monitor**, paste the service base URL, and click **Use this service**. The UI reads the principal from `GET /v1/service` and fills **Monitor service URL** (`<base>/v1/<this conductor>`) and **Monitor principal**. **Save** stores `monitor_enabled`, `monitor_principal`, and `monitor_service_url`, grants the monitor `status_visibility` on canisters the conductor still controls, and `POST`s `/v1/instances`. The status card shows `active`, `consent revoked`, or `unreachable`. **Register / check status** repeats that registration.
 
 The monitor is an allowed viewer, never a controller. It can read `canister_status`, ask the conductor to top up (the conductor deposits what its own policy says: nothing when the canister is above the floor, and never below the reserve), and have it convert treasury ICP. It cannot install, stop, delete, or reconfigure.
+
+**Top-up limit.** A canister gets at most `canister_topups_per_day` top-ups a day (default 24, [SHEET.md](SHEET.md#limits)) from anyone but a controller of the conductor, the monitor included. The next one is refused with the limit named, and the first refusal of the day is an event, `topup_limit_reached`, on the Activity page; the Cycles page marks the canister *top-up limit reached*. The monitor records each refusal as a failed refill, and its *Canister low* mail quotes it once the canister is critical. To keep such a canister running before midnight UTC, a controller tops it up (the limit never refuses a controller) or raises the limit with `stand_set {stand, limits: {canister_topups_per_day: N}}`; first find why it burns cycles that fast.
 
 **Read key.** Setting a monitor makes the conductor draw a random read key (`raw_rand`) and keep it; the monitor fetches it with the monitor-only query `monitor_key_get` on each poll and requires it as `Authorization: Bearer <key>` on its per-instance routes (`/status`, `/cycles`, `/history`, …). The operator token still works there. Readers of the whole orchestra may ask for it too, with the same query: the Casals frontend does so on each use and never stores it, and it is in no `orchestra_get` view or export, so it is in no browser cache; scoped readers are refused. **Settings → Monitor → Rotate read key** (`monitor_key_rotate`, `orchestra.settings`) replaces it, and the monitor takes the new one on its next poll; switching the monitor off removes it. A conductor that predates read keys has none until you rotate the key once, or save the monitor setting again with a changed value; that is how an existing conductor gets its first key. Roll out in this order: this conductor and frontend, then the monitor with `TENANT_READ_ENFORCE=false`, then `TENANT_READ_ENFORCE=true`.
 

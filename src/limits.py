@@ -1,5 +1,5 @@
-"""What a stand may take from the treasury without a controller: how many canisters it holds and how many it creates
-in a day, each of which takes a creation deposit.
+"""What a stand may take from the treasury without a controller: how many canisters it holds, how many it creates
+in a day (each takes a creation deposit), and how many top-ups each of its canisters gets in a day.
 
 A limit is set orchestra-wide, on a section (for its stands) or on one stand, by the sheet or by a controller of the
 conductor; the nearest rung that sets it wins, else DEFAULTS. A controller's own request is never held to them."""
@@ -9,8 +9,9 @@ from model import orchestra
 
 DAY = 86_400
 # The largest stand known on 24 Dec 2026 is a realm with 85 quarters: 88 canisters. A realm allows 500 quarters, so
-# one that grows past 128 canisters needs a controller to raise its stand's limit.
-DEFAULTS = {"stand_canisters": 128, "stand_creations_per_day": 10}
+# one that grows past 128 canisters needs a controller to raise its stand's limit. The hosted monitor already mails
+# about a canister refilled 3 times in a day; 24 is one top-up an hour.
+DEFAULTS = {"stand_canisters": 128, "stand_creations_per_day": 10, "canister_topups_per_day": 24}
 
 
 def clean(patch):

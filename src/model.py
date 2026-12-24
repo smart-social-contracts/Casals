@@ -120,6 +120,7 @@ class Canister(Entity):
     cycles = Integer(default=0)
     snapshot = String(default="")
     snapshot_labels = Json({})  # snapshot id → what took it, for the snapshots the conductor took
+    topups = Json({})  # {day, count, noted}: its top-ups that day, and whether its limit was noted (src/cycles.py)
 
     def applied_props(self):
         """The props (headers, aliasing) content sync applied to this frontend's assets, ``{asset key: props}``."""

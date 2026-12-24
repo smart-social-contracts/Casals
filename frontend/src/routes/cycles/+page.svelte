@@ -633,6 +633,10 @@
                     {:else if !c.min}<span class="badge badge-neutral">no policy</span>
                     {:else if low}<span class="badge bg-amber-50 text-amber-800 border border-amber-200">low</span>
                     {:else}<span class="badge bg-emerald-50 text-emerald-700 border border-emerald-200">ok</span>{/if}
+                    {#if !c.treasury && c.topups_per_day !== undefined && (c.topups_today ?? 0) >= c.topups_per_day}
+                      <span class="badge bg-red-50 text-red-700 border border-red-200"
+                        title="Only a controller of the conductor tops it up again before midnight UTC, or raises canister_topups_per_day">top-up limit reached ({c.topups_today}/{c.topups_per_day} today)</span>
+                    {/if}
                   </td>
                 </tr>
               {/each}

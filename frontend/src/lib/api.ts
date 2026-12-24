@@ -63,6 +63,7 @@ export interface StandRow {
 export interface Limits {
   stand_canisters: number;
   stand_creations_per_day: number;
+  canister_topups_per_day: number;
 }
 
 export interface SectionRow {
@@ -157,6 +158,9 @@ export interface CanisterCycles {
   /** The conductor itself: it holds the treasury, so it has a reserve instead of a policy. */
   treasury?: boolean;
   reserve?: number;
+  /** Top-ups since midnight UTC, and how many a day it may get without a controller (not on the treasury). */
+  topups_today?: number;
+  topups_per_day?: number;
 }
 
 export interface Cycles {
