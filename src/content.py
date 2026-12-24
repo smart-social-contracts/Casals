@@ -65,11 +65,19 @@ def body(file, content, key):
 
 def sync(c, expected="", content=None, build=""):
     """Write up to MAX_FILES files of `content` (the row's own by default) to `c`; returns how many are left.
-    `build` names the stand whose build this is, if it is one: its progress is noted."""
+    `build` names the stand whose build this is, if it is one: its progress is noted.
+
+    Every round ships only the bundle `expected` names or, for the row's own content, the one its `content_sha256`
+    names; a row with none takes the hash of what its first round ships, so the later rounds and builds ship the
+    same bundle whoever writes to the store meanwhile."""
+    own = content is None or content == c.content
     content = c.content if content is None else content
     want = yield from listed(c, content)
-    if expected and bundle_hash(want) != expected:
-        raise ValueError(f"store bundle {content} is {bundle_hash(want)[:12]}, expected {expected[:12]}")
+    pin, found = expected or (c.content_sha256 if own else ""), bundle_hash(want)
+    if pin and found != pin:
+        raise ValueError(f"store bundle {content} is {found[:12]}, expected {pin[:12]}")
+    if own and not c.content_sha256:
+        c.content_sha256 = found
     live = yield from store.files(c.canister_id)
     applied = c.applied_props()  # each read of a Json field parses it again
     writes = [k for k in sorted(want) if live.get(k, {}).get("sha256") != want[k]["sha256"]
@@ -129,18 +137,30 @@ def content_deploy(principal, args):
     c = find(Canister, args["canister"])
     if deploys.get(c.name, {}).get("status") == "running":
         raise ValueError(f"a content deploy of '{c.name}' is already running")
+    pin = check_hash(args.get("bundle_sha256", ""))
     locks.hold(c)
     namespace = args.get("namespace", c.content)
     bundles.pop((c.name, namespace), None)
+    before = c.content, c.content_sha256
+    # A deploy pins what it ships anew: the bundle_sha256 it names, else what its first round finds.
+    c.content, c.content_sha256 = namespace, pin
     try:
         yield from may_write(c)
-        remaining = yield from sync(c, args.get("bundle_sha256", ""), namespace)
+        remaining = yield from sync(c)
+    except Exception:
+        c.content, c.content_sha256 = before
+        raise
     finally:
         locks.release(c)
-    c.content = namespace
     if remaining:
         schedule("content", c.name)
-    return {**record(c.name, remaining), "canister_id": c.canister_id}
+    return {**record(c.name, remaining), "canister_id": c.canister_id, "bundle_sha256": c.content_sha256}
+
+
+def check_hash(sha):
+    if sha and (len(sha) != 64 or set(sha) - set("0123456789abcdef")):
+        raise ValueError(f"bundle_sha256 {sha!r} is 64 hex digits")
+    return sha
 
 
 @op("reader", read=True)

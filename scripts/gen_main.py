@@ -51,6 +51,7 @@ class HttpResponse(Record):
 def start():
     rounds.resume({steps})
     chain.set_timer(0, cycles.refresh_subnets)
+    chain.set_timer(0, wasms.sweep)  # upload grants end after an upgrade too
 
 
 @init

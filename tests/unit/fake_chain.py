@@ -282,5 +282,10 @@ def apply(cid, puts, deletes):
 
 
 @gen
+def permitted(store_id):
+    return [p for p, allow in state.get("permits", {}).items() if allow]
+
+
+@gen
 def permit(store_id, principal, allow):
     state.setdefault("permits", {})[principal] = allow

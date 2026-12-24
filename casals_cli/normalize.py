@@ -104,7 +104,8 @@ def apply_kind_policies(sections: list[dict], cycles: dict) -> None:
                 c["policy"] = by_kind[c.get("kind", "backend")]
 
 
-def canister(spec: dict, keys: dict, baton: dict | None, baton_ref: str, store_id: str, controller_grants: bool) -> dict:
+def canister(spec: dict, keys: dict, baton: dict | None, baton_ref: str, store_id: str, controller_grants: bool,
+             bundles: dict | None = None) -> dict:
     name = spec["name"]
     config = [text_call(c["method"], c.get("args", "")) for c in spec.get("config") or []]
     config += [{"method": "grant_permission", "arg": f'(record {{ to_principal = principal "{g["principal"]}"; '
@@ -119,6 +120,8 @@ def canister(spec: dict, keys: dict, baton: dict | None, baton_ref: str, store_i
            "public": bool(spec.get("public")), "install_arg": install_arg(spec.get("install_arg")),
            "content": spec.get("content", ""), "files": spec.get("files") or {}, "controllers": controllers,
            "config": config, **({"optional": True} if spec.get("optional") else {})}
+    if (bundles or {}).get(out["content"]):
+        out["content_sha256"] = bundles[out["content"]]  # the conductor ships only this bundle there
     if policy(spec.get("cycles")):
         out["policy"] = policy(spec["cycles"])
     if spec.get("mode") == "adopted":
@@ -136,14 +139,16 @@ def bind_stand_roles(stand: dict) -> dict:
     return json.loads(text)
 
 
-def section(sec: dict, keys: dict, store_id: str, adopted: dict, controller_grants: bool) -> dict:
+def section(sec: dict, keys: dict, store_id: str, adopted: dict, controller_grants: bool,
+            bundles: dict | None = None) -> dict:
     out = {"name": sec["name"], "description": sec.get("description", ""), "subnet": sec.get("subnet", ""), "stands": []}
     tmpl = section_arrangement(sec)
     if tmpl and tmpl.get("limits"):
         out["limits"] = tmpl["limits"]
     if tmpl:
         baton = tmpl.get("baton")
-        out["template"] = {"canisters": [canister(c, keys, baton, "$stand.baton", store_id, controller_grants) for c in tmpl["canisters"]],
+        out["template"] = {"canisters": [canister(c, keys, baton, "$stand.baton", store_id, controller_grants, bundles)
+                                         for c in tmpl["canisters"]],
                            "commanders": [{"principal": g["principal"], "permissions": g["permissions"]}
                                           for g in grants("", tmpl.get("commanders"))]}
     for st in sec.get("stands") or []:
@@ -151,8 +156,8 @@ def section(sec: dict, keys: dict, store_id: str, adopted: dict, controller_gran
         baton = st.get("baton")
         member = stand_member(st, "baton") if baton else None
         ref = f"$canister:{member['name']}" if member else ""
-        rows = [canister({**c, "canister_id": adopted.get(c["name"], "")}, keys, baton, ref, store_id, controller_grants)
-                for c in st.get("canisters") or [] if not c.get("retire")]
+        rows = [canister({**c, "canister_id": adopted.get(c["name"], "")}, keys, baton, ref, store_id, controller_grants,
+                         bundles) for c in st.get("canisters") or [] if not c.get("retire")]
         out["stands"].append({"name": st["name"], "description": st.get("description", ""),
                               "subnet": st.get("subnet", ""), "canisters": rows,
                               **({"limits": st["limits"]} if st.get("limits") else {})})
@@ -198,7 +203,10 @@ def normalize(sheet: dict, env: str, *, deployer: str, ids: dict, uploads: list[
     adopted = {**(env_block(resolved, env).get("bindings") or {}), **ids}
     cycles = {**(resolved.get("cycles") or {}), **(env_block(resolved, env).get("cycles") or {})}
     sections = [conductor_section(resolved, ids, keys, store_id)]
-    sections += [section(s, keys, store_id, adopted, env_controller_grants(resolved, env)) for s in resolved.get("sections") or []]
+    bundles = {b["path"]: b["sha256"] for b in (resolved.get("registry") or {}).get("bundles") or []
+               if isinstance(b, dict) and b.get("path") and b.get("sha256")}
+    sections += [section(s, keys, store_id, adopted, env_controller_grants(resolved, env), bundles)
+                 for s in resolved.get("sections") or []]
     apply_kind_policies(sections, cycles)
     doc_grants = grants("orchestra", (resolved.get("conductor") or {}).get("commanders"))
     for sec in resolved.get("sections") or []:

@@ -17,8 +17,8 @@ FIELDS = {
     Grant: ("scope", "principal", "permissions", "calls"),
     Section: ("description", "template", "policy", "subnet", "limits"),
     Stand: ("description", "policy", "subnet", "limits"),
-    Canister: ("canister_id", "kind", "wasm", "status", "adopted", "public", "install_arg", "content", "files",
-               "controllers", "config", "policy", "tags"),
+    Canister: ("canister_id", "kind", "wasm", "status", "adopted", "public", "install_arg", "content", "content_sha256",
+               "files", "controllers", "config", "policy", "tags"),
 }
 
 

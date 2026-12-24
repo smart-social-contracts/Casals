@@ -21,6 +21,10 @@ class RevokeArg(Record):
     permission: Permission
 
 
+class ListPermitted(Record):
+    permission: Permission
+
+
 class ListArgs(Record):
     start: Opt[nat]
     length: Opt[nat]
@@ -82,6 +86,9 @@ class Assets(Service):
 
     @service_update
     def revoke_permission(self, arg: RevokeArg) -> void: ...
+
+    @service_update
+    def list_permitted(self, arg: ListPermitted) -> Vec[Principal]: ...
 
     @service_update
     def create_chunk(self, arg: ChunkIn) -> ChunkOut: ...
@@ -178,6 +185,12 @@ def apply(canister_id, puts, deletes):
     yield from chain.gather([put(canister_id, batch, f) for f in puts])
     for key in deletes:
         chain.ok((yield svc.delete_asset({"key": key})))
+
+
+def permitted(store_id):
+    """Who holds Commit on the store."""
+    got = chain.ok((yield Assets(Principal.from_str(store_id)).list_permitted({"permission": {"Commit": None}})))
+    return [p.to_str() for p in got]
 
 
 def permit(store_id, principal, allow):

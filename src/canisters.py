@@ -6,13 +6,13 @@ import locks
 import snapshots
 import store
 from auth import Unauthorized, find, holds, orchestra_wide
-from content import check_page
+from content import check_hash, check_page
 import sweeper
 from model import Canister, Event, Stand, Wasm, each, first, orchestra, rename, resolve
 from op import op
 
 CREATE_CYCLES = 2_000_000_000_000  # the default deposit; a policy's "create" overrides it (create_deposit)
-SETTABLE = {"public", "files", "content", "install_arg", "config", "policy", "tags"}
+SETTABLE = {"public", "files", "content", "content_sha256", "install_arg", "config", "policy", "tags"}
 
 
 def install(c, w, mode, installed=None):
@@ -269,6 +269,9 @@ def canister_set(principal, args):
         c.config_by = principal
     if "name" in args:
         rename(c, unused(args["name"]))
+    if "content" in args and args["content"] != c.content:
+        c.content_sha256 = ""  # another bundle: its own hash, or the one its first round ships
+    check_hash(args.get("content_sha256", ""))
     for key in SETTABLE & args.keys():
         setattr(c, key, args[key])
     return {"canister_id": c.canister_id}

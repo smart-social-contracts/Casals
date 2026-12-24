@@ -90,7 +90,21 @@ Python API: `casals_cli.bundle` — `read_dir`, `read_tgz`, `write_tgz`,
   gunzipped data stop at 256 MiB.
 - **Store.** `casals up` step 4 (or the browser's upload page, `/artifacts/upload/new`) puts the
   files under `/<namespace>/<path>`. The store's namespace *is* a bundle: its
-  hash is computed from its files.
+  hash is computed from its files. Writing to the store needs its `Commit`
+  permission: its controllers (the deployer `casals up` makes one) hold it, and
+  an upload page or `wasm_upload_begin` is granted it for an hour after its
+  last word, kept in the conductor's stable memory. A timer, and the
+  conductor's start after an upgrade, revoke it once that hour is over, and
+  revoke it from anyone else who is neither a controller of the store nor
+  uploading.
+- **Shipping.** Each frontend row holds the bundle hash it ships
+  (`content_sha256`): the `registry.bundles` row's `sha256` for a canister or
+  stand-template member of the sheet, the `bundle_sha256` a `content_deploy`
+  names, or else the hash of what the first round of that ship found in the
+  store. Every round of a deploy and of a stand's build ships only that bundle:
+  one that changed in the store meanwhile stops it with "store bundle X is …,
+  expected …". A `content_deploy` pins anew; `canister_set` with another
+  `content` clears the pin.
 - **Planner.** Compares the store namespace with what the canister serves.
   Drift reads "bundle X → bundle Y", and a `sync_assets` item brings the
   canister to the namespace; files that left the bundle are deleted. A store

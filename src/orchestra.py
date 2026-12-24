@@ -14,7 +14,7 @@ SHOWN = ("name", "description", "currency", "reserve", "policy", "subnets", "cre
          "monitor", "log_viewer", "aliases", "built_at", "balances_at", "store_id", "frontend_id", "multisig_id",
          "snapshots_keep")
 CANISTER = ("name", "canister_id", "kind", "wasm", "wasm_hash", "status", "public", "tags", "controllers", "cycles",
-            "content", "snapshot")
+            "content", "content_sha256", "snapshot")
 EVENTS_MAX = 2000
 
 

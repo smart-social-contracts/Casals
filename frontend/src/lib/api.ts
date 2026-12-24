@@ -36,6 +36,8 @@ export interface CanisterRow {
   controllers: string[];
   cycles: number;
   content: string;
+  /** The bundle hash the conductor ships to it; "" until its next ship pins one. */
+  content_sha256?: string;
   /** id of the last snapshot taken through Casals; `canister_restore` defaults to it */
   snapshot: string;
   stand: string;

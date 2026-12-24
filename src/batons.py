@@ -294,6 +294,7 @@ def apply_release(stand, payload):
             c.wasm, c.wasm_hash = m["wasm"]["key"], m["wasm"]["module_hash"]
         if m.get("bundle"):
             c.content = m["bundle"]["namespace"]
+            c.content_sha256 = ""  # the baton shipped it file by file; the conductor's next ship pins it again
             c.set_applied_props(m["bundle"].get("props") or {})
         if m.get("wasm") or m.get("bundle"):
             updated.append(c.name)

@@ -52,6 +52,7 @@ class Orchestra(Entity):
     snapshots_keep = Integer(default=2)
     up_cursor = Integer(default=1)  # next grant id the `up` round re-resolves
     limits = Json({})  # src/limits.py; a section's and a stand's own come first
+    store_writers = Json({})  # {principal: {holder: until}}: who holds Commit on the store for an upload (src/wasms.py)
 
 
 class Section(Entity):
@@ -112,6 +113,7 @@ class Canister(Entity):
     public = Boolean(default=False)
     install_arg = Json(None)
     content = String(default="")
+    content_sha256 = String(default="")  # the bundle hash `content` ships; "" until the first round of a ship sets it
     assets_props = Json({})  # empty: earlier conductors kept the applied props here, see applied_props
     files = Json({})
     controllers = Json([])
