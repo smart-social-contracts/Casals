@@ -27,6 +27,7 @@ def test_every_conductor_build_is_handed_the_pinned_template(workflow, job):
     built = next(i for i, r in enumerate(runs) if "python -m basilisk casals_backend" in r)
     assert pinned < built and 'BASILISK_TEMPLATE_WASM=$(python3 scripts/basilisk_template.py)' in runs[pinned]
     assert '[ -f "$BASILISK_TEMPLATE_WASM" ] ||' in runs[built], "basilisk falls back to its own download silently"
+    assert "export PYTHONHASHSEED=0" in runs[built], "the same commit must give the same wasm"
     assert re.findall(r"ic-basilisk==([\d.]+)", "".join(runs)) == [template.BASILISK_VERSION]
 
 
@@ -64,5 +65,6 @@ def test_a_developer_build_takes_the_pinned_template_too():
     recipe = (ROOT / "Makefile").read_text().split("build-backend:\n", 1)[1].split("\n\n", 1)[0]
     pinned, built = recipe.index("python3 scripts/basilisk_template.py"), recipe.index("python3 -m basilisk")
     assert pinned < built and 'BASILISK_TEMPLATE_WASM="$$template"' in recipe and '[ -f "$$template" ] ||' in recipe
+    assert "PYTHONHASHSEED=0" in recipe
     migration = (ROOT / ".github" / "workflows" / "migration-0-6.yml").read_text()
     assert "sha256sum -c -" in migration and "BASILISK_TEMPLATE_WASM=/tmp/cpython-template-0.15.1.wasm" in migration

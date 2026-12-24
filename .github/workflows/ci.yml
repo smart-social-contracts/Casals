@@ -84,6 +84,7 @@ jobs:
       - name: Build the conductor
         run: |
           [ -f "$BASILISK_TEMPLATE_WASM" ] || { echo "::error::no pinned template: basilisk would fetch its own"; exit 1; }
+          export PYTHONHASHSEED=0  # basilisk orders the method metadata it embeds by Python's hash seed
           export PATH="$PWD/.venv-basilisk/bin:$PATH"
           export CANISTER_CANDID_PATH="$(pwd)/casals_backend.did"
           rm casals_backend.did  # a Basilisk that wrote it elsewhere then shows as a deletion, not a clean diff

@@ -60,6 +60,7 @@ jobs:
       - name: Build conductor WASM
         run: |
           [ -f "$BASILISK_TEMPLATE_WASM" ] || { echo "::error::no pinned template: basilisk would fetch its own"; exit 1; }
+          export PYTHONHASHSEED=0  # basilisk orders the method metadata it embeds by Python's hash seed
           export PATH="$PWD/.venv-basilisk/bin:$PATH"
           export CANISTER_CANDID_PATH="$(pwd)/casals_backend.did"
           python -m basilisk casals_backend src/main.py
