@@ -3,16 +3,19 @@ then holds them to this branch's rules with their defaults.
 
     python3 tests/migration/from_0_8.py --old <released conductor wasm> --new <this branch's wasm>
 
-1. Install the release and fill it through its own calls: a section, two stands, canisters registered on them
-   (canisters of PocketIC's that the conductor controls), stand and orchestra grants with a call, a canister policy
-   and tags, a reserve, a monitor, a notification address, a wasm row, and one canister registered under its id in
-   upper case, which these releases accept. No limit is set.
-2. Upgrade to this branch: every field the release exported, and every canister row it showed, reads back the same.
+1. Install the release and fill it through its own calls: `orchestra_up` as `casals up` sends it for staging (env
+   staging, network ic), a section, two stands, canisters registered on them (canisters of PocketIC's that the
+   conductor controls), stand and orchestra grants with a call, a canister policy and tags, a reserve, a monitor, a
+   notification address, a wasm row, one canister registered under its id in upper case, which these releases
+   accept, and two open slots for access codes that have been public. No limit is set.
+2. Upgrade to this branch: every field the release exported, and every canister row it showed, reads back the same;
+   the network is still ic.
 3. Use it: the limits show their defaults; a creation that would take the treasury under its reserve, or past a
    stand's creations for the day, is refused; the monitor's ninth refill of a canister in a day is refused; an id in
    another text is refused; a grant on one stand reaches no other; an access-code checksum of a code that has been
    public is refused; the row with the upper-case id reads back, cannot be acted on, and is replaced by deleting it
-   and registering its canonical id.
+   and registering its canonical id; a code that has been public claims nothing, its open slot reads back and is
+   removed, and a new code is claimed once.
 4. Upgrade again: nothing changes.
 
 Plain test principals only (pic.CONTROLLER and self-authenticating principals made from fixed seeds). Exits 1 and
@@ -23,6 +26,7 @@ import argparse
 import hashlib
 import json
 import os
+import secrets
 import sys
 from pathlib import Path
 
@@ -36,7 +40,9 @@ from pic import CONTROLLER, Conductor, principal  # noqa: E402
 ANN = principal("web-stand-operator")
 OPS = principal("orchestra-settings-operator")
 MONITOR = principal("the-monitor")
+BOB = principal("claims-a-code")
 PUBLIC_CODE = "sha256:0ee72a3fff6256024f93326689d0ac6e371020c41cfa925c30e4dfa63b4d9980"  # a code that has been public
+EXAMPLE_CODE = "casals"  # the example code this repository publishes (its checksum is on the same list)
 DEFAULTS = {"stand_canisters": 128, "stand_creations_per_day": 10, "canister_topups_per_day": 8,
             "notification_addresses": 100}
 TC = 10**12
@@ -70,7 +76,20 @@ def canister_of_its_own(c):
     return cid.to_str()
 
 
+def checksum(code):
+    return "sha256:" + hashlib.sha256(code.strip().encode()).hexdigest()
+
+
+def open_slots(c):
+    """The open slots of access codes (grants to a checksum), as the controller sees them."""
+    grants = c.run("grant_list", {}, query=True).get("grants", [])
+    return sorted((g["scope"], g["principal"], tuple(g["permissions"])) for g in grants
+                  if g["principal"].startswith("sha256:"))
+
+
 def fill(c):
+    ok(c.run("orchestra_up", {"name": "staging", "env": "staging", "network": "ic"}), "up, as casals up for staging")
+    c.wait()
     web, api, loud = (canister_of_its_own(c) for _ in range(3))
     ok(c.run("section_create", {"name": "Product", "description": "the product"}), "section")
     for stand in ("web", "api"):
@@ -91,6 +110,9 @@ def fill(c):
        "reserve and monitor")
     ok(c.run("me_set", {"email": "ann@example.org"}, ANN), "notification address")
     ok(c.run("wasm_authorize", {"key": "app@1", "path": "/wasm/app@1", "sha256": "ab" * 32}), "wasm row")
+    for scope, code in (("stand:web", PUBLIC_CODE), ("stand:api", checksum(EXAMPLE_CODE))):
+        ok(c.run("grant_set", {"scope": scope, "principal": code, "permissions": ["canister.config"]}),
+           f"an open slot at {scope} for a code that has been public")
     return web, api, loud
 
 
@@ -167,6 +189,26 @@ def use(c, web, api, loud):
     ok(c.run("canister_register", {"stand": "api", "name": "loud", "canister_id": loud}), "register its canonical id")
     check("the canonical row acts", c.run("canister_start", {"canister": "loud"}).get("ok"), True)
 
+    slots = [("stand:api", checksum(EXAMPLE_CODE), ("canister.config",)),
+             ("stand:web", PUBLIC_CODE, ("canister.config",))]
+    check("the open slots read back", open_slots(c), slots)
+    contains("a code that has been public claims nothing", c.run("grant_claim", {"code": EXAMPLE_CODE}, BOB),
+             "has been public")
+    check("the claimer holds nothing", [g for g in c.run("grant_list", {}, query=True)["grants"]
+                                        if g["principal"] == BOB], [])
+    check("its slot is still there", open_slots(c), slots)
+    for scope, code, _ in slots:
+        ok(c.run("grant_remove", {"scope": scope, "principal": code}), f"remove the open slot at {scope}")
+    check("the open slots are removed", open_slots(c), [])
+    code = secrets.token_urlsafe(24)  # a new code, made here and kept nowhere
+    ok(c.run("grant_set", {"scope": "stand:web", "principal": checksum(code), "permissions": ["canister.config"]}),
+       "an open slot for a new code")
+    check("a new code is claimed", c.run("grant_claim", {"code": code}, BOB).get("claimed"), ["stand:web"])
+    check("its holder has the slot's grant", [(g["scope"], g["permissions"]) for g in
+                                              c.run("grant_list", {}, query=True)["grants"] if g["principal"] == BOB],
+          [("stand:web", ["canister.config"])])
+    contains("a new code is claimed once", c.run("grant_claim", {"code": code}, ANN), "invalid or already used")
+
 
 def main():
     p = argparse.ArgumentParser()
@@ -185,6 +227,9 @@ def main():
     check("upgrade to this branch", c.install(a.new, "upgrade"), "")
     c.wait()
     kept(before, rows(c))
+    network = c.run("orchestra_export", {}, query=True).get("network")
+    print("network after the upgrade:", json.dumps(network))
+    check("the network is still the one casals up stored", network, "ic")
     use(c, web, api, loud)
     c.wait()
     after_use = rows(c)
