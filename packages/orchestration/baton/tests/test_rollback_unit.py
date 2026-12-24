@@ -265,3 +265,32 @@ def test_an_action_stored_half_way_by_the_baton_before_reads_and_runs_on(ic, mon
 def _passes():
     return (True, "")
     yield
+
+
+def test_the_member_whose_install_failed_goes_back_too(ic, monkeypatch):
+    record = snapshotted(ic)
+    record["pre_module_hashes"] = {A: OLD, B: OLD}
+
+    def install_without_an_answer(record, config):
+        ic.canisters[A]["module"] = NEW  # it went in; only the answer was lost
+        return ("failed", f"install on {A}: IC0504: no answer")
+        yield
+
+    monkeypatch.setattr(main, "phase_upgrade_step_gen", install_without_an_answer)
+    run(ic, record)
+    assert record["status"] == STATUS_REVERTED_PARTIAL_FAILURE
+    assert ic.canisters[A]["module"] == OLD and ("load_canister_snapshot", A) in ic.calls
+    assert ("load_canister_snapshot", B) not in ic.calls, "B was not touched"
+
+
+def test_a_refused_load_is_not_taken_for_done_when_the_upgrade_kept_the_module(ic):
+    record = upgraded(ic, snapshotted(ic))
+    for t in record["payload"]["targets"]:
+        t["wasm_hash"] = OLD  # the same module again: only post_upgrade ran
+    for c in ic.canisters.values():
+        c["module"] = OLD
+    record["pre_module_hashes"] = {A: OLD, B: OLD}
+    ic.fail.update({("start_canister", A): "refuse", ("load_canister_snapshot", B): "refuse"})
+    run(ic, record)
+    assert record["status"] == STATUS_NEEDS_ATTENTION
+    assert f"load_canister_snapshot {B}: IC0503: load_canister_snapshot refused" in rollback_lines(record)

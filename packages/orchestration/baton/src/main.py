@@ -440,7 +440,10 @@ def _run_phase_gen(action_id: str, record: dict) -> Async[text]:
             _save_action(record)
             if result == "failed":
                 upgraded_count = int(record.get("upgrade_index") or 0)
-                problems = yield from revert_upgraded_gen(record, upgraded_count)
+                # The member whose install failed may have taken the new module all the same (an answer can be lost):
+                # it goes back too, unless the action never touched it for want of a snapshot.
+                touched = min(upgraded_count + (0 if missing else 1), len(record["payload"]["targets"]))
+                problems = yield from revert_upgraded_gen(record, touched)
                 problems += yield from restart_canisters_gen(record["affected_canisters"])
                 undone = STATUS_FAILED_SNAPSHOT if missing and not upgraded_count else STATUS_REVERTED_PARTIAL_FAILURE
                 record["status"] = yield from rollback_outcome_gen(record, undone, problems)

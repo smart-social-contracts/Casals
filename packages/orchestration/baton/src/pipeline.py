@@ -173,14 +173,18 @@ def start_gen(cid: str) -> Async[str]:
 
 
 def load_snapshot_gen(record: dict[str, Any], cid: str) -> Async[str]:
-    """Put ``cid`` back on the snapshot the action took of it; "" once it runs its code from before, else why not."""
+    """Put ``cid`` back on the snapshot the action took of it; "" once it took effect, else why not. Its module
+    shows that a load whose answer was lost went through only when the upgrade changed the module: one that kept it
+    ran its post_upgrade and changed only data, which no status shows."""
     snap_hex = (record.get("snapshot_refs") or {}).get(cid)
     if not snap_hex:
         return f"load_canister_snapshot {cid}: the action has no snapshot of it"
     before = (record.get("pre_module_hashes") or {}).get(cid) or ""
+    target = next((t for t in record["payload"]["targets"] if t["canister_id"] == cid), {})
+    telling = bool(before) and (target.get("wasm_hash") or "").lower() != before
     return (yield from _step_gen(cid, "load_canister_snapshot",
                                  {"canister_id": _principal(cid), "snapshot_id": bytes.fromhex(snap_hex)},
-                                 lambda _s, module_hash: bool(before) and module_hash == before))
+                                 lambda _s, module_hash: telling and module_hash == before))
 
 
 def unsnapshotted(record: dict[str, Any], from_index: int = 0) -> list[str]:
@@ -417,7 +421,8 @@ def phase_upgrade_step_gen(
 
 
 def revert_upgraded_gen(record: dict[str, Any], up_to_index: int) -> Async[list[str]]:
-    """Load the snapshot of each member upgraded so far (they are stopped); why each one that is not back is not."""
+    """Load the snapshot of each member up to ``up_to_index`` (they are stopped); why each one that is not back is
+    not."""
     problems = []
     for target in record["payload"]["targets"][:up_to_index]:
         problems += [p for p in [(yield from load_snapshot_gen(record, target["canister_id"]))] if p]
