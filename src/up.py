@@ -57,7 +57,7 @@ def orchestra_up(principal, args):
     monitor_setting(args.get("monitor"))
     for rung in [args] + [fields for _, _, fields, _ in items(args)]:
         if "limits" in rung:
-            limits.clean(rung["limits"])
+            limits.clean(rung["limits"], whole_orchestra=rung is args)
         if rung is not args and rung.get("subnet"):
             chain.subnet(rung["subnet"])
         if rung.get("canister_id"):

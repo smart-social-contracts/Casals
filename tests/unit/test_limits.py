@@ -8,6 +8,7 @@ from test_canisters import catalog
 from test_stands import tenants
 
 TC = 10**12
+STAND = {k: v for k, v in limits.DEFAULTS.items() if k not in limits.ORCHESTRA_ONLY}
 
 
 def realm():
@@ -141,7 +142,7 @@ def test_limits_are_a_controllers_setting_and_shown_with_their_defaults():
     assert view["limits"] == {**limits.DEFAULTS, "stand_creations_per_day": 20}
     assert next(s for s in view["sections"] if s["name"] == "s1")["limits"] == {"stand_canisters": 50}
     d1 = next(s for s in view["stands"] if s["name"] == "d1")
-    assert d1["limits"] == {**limits.DEFAULTS, "stand_canisters": 50, "stand_creations_per_day": 20}
+    assert d1["limits"] == {**STAND, "stand_canisters": 50, "stand_creations_per_day": 20}
     assert d1["created_today"] == 0
 
 
@@ -178,7 +179,7 @@ def test_a_stand_stored_by_the_release_before_loads_with_no_limits_of_its_own():
     db.save("Orchestra", o._id, {k: v for k, v in db.load("Orchestra", o._id).items() if k != "limits"})
     loaded = Stand.load(stand._id)
     assert (loaded.limits, loaded.created, loaded.asked_by) == ({}, {}, "")
-    assert limits.of_stand(loaded) == limits.DEFAULTS
+    assert limits.of_stand(loaded) == STAND
 
 
 def low_canister():

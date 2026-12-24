@@ -171,7 +171,7 @@ def orchestra_set(principal, args):
     if "limits" in args and not chain.is_controller(principal):
         raise Unauthorized("only a controller of the conductor sets limits")
     if "limits" in args:
-        limits.clean(args["limits"])
+        limits.clean(args["limits"], whole_orchestra=True)
     if "snapshots_keep" in args:
         check_keep(args["snapshots_keep"])
     check_principals(args)
@@ -203,13 +203,41 @@ def alias_set(principal, args):
     orchestra().aliases = aliases
 
 
+EMAIL_MAX = 254  # the longest address mail can carry (RFC 5321)
+
+
+def check_email(email):
+    """An address as the Settings page asks for one: something@domain.tld, with no space or control character."""
+    local, at, domain = email.partition("@")
+    host, dot, tld = domain.rpartition(".")
+    if len(email) > EMAIL_MAX or not (local and at and host and dot and tld) or "@" in domain or any(
+            ch.isspace() or not ch.isprintable() for ch in email):
+        raise ValueError(f"not an email address of at most {EMAIL_MAX} characters")
+
+
 @op("reader")
 def me_set(principal, args):
-    contacts = orchestra().contacts
-    if args["email"]:
-        contacts[principal] = args["email"]
+    """The caller's notification address, kept in the orchestra's row with everyone else's: an empty one removes it."""
+    o, email = orchestra(), str(args["email"]).strip()
+    contacts = o.contacts
+    if email:
+        check_email(email)
+        most = limits.effective(o.limits)["notification_addresses"]
+        if principal not in contacts and len(contacts) >= most:
+            raise ValueError(f"this orchestra keeps {most} notification addresses, its limit (notification_addresses); "
+                             "a controller of the conductor can remove one with contact_remove or raise the limit")
+        contacts[principal] = email
     else:
         contacts.pop(principal, None)
+    o.contacts = contacts
+
+
+@op("controller")
+def contact_remove(principal, args):
+    """Remove the notification address of ``principal`` (`args["principal"]`), whoever set it."""
+    contacts = orchestra().contacts
+    if contacts.pop(args["principal"], None) is None:
+        raise ValueError(f"no notification address for {args['principal']}")
     orchestra().contacts = contacts
 
 

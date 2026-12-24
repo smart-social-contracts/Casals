@@ -139,6 +139,8 @@ def canister_stop(args: text) -> Async[text]: return (yield from dispatch(canist
 @update
 def canister_upgrade(args: text) -> Async[text]: return (yield from dispatch(canisters.canister_upgrade, args))
 @update
+def contact_remove(args: text) -> Async[text]: return (yield from dispatch(orchestra.contact_remove, args))
+@update
 def content_deploy(args: text) -> Async[text]: return (yield from dispatch(content.content_deploy, args))
 @query
 def content_status(args: text) -> text: return run(dispatch(content.content_status, args))

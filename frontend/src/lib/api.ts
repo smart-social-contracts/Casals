@@ -64,6 +64,8 @@ export interface Limits {
   stand_canisters: number;
   stand_creations_per_day: number;
   canister_topups_per_day: number;
+  /** Orchestra-wide only: how many notification addresses `me_set` keeps. */
+  notification_addresses?: number;
 }
 
 export interface SectionRow {
@@ -307,6 +309,8 @@ export const orchestraSet = (patch: Partial<Pick<Orchestra, 'name' | 'descriptio
   update('orchestra_set', patch);
 export const aliasSet = (principal: string, name: string | null) => update('alias_set', { principal, name });
 export const meSet = (email: string) => update('me_set', { email });
+/** Controllers only: remove anyone's notification address. */
+export const contactRemove = (principal: string) => update('contact_remove', { principal });
 
 export const sectionCreate = (args: { name: string; description?: string; template?: unknown; policy?: Policy; subnet?: string }) =>
   update('section_create', args);

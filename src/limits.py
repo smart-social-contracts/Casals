@@ -1,5 +1,6 @@
 """What a stand may take from the treasury without a controller: how many canisters it holds, how many it creates
-in a day (each takes a creation deposit), and how many top-ups each of its canisters gets in a day.
+in a day (each takes a creation deposit), and how many top-ups each of its canisters gets in a day. And, for the whole
+orchestra, how many notification addresses it keeps.
 
 A limit is set orchestra-wide, on a section (for its stands) or on one stand, by the sheet or by a controller of the
 conductor; the nearest rung that sets it wins, else DEFAULTS. A controller's own request is never held to them."""
@@ -11,16 +12,22 @@ DAY = 86_400
 # The largest stand known on 24 Dec 2026 is a realm with 85 quarters: 88 canisters. A realm allows 500 quarters, so
 # one that grows past 128 canisters needs a controller to raise its stand's limit. The hosted monitor already mails
 # about a canister refilled 3 times in a day; 8 leaves more than twice that.
-DEFAULTS = {"stand_canisters": 128, "stand_creations_per_day": 10, "canister_topups_per_day": 8}
+# Notification addresses: one per grant holder who asks for notices; the conductors known keep fewer than ten.
+DEFAULTS = {"stand_canisters": 128, "stand_creations_per_day": 10, "canister_topups_per_day": 8,
+            "notification_addresses": 100}
+ORCHESTRA_ONLY = {"notification_addresses"}  # one list for the whole orchestra, so no section or stand sets it
 
 
-def clean(patch):
+def clean(patch, whole_orchestra=False):
     """A rung's limits as given by the sheet or a controller: whole numbers from 0, keys from DEFAULTS."""
     if not isinstance(patch, dict):
         raise ValueError("limits is an object")
     unknown = sorted(set(patch) - set(DEFAULTS))
     if unknown:
         raise ValueError(f"unknown limits: {', '.join(unknown)} (known: {', '.join(sorted(DEFAULTS))})")
+    misplaced = [] if whole_orchestra else sorted(set(patch) & ORCHESTRA_ONLY)
+    if misplaced:
+        raise ValueError(f"limits {', '.join(misplaced)}: set for the whole orchestra only")
     for key, value in patch.items():
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise ValueError(f"limits.{key} is a whole number from 0")
@@ -33,7 +40,8 @@ def effective(*rungs):
 
 
 def of_stand(stand):
-    return effective(stand.limits, stand.section.limits, orchestra().limits)
+    rungs = effective(stand.limits, stand.section.limits, orchestra().limits)
+    return {key: value for key, value in rungs.items() if key not in ORCHESTRA_ONLY}
 
 
 def today():

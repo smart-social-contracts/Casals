@@ -245,6 +245,7 @@ monitor):
 |---|---|---|
 | `stand_canisters` | 128 | The most canisters one stand holds. |
 | `stand_creations_per_day` | 10 | The most canisters created on one stand in a day (UTC); each takes a creation deposit. |
+| `notification_addresses` | 100 | Top-level only: the most notification addresses (`me_set`, one per person) the orchestra keeps. |
 | `canister_topups_per_day` | 8 | The most top-ups (`cycles_top_up`) each canister of the stand gets in a day (UTC). A top-up counts by its size in the canister's own top-up amount (its `top_up_tc`), rounded up: the monitor's refills count one each, a top-up of three times the amount counts three. On a canister whose policy has no top-up amount, each 1 TC counts one. |
 
 The top-level block sets them for the orchestra, a stand template's for the

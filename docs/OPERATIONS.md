@@ -282,6 +282,17 @@ Only drain fees plus a few billion cycles of dust are lost. To move a
 treasury without deleting the old conductor: `casals treasury-send --to
 <id> --all`.
 
+### Notification addresses
+
+Anyone with a grant saves their own notification address on the Settings page
+(`me_set`): one address of at most 254 characters, in the form
+`name@domain.tld`. The orchestra keeps at most `notification_addresses` of them
+(default 100, [SHEET.md](SHEET.md#limits)); past that, a new address is refused
+with the limit named. A controller of the conductor removes anyone's address
+with **Settings → Notification recipients → Remove** (`contact_remove
+{principal}`, recorded in the events), for example one stored before addresses
+were checked.
+
 ### Canister ids and principals
 
 The conductor takes a canister id, a principal or a subnet from a caller only in

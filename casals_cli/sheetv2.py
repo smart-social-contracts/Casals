@@ -624,7 +624,7 @@ def validate(sheet: dict, env: str | None = None) -> list[str]:
         if kind in (sheet.get("cycles") or {}):
             _validate_cycles_block(sheet["cycles"][kind], f"cycles.{kind}", errors)
     _validate_snapshots_block(sheet.get("snapshots"), errors)
-    _validate_limits_block(sheet.get("limits"), "limits", errors)
+    _validate_limits_block(sheet.get("limits"), "limits", errors, top=True)
     conductor = sheet.get("conductor")
     if not isinstance(conductor, dict):
         errors.append("conductor must be an object")
@@ -1257,10 +1257,11 @@ def _validate_cycles_block(value: Any, path: str, errors: list[str]) -> None:
 
 
 SNAPSHOTS_KEEP_MAX = 9  # the IC holds 10 per canister; an upgrade takes one before pruning
-LIMITS = ("stand_canisters", "stand_creations_per_day", "canister_topups_per_day")  # the conductor's src/limits.py
+LIMITS = ("stand_canisters", "stand_creations_per_day", "canister_topups_per_day", "notification_addresses")
+LIMITS_TOP_ONLY = ("notification_addresses",)  # the conductor's src/limits.py, DEFAULTS and ORCHESTRA_ONLY
 
 
-def _validate_limits_block(value: Any, path: str, errors: list[str]) -> None:
+def _validate_limits_block(value: Any, path: str, errors: list[str], top: bool = False) -> None:
     """What a stand may create without a controller (docs/SHEET.md, `limits`): top-level, on a stand template or on
     a stand."""
     if value is None:
@@ -1273,6 +1274,8 @@ def _validate_limits_block(value: Any, path: str, errors: list[str]) -> None:
             continue
         if key not in LIMITS:
             errors.append(f"{path}.{key}: unknown limit (known: {', '.join(LIMITS)})")
+        elif key in LIMITS_TOP_ONLY and not top:
+            errors.append(f"{path}.{key}: set in the top-level limits only")
         elif isinstance(number, bool) or not isinstance(number, int) or number < 0:
             errors.append(f"{path}.{key} must be a whole number from 0")
 

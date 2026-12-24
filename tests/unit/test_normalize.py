@@ -213,5 +213,6 @@ def test_the_sheet_sets_what_a_stand_may_create_without_a_controller():
     errors = [e for e in validate({**sheet, "limits": []}) if "limit" in e]
     assert errors == ["limits must be an object",
                       "sections[0].arrangements.stand_template.limits.stand_cycles: unknown limit "
-                      "(known: stand_canisters, stand_creations_per_day, canister_topups_per_day)",
+                      "(known: stand_canisters, stand_creations_per_day, canister_topups_per_day, "
+                      "notification_addresses)",
                       "sections[0].stands[0].limits.stand_canisters must be a whole number from 0"]

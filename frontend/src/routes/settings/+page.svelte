@@ -2,6 +2,7 @@
   import { get } from 'svelte/store';
   import {
     backendCanisterId,
+    contactRemove,
     formatCycles,
     loadView,
     meSet,
@@ -53,6 +54,8 @@
   let standCanisters = $state(0);
   let standCreations = $state(0);
   let canisterTopups = $state(0);
+  let addressesKept = $state(0);
+  let removing = $state('');
   let savingLimits = $state(false);
   let hostedBase = $state('');
   let monitorUrl = $state('');
@@ -88,6 +91,7 @@
       [minTc, topupTc, reserveTc] = [tc(x.policy.min), tc(x.policy.topup), tc(x.reserve)];
       snapshotsKeep = x.snapshots_keep ?? 2;
       [standCanisters, standCreations, canisterTopups] = [x.limits.stand_canisters, x.limits.stand_creations_per_day, x.limits.canister_topups_per_day];
+      addressesKept = x.limits.notification_addresses ?? 0;
       [monitorUrl, monitorPrincipal] = [x.monitor.url ?? '', x.monitor.principal ?? ''];
       hostedBase = monitorBaseFromInstanceUrl(monitorUrl) || HOSTED_MONITOR_BASE;
       email = x.email;
@@ -156,7 +160,7 @@
     try {
       await orchestraSet({ limits: {
         stand_canisters: Number(standCanisters), stand_creations_per_day: Number(standCreations),
-        canister_topups_per_day: Number(canisterTopups),
+        canister_topups_per_day: Number(canisterTopups), notification_addresses: Number(addressesKept),
       } });
       toasts.success('Limits saved');
       await load();
@@ -164,6 +168,19 @@
       toasts.error(e?.message ?? 'Failed to save the limits');
     } finally {
       savingLimits = false;
+    }
+  }
+
+  async function removeContact(who: string) {
+    removing = who;
+    try {
+      await contactRemove(who);
+      toasts.success('Address removed');
+      await load();
+    } catch (e: any) {
+      toasts.error(e?.message ?? 'Could not remove the address');
+    } finally {
+      removing = '';
     }
   }
 
@@ -354,6 +371,11 @@
             <input id="canister-topups" type="number" min="0" step="1" class="input w-28" bind:value={canisterTopups} />
             <p class="text-xs text-primary-400 mt-1">Default {o.limit_defaults.canister_topups_per_day}. A top-up counts by its size in the canister's own top-up amount (1 TC where it has none). When a canister reaches the limit, the Cycles page and the Activity log say so, and further top-ups of it are refused until midnight UTC.</p>
           </div>
+          <div>
+            <label class="label" for="addresses-kept">Notification addresses kept</label>
+            <input id="addresses-kept" type="number" min="0" step="1" class="input w-28" bind:value={addressesKept} />
+            <p class="text-xs text-primary-400 mt-1">Default {o.limit_defaults.notification_addresses}; for the whole orchestra. One per person who asks for notices.</p>
+          </div>
         </fieldset>
         {#if $isController === true}
           <div class="flex justify-end"><button type="submit" class="btn-primary btn-sm" disabled={savingLimits}>{savingLimits ? 'Saving…' : 'Save limits'}</button></div>
@@ -365,12 +387,16 @@
 
     {#if Object.keys(o.contacts).length}
       <div class="card p-5">
-        <h2 class="text-sm font-semibold text-primary-800 mb-3">Notification recipients</h2>
+        <h2 class="text-sm font-semibold text-primary-800 mb-3">Notification recipients
+          <span class="font-normal text-primary-400">({Object.keys(o.contacts).length} of {o.limits.notification_addresses ?? '—'})</span></h2>
         <ul class="divide-y divide-[var(--color-border-primary)] text-sm">
           {#each Object.entries(o.contacts) as [who, address] (who)}
-            <li class="flex justify-between gap-3 py-2">
+            <li class="flex justify-between items-center gap-3 py-2">
               <span class="font-mono text-xs text-primary-600 truncate" title={who}>{controllerLabel(who, labels).display}</span>
-              <span class="text-primary-900">{address}</span>
+              <span class="text-primary-900 truncate" title={address}>{address}</span>
+              {#if $isController === true}
+                <button class="btn-secondary btn-sm shrink-0" disabled={removing === who} onclick={() => removeContact(who)}>{removing === who ? 'Removing…' : 'Remove'}</button>
+              {/if}
             </li>
           {/each}
         </ul>
