@@ -111,3 +111,17 @@ describe('deploying a wasm, before the conductor is asked', () => {
     assert.equal(deployRefusal('app@2', app, ctx2), null);
   });
 });
+
+describe('destroying a canister', () => {
+  const ctx3: RefusalContext = { isController: false, conductorId: 'rrkah-fqaaa-aaaaa-aaaaq-cai', storeId: 'ryjl3-tyaaa-aaaaa-aaaba-cai', frontendId: 'f', multisigId: 'm' };
+  const app = { name: 'app-backend', canister_id: 'rno2w-sqaaa-aaaaa-aaacq-cai', wasm: 'app@1', kind: 'backend' as const };
+
+  it('the conductor never destroys itself; for anyone else, a stand\'s own canisters only', () => {
+    const self = { ...app, name: 'casals-backend', canister_id: ctx3.conductorId };
+    assert.match(conductorRefusal('destroy', self, { ...ctx3, isController: true }) ?? '', /does not destroy itself/);
+    assert.equal(conductorRefusal('destroy', app, ctx3), null);
+    assert.match(conductorRefusal('destroy', { ...app, adopted: true }, ctx3) ?? '', /is not its stand's own \(one of the conductor's, or one somebody registered\): only a controller of the conductor destroys it/);
+    assert.match(conductorRefusal('destroy', { ...app, canister_id: ctx3.storeId }, ctx3) ?? '', /is not its stand's own/);
+    assert.equal(conductorRefusal('destroy', { ...app, adopted: true }, { ...ctx3, isController: true }), null);
+  });
+});
