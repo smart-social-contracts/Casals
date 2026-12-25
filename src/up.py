@@ -8,7 +8,7 @@ from op import op
 from orchestra import check_principals, monitor_setting, new_read_key
 from rounds import schedule, step
 from snapshots import check_keep
-from stands import build, build_failed, members, template_row
+from stands import build, build_failed, check_principals as check_template_principals, members, template_row
 
 SETTINGS = ("name", "description", "env", "network", "vars", "store_id", "frontend_id", "multisig_id",
             "reserve", "policy", "currency", "subnets", "monitor", "log_viewer", "snapshots_keep", "limits")
@@ -54,6 +54,11 @@ def orchestra_up(principal, args):
     if "snapshots_keep" in args:
         check_keep(args["snapshots_keep"])
     check_principals(args)
+    for g in args.get("grants", []):
+        if not str(g.get("principal", "")).startswith(("$", "sha256:")):
+            chain.canonical(g.get("principal"), f"grant at {g.get('scope')}: principal")
+    for sec in args.get("sections", []):
+        check_template_principals(sec.get("template"))
     monitor_setting(args.get("monitor"))
     for rung in [args] + [fields for _, _, fields, _ in items(args)]:
         if "limits" in rung:

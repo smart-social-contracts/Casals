@@ -99,12 +99,24 @@ def build(name):
         progress.note(name, "hand_off", c.name, done, len(unhanded))
         yield from hand_off(c, stand)
     check_commanders(stand.section.template, stand.section.template_by, f"stand:{stand.name}", stand)
-    for g in (stand.section.template or {}).get("commanders", []):
-        upsert(f"stand:{stand.name}", resolve(g["principal"], stand)).permissions = g["permissions"]
+    commanders = [(chain.canonical(resolve(g["principal"], stand), f"template commander {g['principal']!r}"),
+                   g["permissions"]) for g in (stand.section.template or {}).get("commanders", [])]
+    for who, perms in commanders:
+        upsert(f"stand:{stand.name}", who).permissions = perms
     set_build(stand, chain.now())
     progress.clear(name)
     Event(type="stand_built", payload={"stand": name}, ts=chain.now())
     return True
+
+
+def check_principals(template):
+    """A template's commanders name principals in their canonical text, or a `$` placeholder its stands resolve."""
+    for g in (template or {}).get("commanders") or []:
+        who = g.get("principal") if isinstance(g, dict) else None
+        if not isinstance(who, str):
+            raise ValueError("a template commander names its principal")
+        if not who.startswith("$"):
+            chain.canonical(who, "template commander")
 
 
 def check_commanders(template, writer, scope, stand=None):
@@ -147,6 +159,7 @@ def edit(row, args, scope, principal):
         raise Unauthorized("only a controller of the conductor sets limits")
     own_limits = limits.clean(args["limits"]) if "limits" in args else None
     if "template" in args and isinstance(row, Section):
+        check_principals(args["template"])
         check_commanders(args["template"], principal, f"{scope}:{row.name}")
     if "policy" in args:
         check_policy(args["policy"], principal)

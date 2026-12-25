@@ -3,6 +3,7 @@ import hashlib
 import chain
 from auth import KEYS, Unauthorized, chain_of, check_delegation, find, grants, holds, keys, reader_scopes, readable
 from model import Canister, Grant, clip, fitted, loads, matching, orchestra, page_of, size, wire
+import wasms
 from op import op
 
 CLAIM_LIMIT, CLAIM_WINDOW = 5, 3600
@@ -85,6 +86,12 @@ def grant_set(principal, args):
         raise Unauthorized("cannot grant calls you do not hold")
     g = upsert(scope, target)
     g.permissions, g.calls = perms, calls
+    yield from ended(target)
+
+
+def ended(target):
+    """What ``target`` holds of the store ends with the grant that let it upload."""
+    yield from wasms.drop(target)
 
 
 @op("grant.assign", at="scope")
@@ -95,6 +102,7 @@ def grant_remove(principal, args):
     if g is None:
         raise ValueError(f"no grant for '{target}' at {scope}")
     g.delete()
+    yield from ended(target)
 
 
 @op("signed")

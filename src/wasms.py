@@ -1,10 +1,11 @@
 import chain
 import store
-from auth import find
+from auth import find, holds
 from model import Wasm, fitted, orchestra, page_of, size
 from op import op
 
 UPLOAD_SECS = 3600
+HOLDS_MAX = 20  # uploads one principal keeps open at once
 RETRY_SECS = 3600  # after a revoke the store refused (stopped, out of cycles): the sweep tries again
 
 FIELDS = ("path", "sha256", "kind", "type", "memory_keep")
@@ -63,12 +64,20 @@ def retry_later(failed):
         chain.set_timer(RETRY_SECS, sweep)
 
 
+def may_upload(who):
+    return holds(who, "wasm.upload", "orchestra")
+
+
 def expire(now):
-    """Revoke the grant of every principal whose holds have all run out; the errors of those the store refused."""
+    """End every hold that ran out, and every hold of a principal that may no longer upload; revoke the grant of each
+    principal left with none. The errors of those the store refused."""
     held = writers()
-    ended = [who for who, holders in held.items() if max(holders.values(), default=0) <= now]
-    if ended:
-        orchestra().store_writers = {who: h for who, h in held.items() if who not in ended}
+    live = {who: {h: until for h, until in holders.items() if until > now} for who, holders in held.items()
+            if may_upload(who)}
+    live = {who: holders for who, holders in live.items() if holders}
+    ended = [who for who in held if who not in live]
+    if live != held:
+        orchestra().store_writers = live
     failed = []
     for who in ended:
         failed += [e for e in [(yield from revoke(who))] if e]
@@ -102,10 +111,26 @@ def sweep():
         chain.set_timer(max(1, min(ends) - chain.now()), sweep)
 
 
+def check_room(principal):
+    """Before an upload opens: a principal keeps at most HOLDS_MAX open at once."""
+    now = chain.now()
+    if sum(until > now for until in writers().get(principal, {}).values()) >= HOLDS_MAX:
+        raise ValueError(f"{HOLDS_MAX} uploads of yours are open: finish or close one first")
+
+
+def drop(who):
+    """``who`` may no longer upload (a grant removed or narrowed): its holds end now and the store takes its Commit
+    back, without waiting for the hour to run out."""
+    if who in writers() and not may_upload(who):
+        retry_later((yield from expire(chain.now())))
+
+
 def hold(principal, holder):
     """Grant ``principal`` Commit on the store for ``holder``, for UPLOAD_SECS from now; returns until when."""
     now = chain.now()
     retry_later((yield from expire(now)))
+    if holder not in writers().get(principal, {}):
+        check_room(principal)
     held = writers()
     held.setdefault(principal, {})[holder] = now + UPLOAD_SECS
     orchestra().store_writers = held  # before the grant, so that a sweep meanwhile counts it

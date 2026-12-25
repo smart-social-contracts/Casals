@@ -70,7 +70,9 @@ def upload_start(principal, args):
         u.items = [{**it, "state": "waiting"} if it["state"] not in ("done", "skipped") else it for it in u.items]
         u.ended = 0
     else:
-        u = Upload(caller=principal, started=now, items=checked(args.get("items")))
+        items = checked(args.get("items"))
+        wasms.check_room(principal)
+        u = Upload(caller=principal, started=now, items=items)
         Event(type="upload_started", caller=principal, ts=now,
               payload={"upload": int(u._id), "artifacts": [it["name"] for it in u.items]})
     u.seen = now

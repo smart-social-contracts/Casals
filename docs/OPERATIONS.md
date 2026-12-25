@@ -303,7 +303,10 @@ else who is neither a controller of the store nor uploading. An account that
 was given Commit on the store by hand (a build account, say) loses it at the
 first sweep: make it a controller of the store or let it use the upload
 grant. A revoke the store refuses (stopped, out of cycles) is tried again an
-hour later, with one line in the conductor's log.
+hour later, with one line in the conductor's log. When a grant is removed or
+changed so that its principal no longer holds `wasm.upload` on the orchestra,
+the store takes its Commit back at once, not when the hour runs out. One
+principal keeps at most 20 uploads open at once.
 
 ### Notification addresses
 
@@ -311,10 +314,21 @@ Anyone with a grant saves their own notification address on the Settings page
 (`me_set`): one address of at most 254 bytes (UTF-8), in the form
 `name@domain.tld`. The orchestra keeps at most `notification_addresses` of them
 (default 100, [SHEET.md](SHEET.md#limits)); past that, a new address is refused
-with the limit named. A controller of the conductor removes anyone's address
+with the limit named. Principals whose grants are on stands or sections only,
+not on the whole orchestra, keep at most 10 addresses per stand or section
+(a new one needs room on one of the stands or sections its grants are on), so
+whoever gives grants on one stand cannot use up everybody's addresses. A controller of the conductor removes anyone's address
 with **Settings → Notification recipients → Remove** (`contact_remove
 {principal}`, recorded in the events), for example one stored before addresses
 were checked.
+
+### Aliases
+
+A holder of `alias.manage` on the orchestra names a principal for the pages
+(`alias_set {principal, name}`; `name` null removes it): the principal in its
+canonical text, the name printable text of at most 64 bytes. The orchestra
+keeps at most 200 aliases; an alias kept from before these checks can still be
+removed.
 
 ### Canister ids and principals
 

@@ -234,13 +234,24 @@ def orchestra_set(principal, args):
         return {"monitor": o.monitor, "log_viewer": o.log_viewer, "unreachable": (yield from share_viewers())}
 
 
+ALIASES_MAX = 200  # aliases the orchestra's row keeps, which every call loads and orchestra_get sends whole
+ALIAS_MAX = 64  # UTF-8 bytes of one
+
+
 @op("alias.manage")
 def alias_set(principal, args):
-    aliases = orchestra().aliases
-    if args["name"] is None:
-        aliases.pop(args["principal"], None)
+    """Name a principal (in its canonical text) with printable text of at most ALIAS_MAX bytes; null removes it."""
+    aliases, name = orchestra().aliases, args["name"]
+    if name is None:
+        aliases.pop(args["principal"], None)  # any alias there is, one kept from before these checks too
     else:
-        aliases[args["principal"]] = args["name"]
+        who = chain.canonical(args["principal"], "principal")
+        name = name.strip() if isinstance(name, str) else ""
+        if not name or len(name.encode()) > ALIAS_MAX or not name.isprintable():
+            raise ValueError(f"an alias is printable text of at most {ALIAS_MAX} bytes")
+        if who not in aliases and len(aliases) >= ALIASES_MAX:
+            raise ValueError(f"this orchestra keeps at most {ALIASES_MAX} aliases: remove one first")
+        aliases[who] = name
     orchestra().aliases = aliases
 
 
@@ -256,6 +267,29 @@ def check_email(email):
         raise ValueError(f"not an email address of at most {EMAIL_MAX} bytes")
 
 
+CONTACTS_PER_SCOPE = 10  # addresses of principals whose grants are on one stand or section only
+
+
+def check_scope_room(principal, contacts):
+    """A principal with no grant on the whole orchestra keeps an address while one of the stands or sections its grants
+    are on has fewer than CONTACTS_PER_SCOPE addresses of such principals: who may give grants on a stand can fill
+    that stand's share, not everyone else's."""
+    if chain.is_controller(principal) or is_monitor(principal):
+        return
+    mine = {g.scope for g in grants(principal)}
+    if "orchestra" in mine:
+        return
+    taken = {}
+    for who in contacts:
+        theirs = {g.scope for g in grants(who)}
+        if "orchestra" not in theirs:
+            for scope in theirs & mine:
+                taken[scope] = taken.get(scope, 0) + 1
+    if mine and all(taken.get(scope, 0) >= CONTACTS_PER_SCOPE for scope in mine):
+        raise ValueError(f"the stands and sections of your grants already have {CONTACTS_PER_SCOPE} notification "
+                         "addresses each; a controller of the conductor can remove one with contact_remove")
+
+
 @op("reader")
 def me_set(principal, args):
     """The caller's notification address, kept in the orchestra's row with everyone else's: an empty one removes it."""
@@ -267,6 +301,8 @@ def me_set(principal, args):
         if principal not in contacts and len(contacts) >= most:
             raise ValueError(f"this orchestra keeps {most} notification addresses, its limit (notification_addresses); "
                              "a controller of the conductor can remove one with contact_remove or raise the limit")
+        if principal not in contacts:
+            check_scope_room(principal, contacts)
         contacts[principal] = email
     else:
         contacts.pop(principal, None)
