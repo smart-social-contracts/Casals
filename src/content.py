@@ -116,6 +116,11 @@ def sync(c, expected="", content=None, build=""):
               or applied.get(k, {}) != want[k]["props"]]
     keys = writes[:MAX_FILES]
     bodies = yield from chain.gather([body(want[key], content, key) for key in keys])
+    for key, data in zip(keys, bodies):
+        if sha(data) != want[key]["sha256"]:  # the store's file changed since the bundle was listed
+            bundles.pop((c.name, content), None)
+            raise ValueError(f"store file /{content}{key} is {sha(data)[:12]}, not the {want[key]['sha256'][:12]} of "
+                             f"bundle {found[:12]}: it changed in the store since; deploy the bundle again")
     puts = [{**want[key], "key": key, "data": data, "replace": key in live} for key, data in zip(keys, bodies)]
     deletes = sorted(set(live) - set(want)) if len(writes) == len(puts) else []
     if puts or deletes:

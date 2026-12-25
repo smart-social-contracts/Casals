@@ -3,12 +3,13 @@ import limits
 from auth import KEYS
 from canisters import provision, share_viewers
 from grants import upsert, view
-from model import Canister, Grant, Section, Stand, Wasm, first, fitted, matching, orchestra, page, page_of, resolve, set_build
+from model import Canister, Grant, Section, Stand, Wasm, fitted, matching, orchestra, page, page_of, resolve, set_build
 from op import op
 from orchestra import check_principals, monitor_setting, new_read_key
 from rounds import schedule, step
 from snapshots import check_keep
-from stands import build, build_failed, check_principals as check_template_principals, members, template_row
+from stands import build, build_failed, by_controller, members, template_hash, template_row
+from stands import check_principals as check_template_principals
 
 SETTINGS = ("name", "description", "env", "network", "vars", "store_id", "frontend_id", "multisig_id",
             "reserve", "policy", "currency", "subnets", "monitor", "log_viewer", "snapshots_keep", "limits")
@@ -90,22 +91,31 @@ def orchestra_up(principal, args):
                 row.config_by = principal
             if parent is not None:
                 setattr(row, type(parent).__name__.lower(), parent)
+            if cls is Stand:
+                row.asked_by, row.asked_template = principal, template_hash(row.section)
     for s in matching(Stand, "state", "failed"):
-        set_build(s)
+        if of_the_up(s):
+            set_build(s)
     o.up_cursor = 1
     schedule("up", "orchestra")
     return {"plan": todo}
 
 
 def up_failed(name, error):
-    s = first(Stand, "state", "pending")
+    s = next_unbuilt()
     if s:
         build_failed(s.name, error)
 
 
+def of_the_up(s):
+    """A stand the sheet of orchestra_up wrote: asked for by a controller of the conductor. Any other stand, one a grant
+    holder adds while the up runs among them, is built by its own stand round, under its limits."""
+    return bool(s.asked_by) and chain.is_controller(s.asked_by)
+
+
 def next_unbuilt():
-    """The unbuilt stand with the lowest id, pending or failed."""
-    found = [s for s in (first(Stand, "state", "pending"), first(Stand, "state", "failed")) if s]
+    """The unbuilt stand of the up with the lowest id, pending or failed."""
+    found = [s for state in ("pending", "failed") for s in matching(Stand, "state", state) if of_the_up(s)]
     return min(found, key=lambda s: int(s._id), default=None)
 
 
@@ -118,6 +128,8 @@ def unprovisioned():
     of a later stand (`$canister:<name>`), which resolves only once it exists, so `up` creates every
     stand's canisters before it builds any stand."""
     for s in matching(Stand, "state", "pending"):
+        if not of_the_up(s):
+            continue
         for spec in members(s) if s.section.template else []:
             template_row(s, spec)
         for c in s.canisters:
@@ -135,7 +147,7 @@ def build_all(name):
         c = unprovisioned()
         if c:
             try:
-                yield from provision(c, controller=True)  # orchestra_up is a controller's
+                yield from provision(c, controller=by_controller(c.stand))  # as its controller asked, unless rewritten since
             except Exception as e:
                 build_failed(c.stand.name, f"{c.name}: {e}")
                 return True

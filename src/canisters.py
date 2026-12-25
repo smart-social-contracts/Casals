@@ -105,11 +105,9 @@ def check_deposit(amount, controller, what):
 def provision(c, controller=False):
     """Create ``c`` on the chain if it is not there yet, then install it. Unless ``controller`` (a controller of the
     conductor asked), the creation is held to the treasury's reserve and to its stand's daily limit."""
-    o = orchestra()
     if not c.canister_id:
         subnet = c.stand.subnet or c.stand.section.subnet
-        if o.subnets and subnet not in o.subnets:
-            raise ValueError(f"subnet '{subnet}' is not in the whitelist")
+        check_whitelisted(subnet, allow_none=False)
         amount = check_deposit(create_deposit(c), controller, c.name)
         if not controller:
             limits.check_creations(c.stand, 1)
@@ -286,6 +284,22 @@ def require_control(cs):
                          "not the conductor; the conductor cannot destroy it")
 
 
+def check_whitelisted(subnet, allow_none=True):
+    """A subnet the orchestra's whitelist (``subnets``) has, when it has one."""
+    subnets = orchestra().subnets
+    if subnets and subnet not in subnets and not (allow_none and not subnet):
+        raise ValueError(f"subnet '{subnet}' is not in the whitelist")
+
+
+def check_destroyable(c, principal):
+    """The conductor does not destroy itself. Anyone but a controller of the conductor destroys a stand's own canisters
+    only: not a Baton, a multisig, one of the conductor's canisters or one somebody registered."""
+    check_acts(c, principal, "destroy")
+    if not chain.is_controller(principal) and (c.canister_id in never_own() or not own(c)):
+        raise Unauthorized(f"'{c.name}' is not its stand's own (one of the conductor's, or one somebody registered): "
+                           "only a controller of the conductor destroys it")
+
+
 def destroy(c):
     locks.check_free(c)
     cid = c.canister_id
@@ -410,12 +424,14 @@ def canister_upgrade(principal, args):
         check_deployable(c, principal)
         check_page(c)
         locks.check_free(c)
-    for c in targets:
-        locks.hold(c)
+    held = []
     try:
+        for c in targets:
+            locks.hold(c)
+            held.append(c)
         yield from upgrade(principal, targets, w, mode)
     finally:
-        for c in targets:
+        for c in held:
             locks.release(c)
     return {"upgraded": [c.name for c in targets], "wasm_hash": w.sha256,
             "canister_id": targets[0].canister_id if "canister" in args else ""}
@@ -514,6 +530,7 @@ def canister_delete(principal, args):
 @op("controller", at="canister")
 def canister_destroy(principal, args):
     c = find(Canister, args["canister"])
+    check_destroyable(c, principal)
     yield from require_control([c])
     cid = c.canister_id
     return {"canister_id": cid, "swept": (yield from destroy(c))}

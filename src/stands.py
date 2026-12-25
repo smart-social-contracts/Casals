@@ -5,7 +5,8 @@ import chain
 import limits
 import progress
 from auth import KEYS, Unauthorized, check_delegation, find
-from canisters import check_deposit, check_policy, deposit_for, destroy, hand_off, provision, require_control
+from canisters import (check_deposit, check_destroyable, check_policy, check_whitelisted, deposit_for, destroy, hand_off,
+                       provision, require_control)
 from content import sync
 from grants import rescope, upsert
 from locks import check_free
@@ -172,7 +173,7 @@ def edit(row, args, scope, principal):
         if isinstance(row, Stand) and not chain.is_controller(principal):
             row.created_by = principal  # the name is now theirs: whoever creates a stand of it does not grow this one
     if "subnet" in args:
-        chain.subnet(args["subnet"])
+        check_whitelisted(chain.subnet(args["subnet"]))
     for key in {"description", "policy", "subnet", "template"} & args.keys():
         setattr(row, key, args[key])
     if "template" in args and isinstance(row, Section):
@@ -215,6 +216,7 @@ def stand_create(principal, args):
     if created:
         check_name(args["name"], "stand name")
         subnet = chain.subnet(args.get("subnet", ""))
+        check_whitelisted(subnet)
         stand = Stand(name=args["name"], description=args.get("description", ""), subnet=subnet, created_by=principal)
         stand.section = section
     try:
@@ -284,6 +286,8 @@ def stand_delete(principal, args):
 def stand_destroy(principal, args):
     stand, swept = find(Stand, args["stand"]), 0
     check_stand(stand)
+    for c in stand.canisters:
+        check_destroyable(c, principal)
     yield from require_control(stand.canisters)
     for c in list(stand.canisters):
         swept += yield from destroy(c)
