@@ -30,6 +30,7 @@ from action_index import LIST_LATEST, PAGE_MAX, newest, open_ids, track
 from auth import (
     AuthError,
     config_readers,
+    get_top_commander,
     has_capability,
     parse_readers,
     require_capability,
@@ -833,7 +834,7 @@ def add_commander_via_policy(args: text) -> text:
         principal = params["principal"].strip()
         caps = params.get("capabilities") or []
         policy_allows_add(caller, principal, caps, policy)
-        apply_add_commander(_commanders, principal, caps)
+        apply_add_commander(_commanders, principal, caps, get_top_commander(_config))
         return _ok(principal=principal, capabilities=caps, via="policy")
     except AuthError as e:
         return _err(str(e))
