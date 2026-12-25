@@ -116,10 +116,33 @@ jobs:
             mv "$f" "${stem//_/-}-${GITHUB_REF_NAME}.${f#*.}"
           done
 
+      # The wheel and sdist PyPI gets are these: listed in checksums.txt and signed with the release, then
+      # uploaded as they are by release-verify.yml.
+      - name: Build the Python package
+        run: |
+          python -m venv .venv-package
+          .venv-package/bin/pip install pip==26.1.1 build==1.4.0 twine==6.2.0
+          PYPROJECT_VERSION=$(grep -Po '^version = "\K[^"]*' pyproject.toml)
+          INIT_VERSION=$(grep -Po '^__version__ = "\K[^"]*' casals_cli/__init__.py)
+          [ "$PYPROJECT_VERSION" = "$INIT_VERSION" ] || {
+            echo "::error::pyproject.toml says $PYPROJECT_VERSION, casals_cli/__init__.py says $INIT_VERSION"; exit 1; }
+          .venv-package/bin/python -c "import sys; from packaging.version import Version; sys.exit(0 if Version(sys.argv[1]) == Version(sys.argv[2]) else f'version.txt says {sys.argv[1]}, pyproject.toml {sys.argv[2]}')" \
+            "$(tr -d '[:space:]' < version.txt)" "$PYPROJECT_VERSION"
+          # From the commit's files alone: this job's tree holds the wasm, bundle and venv builds by now.
+          git archive HEAD | (mkdir -p "$RUNNER_TEMP/package-src" && tar -x -C "$RUNNER_TEMP/package-src")
+          .venv-package/bin/python -m build --outdir "$PWD/package" "$RUNNER_TEMP/package-src"
+          .venv-package/bin/twine check package/*
+          .venv-package/bin/python -c "import sys, zipfile; n = zipfile.ZipFile(sys.argv[1]).namelist(); bad = [x for x in n if not x.startswith(('casals_cli/', 'ic_casals-'))]; sys.exit(f'outside casals_cli/: {bad}' if bad else 0)" package/*.whl
+          python -m venv "$RUNNER_TEMP/ic-casals-wheel"
+          "$RUNNER_TEMP/ic-casals-wheel/bin/pip" install package/*.whl
+          "$RUNNER_TEMP/ic-casals-wheel/bin/casals" -V
+          "$RUNNER_TEMP/ic-casals-wheel/bin/python" -c "import importlib, pkgutil, casals_cli; [importlib.import_module('casals_cli.' + m.name) for m in pkgutil.iter_modules(casals_cli.__path__)]; print('imports ok', casals_cli.__version__)"
+          mv package/ic_casals-*.whl package/ic_casals-*.tar.gz .
+
       - name: Compute release asset checksums
         run: |
           echo "# SHA-256 checksums for release assets" > checksums.txt
-          for f in "casals-backend-$GITHUB_REF_NAME.wasm.gz" "casals-backend-$GITHUB_REF_NAME.did" \
+          for f in ic_casals-*.whl ic_casals-*.tar.gz "casals-backend-$GITHUB_REF_NAME.wasm.gz" "casals-backend-$GITHUB_REF_NAME.did" \
                    "casals-frontend-$GITHUB_REF_NAME.tar.gz" "casals-frontend-$GITHUB_REF_NAME.manifest.json" \
                    certified-assets@0.3.0.wasm.gz \
                    certified-assets@1.0.0.wasm.gz \
@@ -230,6 +253,8 @@ jobs:
           draft: true
           fail_on_unmatched_files: true
           files: |
+            ic_casals-*.whl
+            ic_casals-*.tar.gz
             casals-backend-${{ github.ref_name }}.wasm.gz
             casals-backend-${{ github.ref_name }}.did
             casals-frontend-${{ github.ref_name }}.tar.gz

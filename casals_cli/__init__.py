@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 
-# Keep in lockstep with [project].version in pyproject.toml (publish-pypi.yml checks).
+# Keep in lockstep with [project].version in pyproject.toml (release.yml checks).
 __version__ = "0.8.1rc4"
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
