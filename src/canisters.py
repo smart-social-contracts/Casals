@@ -342,6 +342,9 @@ def canister_register(principal, args):
         return {"canister_id": cid, "name": known.name, "vouched": True}
     if known:  # or whoever may deploy on one stand could reach another's
         raise ValueError(f"{cid} is already in the orchestra as '{known.name}'")
+    if not controller:
+        stand = find(Stand, args["stand"])
+        limits.check_holding(stand, len(stand.canisters) + 1)
     c = new_canister(args, canister_id=cid, kind=args.get("kind", "backend"), adopted=True, vouched=controller,
                      status="ready")
     return {"canister_id": c.canister_id}
@@ -360,6 +363,8 @@ def canister_set(principal, args):
     if "stand" in args:
         if not holds(principal, "canister.config", f"stand:{find(Stand, args['stand']).name}"):
             raise Unauthorized("needs canister.config on the new stand")
+        if not chain.is_controller(principal) and find(Stand, args["stand"]).name != c.stand.name:
+            limits.check_holding(find(Stand, args["stand"]), len(find(Stand, args["stand"]).canisters) + 1)
         c.stand = find(Stand, args["stand"])
     if "config" in args:
         check_ids(c, c.stand, args["config"], c.controllers)

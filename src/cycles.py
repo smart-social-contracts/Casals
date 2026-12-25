@@ -1,8 +1,8 @@
 import chain
 import limits
-from auth import find, is_monitor, reader_scopes, readable
-from canisters import tc
-from model import Canister, Event, Stand, each, orchestra, page_of
+from auth import find, holds, is_monitor, reader_scopes, readable
+from canisters import own, tc
+from model import Canister, Event, Stand, each, orchestra, page_of, resolve
 from op import op
 
 SUBNET_SECS = 3600
@@ -94,14 +94,28 @@ def cycles_refresh(principal, args):
     return {**cycles_get(principal, args), "converted": converted}
 
 
+def refillable(c, principal):
+    """Whether the treasury's cycles go to ``c`` for ``principal``: a stand's own canister (canisters.own), not one
+    somebody registered; the orchestra's store, page and multisig for the monitor and whoever tops up across the
+    whole orchestra; any canister for a controller of the conductor."""
+    if chain.is_controller(principal) or own(c):
+        return True
+    o = orchestra()
+    return c.canister_id in {o.store_id, o.frontend_id, resolve(o.multisig_id)} - {""} and (
+        is_monitor(principal) or holds(principal, "cycles.top_up", "orchestra"))
+
+
 @op("cycles.top_up", at=("canister", "stand"), monitor=True)
 def cycles_top_up(principal, args):
     if "canister" in args:
         targets = [find(Canister, args["canister"])]
         if is_treasury(targets[0]):
             raise ValueError("the conductor is the treasury: it cannot top itself up")
-    else:
-        targets = [c for c in find(Stand, args["stand"]).canisters if not is_treasury(c)]
+        if not refillable(targets[0], principal):
+            raise ValueError(f"'{targets[0].name}' is not its stand's own (one somebody registered): only a controller "
+                             "of the conductor sends it the treasury's cycles")
+    else:  # the stand's own canisters: the treasury does not refill what somebody else registered there
+        targets = [c for c in find(Stand, args["stand"]).canisters if not is_treasury(c) and refillable(c, principal)]
     amounts = []
     for c in targets:
         p = policy(c)

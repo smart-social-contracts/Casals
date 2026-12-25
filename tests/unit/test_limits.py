@@ -306,3 +306,46 @@ def test_a_failed_top_up_is_not_counted():
     state["fail"]["deposit"] = "rejected"
     assert "rejected" in call("cycles_top_up", "mon", canister="api")["error"]
     assert limits.count_today(Canister["api"].topups) == 0
+
+
+def test_the_treasury_refills_a_stands_own_canisters_not_one_somebody_registered():
+    low_canister()
+    grant("ann", "stand:d1", "canister.create", "cycles.top_up")
+    assert call("canister_register", "ann", stand="d1", name="mine", canister_id="m-id")["ok"]
+    state["canisters"]["m-id"] = {"controllers": ["ann"], "cycles": 0, "module_hash": "", "status": "running"}
+    Canister["mine"].policy = {"min": 10**12, "topup": 10**12}
+    before = state["balance"]
+    assert "'mine' is not its stand's own" in call("cycles_top_up", "ann", canister="mine", amount=10**12)["error"]
+    assert "'mine' is not its stand's own" in call("cycles_top_up", "mon", canister="mine")["error"]
+    out = call("cycles_top_up", "ann", stand="d1", amount=10**11)
+    assert [r["canister"] for r in out["topped_up"]] == ["api"]  # the stand's own only
+    assert state["balance"] == before - 10**11 and state["canisters"]["m-id"]["cycles"] == 0
+    assert call("cycles_top_up", canister="mine", amount=10**11)["ok"]  # a controller of the conductor may
+
+
+def test_the_monitor_refills_the_orchestras_page_store_and_multisig():
+    low_canister()
+    o = orchestra()
+    o.frontend_id, o.store_id, o.multisig_id = "page", "store", "msig"
+    conductor = Stand(name="conductor")
+    conductor.section = Section["s1"]
+    for name, cid in (("casals-frontend", "page"), ("casals-store", "store"), ("multisig", "msig")):
+        Canister(name=name, canister_id=cid, adopted=True, status="ready", policy={"min": 10**12, "topup": 10**11}).stand = conductor
+        state["canisters"][cid] = {"controllers": ["conductor"], "cycles": 0, "module_hash": "", "status": "running"}
+    grant("ann", "stand:conductor", "cycles.top_up")
+    grant("ops", "orchestra", "cycles.top_up")
+    for name in ("casals-frontend", "casals-store", "multisig"):
+        assert call("cycles_top_up", "mon", canister=name)["topped_up"][0]["topped_up"] == 10**11, name
+        assert "is not its stand's own" in call("cycles_top_up", "ann", canister=name, amount=1)["error"], name
+        assert call("cycles_top_up", "ops", canister=name, amount=1)["ok"], name
+
+
+def test_a_registered_canister_counts_toward_the_stands_holding():
+    catalog()
+    Stand["d1"].limits = {"stand_canisters": 2}
+    grant("ann", "stand:d1", "canister.create", "canister.config")
+    grant("ann", "stand:d2", "canister.config")
+    assert call("canister_register", "ann", stand="d1", name="r1", canister_id="r1-id")["ok"]  # c1 and r1
+    assert "stand_canisters" in call("canister_register", "ann", stand="d1", name="r2", canister_id="r2-id")["error"]
+    assert "stand_canisters" in call("canister_set", "ann", canister="c2", stand="d1")["error"]  # nor by a move
+    assert call("canister_register", stand="d1", name="r2", canister_id="r2-id")["ok"]  # a controller may
