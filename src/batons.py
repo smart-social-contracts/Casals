@@ -2,7 +2,7 @@ import base64
 
 import chain
 from auth import Unauthorized, find, reader_scopes, readable
-from content import bundle_hash, wanted
+from content import checked_hash, wanted
 from grants import held_calls
 from model import Canister, Stand, Wasm, clip, first, keep_row, loads, matching, orchestra, page_of, resolve, wire
 from op import op
@@ -198,8 +198,9 @@ def stand_release_preview(principal, args):
 
 def release_bundle(c, ns, spec):
     want = yield from wanted(c, ns)
-    if spec.get("bundle_sha256") and bundle_hash(want) != spec["bundle_sha256"]:
-        raise ValueError(f"store bundle {ns} is {bundle_hash(want)[:12]}, expected {spec['bundle_sha256'][:12]}")
+    found = checked_hash(want, ns)
+    if spec.get("bundle_sha256") and found != spec["bundle_sha256"]:
+        raise ValueError(f"store bundle {ns} is {found[:12]}, expected {spec['bundle_sha256'][:12]}")
     return {"namespace": ns,
             "manifest": {k[1:]: v["sha256"] for k, v in want.items() if "text" not in v},
             "props": {k: v["props"] for k, v in want.items() if v["props"]},

@@ -105,8 +105,14 @@ def grant_remove(principal, args):
     yield from ended(target)
 
 
+CODE_MAX = 256  # characters of an access code: anyone signed in sends one, and it is hashed
+
+
 @op("signed")
 def grant_claim(principal, args):
+    code = args["code"]
+    if not isinstance(code, str) or len(code) > CODE_MAX:
+        raise ValueError(f"an access code is text of at most {CODE_MAX} characters")
     now = chain.now()
     recent = [t for t in failures.get(principal, []) if now - t < CLAIM_WINDOW]
     if len(recent) >= CLAIM_LIMIT:

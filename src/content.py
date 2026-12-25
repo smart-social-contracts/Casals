@@ -16,17 +16,44 @@ TYPES = {"js": "text/javascript", "json": "application/json", "html": "text/html
 deploys = {}
 bundles = {}  # (canister, namespace) -> (when, wanted): listing the store costs a call per 100 keys, so a deploy's rounds share it; dropped when its sync finishes
 BUNDLE_TTL = 300  # seconds; a bundle uploaded again mid-deploy is picked up by the next listing after at most this, or by the next content_deploy
+# hashlib costs some 85,000 instructions a byte on the canister: what the conductor hashes is bounded, and checked
+# when it is written or built, never when a row that is over is read.
+FILES_BYTES = 32_000  # a canister's per-deployment files, paths and texts, as its rounds resolve them
+BUNDLE_LIST_BYTES = 100_000  # the list a bundle's hash covers, about 110 bytes a file: about 900 files
 
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def bundle_list(want):
+    """What a bundle's hash covers: the bundle as published, a per-deployment file counting as the copy it replaces."""
+    return "".join(f"{want[k].get('bundle_sha256', want[k]['sha256'])}  {k[1:]}\n" for k in sorted(want)
+                   if "text" not in want[k] or "bundle_sha256" in want[k]).encode()
+
+
 def bundle_hash(want):
-    """Over the bundle as published: a per-deployment file counts as the bundle's copy it replaces."""
-    text = "".join(f"{want[k].get('bundle_sha256', want[k]['sha256'])}  {k[1:]}\n" for k in sorted(want)
-                   if "text" not in want[k] or "bundle_sha256" in want[k])
-    return sha(text.encode())
+    return sha(bundle_list(want))
+
+
+def checked_hash(want, content):
+    """``bundle_hash``, for a bundle whose list is within BUNDLE_LIST_BYTES: a deploy or a build of a larger one is
+    refused before it is hashed."""
+    listed = bundle_list(want)
+    if len(listed) > BUNDLE_LIST_BYTES:
+        raise ValueError(f"bundle {content} lists {len(want)} files, {len(listed):,} bytes to hash: at most "
+                         f"{BUNDLE_LIST_BYTES:,} (about 900 files); ship it as fewer files")
+    return sha(listed)
+
+
+def check_files(files, what):
+    """A canister's per-deployment files, as they are written: paths to texts, at most FILES_BYTES."""
+    if not isinstance(files, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in files.items()):
+        raise ValueError(f"{what}: files are a path to its text")
+    total = sum(len(k.encode()) + len(v.encode()) for k, v in files.items())
+    if total > FILES_BYTES:
+        raise ValueError(f"{what}: its per-deployment files are {total:,} bytes, at most {FILES_BYTES:,}")
+    return files
 
 
 def checked_props(p, key):
@@ -59,7 +86,10 @@ def wanted(c, content=None):
     want = {k[len(prefix):]: v for k, v in published.items() if not k.endswith((MANIFEST, PROPERTIES))}
     if content and not want:
         raise ValueError(f"store namespace {content} is empty: upload the bundle first (casals upgrade --content {content})")
-    for key, text in resolve(c.files, c.stand, c.canister_id).items():
+    files = resolve(c.files, c.stand, c.canister_id)
+    if files:
+        check_files(files, c.name)  # before they are hashed, as their tokens resolve
+    for key, text in files.items():
         replaced = {"bundle_sha256": want[key]["sha256"]} if key in want else {}
         want[key] = {"sha256": sha(text.encode()), "type": TYPES.get(key.rsplit(".", 1)[-1], "text/plain"), "text": text,
                      **replaced}
@@ -67,12 +97,14 @@ def wanted(c, content=None):
 
 
 def listed(c, content):
+    """The bundle's files as listed, and their hash: both from the same listing, and dropped with it."""
     key = (c.name, content)
-    when, want = bundles.get(key, (0, None))
+    when, want, found = bundles.get(key, (0, None, ""))
     if want is None or chain.now() - when > BUNDLE_TTL:
         want = yield from wanted(c, content)
-        bundles[key] = (chain.now(), want)
-    return want
+        found = checked_hash(want, content)
+        bundles[key] = (chain.now(), want, found)
+    return want, found
 
 
 def body(file, content, key):
@@ -105,8 +137,8 @@ def sync(c, expected="", content=None, build=""):
     same bundle whoever writes to the store meanwhile."""
     own = content is None or content == c.content
     content = c.content if content is None else content
-    want = yield from listed(c, content)
-    pin, found = expected or (c.content_sha256 if own else ""), bundle_hash(want)
+    want, found = yield from listed(c, content)
+    pin = expected or (c.content_sha256 if own else "")
     if pin and found != pin:
         raise ValueError(mismatch(c, content, found, pin, expected, build))
     if own and not c.content_sha256:

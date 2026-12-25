@@ -11,6 +11,7 @@ from rounds import schedule, step
 from snapshots import check_keep
 from stands import build, build_failed, by_controller, members, template_hash, template_row
 from stands import check_principals as check_template_principals
+from stands import check_template
 
 SETTINGS = ("name", "description", "env", "network", "vars", "store_id", "frontend_id", "multisig_id",
             "reserve", "policy", "currency", "subnets", "monitor", "log_viewer", "snapshots_keep", "limits")
@@ -63,6 +64,7 @@ def orchestra_up(principal, args):
         if not str(g.get("principal", "")).startswith(("$", "sha256:")):
             chain.canonical(g.get("principal"), f"grant at {g.get('scope')}: principal")
     for sec in args.get("sections", []):
+        check_template(sec.get("template"), f"the stand template of section '{sec.get('name')}'")
         check_template_principals(sec.get("template"))
     monitor_setting(args.get("monitor"))
     for rung in [args] + [fields for _, _, fields, _ in items(args)]:
@@ -81,6 +83,7 @@ def orchestra_up(principal, args):
         if key in args:
             setattr(o, key, monitor_setting(args[key]) if key == "monitor" else args[key])
     o.deployer, o.vars = principal, {**o.vars, "$self": chain.self_id()}
+    hashes = {}  # one template hash per section, however many stands it has
     for cls, key, fields, parent in items(args):
         if cls[key] is None:
             row = cls(**{cls.__alias__: key}, **fields)
@@ -95,7 +98,9 @@ def orchestra_up(principal, args):
             if cls is Canister:
                 keep_row(row)  # a Baton or a multisig the sheet names by its code
             if cls is Stand:
-                row.asked_by, row.asked_template = principal, template_hash(row.section)
+                if row.section.name not in hashes:
+                    hashes[row.section.name] = template_hash(row.section)
+                row.asked_by, row.asked_template = principal, hashes[row.section.name]
     for s in matching(Stand, "state", "failed"):
         if of_the_up(s):
             set_build(s)

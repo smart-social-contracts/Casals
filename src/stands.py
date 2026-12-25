@@ -7,10 +7,10 @@ import progress
 from auth import KEYS, Unauthorized, check_delegation, find
 from canisters import (check_deposit, check_destroyable, check_policy, check_whitelisted, deposit_for, destroy, hand_off,
                        provision, require_control)
-from content import sync
+from content import check_files, sync
 from grants import rescope, upsert
 from locks import check_free
-from model import Canister, Event, Grant, Section, Stand, check_name, matching, rename, resolve, set_build
+from model import Canister, Event, Grant, Section, Stand, check_name, matching, rename, resolve, set_build, size
 from op import op
 from rounds import schedule, step
 
@@ -70,6 +70,22 @@ def unbuilt():
     return [s.name for s in matching(Stand, "state", "pending") if s.section.template]
 
 
+TEMPLATE_BYTES = 32_000  # a section's stand template as JSON: it is hashed at each request and in each build round
+
+
+def check_template(template, what="the stand template"):
+    """A template as it is written or built: at most TEMPLATE_BYTES, its members' files within content.FILES_BYTES."""
+    if template is None:
+        return template
+    n = size(template)
+    if n > TEMPLATE_BYTES:
+        raise ValueError(f"{what} is {n:,} bytes as JSON, at most {TEMPLATE_BYTES:,}")
+    for member in (template.get("canisters") or []) if isinstance(template, dict) else []:
+        if isinstance(member, dict) and member.get("files"):
+            check_files(member["files"], f"{what}: member {member.get('name')}")
+    return template
+
+
 def template_hash(section):
     return hashlib.sha256(json.dumps(section.template or {}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
@@ -84,6 +100,7 @@ def by_controller(stand):
 @step("stand", build_failed, unbuilt)
 def build(name):
     stand = find(Stand, name)
+    check_template(stand.section.template, f"the stand template of section '{stand.section.name}'")
     for spec in members(stand) if stand.section.template else []:
         template_row(stand, spec)
     if not by_controller(stand):  # what the template has added since the request is held to the limits too
@@ -162,6 +179,7 @@ def edit(row, args, scope, principal):
         raise Unauthorized("only a controller of the conductor sets limits")
     own_limits = limits.clean(args["limits"]) if "limits" in args else None
     if "template" in args and isinstance(row, Section):
+        check_template(args["template"])
         check_principals(args["template"])
         check_commanders(args["template"], principal, f"{scope}:{row.name}")
         for member in (args["template"] or {}).get("canisters") or []:
@@ -258,6 +276,7 @@ def grow(stand, members, principal, rebuild=False):
     """Record ``members`` on ``stand`` and build what is missing; a failed build is retried."""
     wanted = sorted(set(stand.members) | {m.replace("{stand}", stand.name) for m in members})
     if stand.section.template and (rebuild or wanted != stand.members or stand.build_error):
+        check_template(stand.section.template, f"the stand template of section '{stand.section.name}'")
         if not chain.is_controller(principal):
             check_growth(stand, wanted)
         stand.members, stand.asked_by, stand.asked_template = wanted, principal, template_hash(stand.section)

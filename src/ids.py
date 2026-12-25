@@ -33,8 +33,13 @@ def text_of(raw):
     return "-".join(text[i:i + 5] for i in range(0, len(text), 5))
 
 
+TEXT_MAX = 64  # characters of a principal's text: 63 in its canonical form, the longest
+
+
 def raw_of(text):
     """The bytes of the principal ``text`` names, if its checksum holds; it need not be canonical."""
+    if len(text) > TEXT_MAX:
+        raise ValueError("wrong length")  # before a character of it is decoded
     bits, held, out = 0, 0, bytearray()
     for ch in text.replace("-", "").lower():  # upper case is decoded too, so that the refusal can name the text
         value = ALPHABET.find(ch)

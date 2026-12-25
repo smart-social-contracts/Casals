@@ -5,7 +5,7 @@ import locks
 import snapshots
 import store
 from auth import Unauthorized, find, holds, orchestra_wide, reader_scopes, readable
-from content import check_hash, check_page
+from content import check_files, check_hash, check_page
 import sweeper
 from model import (GOVERNANCE, Canister, Event, Stand, Wasm, check_kind, check_name, clip, each, first, governor_kind,
                    keep_governor, keep_row, kept_governor, loads, orchestra, rename, resolve)
@@ -455,6 +455,8 @@ def canister_set(principal, args):
     if "name" in args:
         unused(args["name"])
     check_hash(args.get("content_sha256", ""))
+    if "files" in args:
+        check_files(args["files"], c.name)
     # Every check above, before anything is written: a refused call changes nothing.
     if stand is not c.stand:
         c.stand = stand
