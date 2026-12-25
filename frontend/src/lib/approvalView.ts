@@ -266,7 +266,6 @@ function utf8OrNull(bytes: Uint8Array): string | null {
   }
 }
 
-/** Nanoseconds since the epoch as UTC, or the raw value when it is not a time. */
 /** Nanoseconds since the epoch as UTC with the digits as sent beside it, or the raw value when it is not a time. */
 export function nsWithDigits(value: unknown, at: Walk): string {
   const date = nsText(value, at);
@@ -274,6 +273,7 @@ export function nsWithDigits(value: unknown, at: Walk): string {
     ? `${date} (${numberText(value, at)} ns)` : date;
 }
 
+/** Nanoseconds since the epoch as UTC, or the raw value when it is not a time. */
 export function nsText(value: unknown, at?: Walk): string {
   const n = typeof value === 'number' ? value : typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : typeof value === 'bigint' ? Number(value) : NaN;
   if (!Number.isFinite(n) || n <= 0) return rawText(value, at);
