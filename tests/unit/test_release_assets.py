@@ -110,3 +110,18 @@ def test_every_action_and_tool_in_the_workflows_names_its_version():
     for req in ("requirements.txt", "requirements-dev.txt"):
         for line in (ROOT / req).read_text().split("\n"):
             assert not line or line.startswith("-r ") or "==" in line, f"{req}: {line}"
+
+
+def test_the_release_files_are_taken_by_the_id_of_the_artifact_the_build_uploaded():
+    """By name, any job of the run could have replaced them: an artifact uploaded again has another id, the previous
+    one no longer exists (upload-artifact), and a download of an id that no longer exists fails (download-artifact)."""
+    jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+    upload = [s for s in jobs["build"]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+    assert len(upload) == 1 and upload[0]["id"] == "release-files" and upload[0]["with"].get("overwrite") in (None, False)
+    assert jobs["build"]["outputs"] == {"release-files-id": "${{ steps.release-files.outputs.artifact-id }}"}
+    for job in ("package-check", "release"):
+        downloads = [s for s in jobs[job]["steps"] if str(s.get("uses", "")).startswith("actions/download-artifact@")]
+        assert len(downloads) == 1, job
+        got = downloads[0]["with"]
+        assert got["artifact-ids"] == "${{ needs.build.outputs.release-files-id }}" and "name" not in got, job
+        assert "build" in ([jobs[job]["needs"]] if isinstance(jobs[job]["needs"], str) else jobs[job]["needs"]), job

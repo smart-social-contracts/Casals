@@ -15,6 +15,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    # The jobs after it take the release files by this id, not by their name: an artifact uploaded again under the
+    # same name (by any job of the run) has another id, and download-artifact then finds none and fails.
+    outputs:
+      release-files-id: ${{ steps.release-files.outputs.artifact-id }}
 
     steps:
       - name: Checkout code
@@ -172,7 +176,8 @@ jobs:
           PY
           cat checksums.txt
 
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - id: release-files
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: release-files
           if-no-files-found: error
@@ -247,7 +252,7 @@ jobs:
 
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
-          name: release-files
+          artifact-ids: ${{ needs.build.outputs.release-files-id }}
           path: release-files
 
       - name: The wheel installs and runs
@@ -266,7 +271,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
-          name: release-files
+          artifact-ids: ${{ needs.build.outputs.release-files-id }}
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
