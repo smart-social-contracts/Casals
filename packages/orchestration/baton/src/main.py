@@ -36,6 +36,7 @@ from auth import (
     ingress_refusal,
     has_capability,
     parse_readers,
+    refuse_anonymous,
     require_capability,
     require_top_commander,
 )
@@ -835,6 +836,7 @@ class InitArgs(Record):
 def init_(args: InitArgs) -> void:
     top = args["top_commander"].to_str() if isinstance(args, dict) else args.top_commander.to_str()
     hooks = args.get("test_hooks") if isinstance(args, dict) else getattr(args, "test_hooks", None)
+    refuse_anonymous(top, "the top commander")  # the install fails; an upgrade reads no argument
     _config.insert("top_commander", top)
     if hooks is True:
         _config.insert("test_hooks", "1")
@@ -967,6 +969,7 @@ def add_commander(args: text) -> text:
             return _err(f"add_commander takes at most {INGRESS_ARG_MAX} characters")
         params = json.loads(args)
         principal = params["principal"].strip()
+        refuse_anonymous(principal, "a commander")
         caps = params.get("capabilities") or []
         for c in caps:
             if c not in ALL_CAPABILITIES:

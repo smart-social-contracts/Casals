@@ -614,3 +614,47 @@ def test_only_a_stand_release_takes_not_before(ic, monkeypatch, method):
     reply = json.loads(drive(ic, reply) if hasattr(reply, "send") else reply)
     assert not reply["ok"] and "not_before is for stand releases only" in reply["error"], reply
     assert main._actions.d == {}
+
+
+def _top_commander_calls(monkeypatch, caller="top"):
+    config, commanders = Map(), Map()
+    config.insert("top_commander", "top")
+    monkeypatch.setattr(main, "_config", config)
+    monkeypatch.setattr(main, "_commanders", commanders)
+    monkeypatch.setattr(main, "_caller", lambda: caller)
+    monkeypatch.setattr(main, "ic", types.SimpleNamespace(time=lambda: 1, caller=lambda: caller,
+                                                          is_controller=lambda p: False))
+    return config, commanders
+
+
+def test_the_anonymous_principal_is_never_written_as_one_who_commands_or_reads_the_baton(monkeypatch):
+    config, commanders = _top_commander_calls(monkeypatch)
+    anon = "2vxsx-fae"
+    with pytest.raises(ValueError, match="anonymous principal cannot be the top commander"):
+        main.init_({"top_commander": types.SimpleNamespace(to_str=lambda: anon)})
+    replies = [
+        main.add_commander(json.dumps({"principal": anon, "capabilities": ["read_cycle_balance"]})),
+        main.set_commander_policy(json.dumps({"delegates": [{"principal": anon,
+                                                             "may_grant_capabilities": ["read_cycle_balance"]}]})),
+        main.set_commander_policy(json.dumps({"delegates": [{"principal": "delegate", "may_grant_to": [anon],
+                                                             "may_grant_capabilities": ["read_cycle_balance"]}]})),
+        main.set_config(json.dumps({"readers": ["aaaaa-aa", anon]})),
+    ]
+    for reply in replies:
+        assert not json.loads(reply)["ok"] and "anonymous principal" in json.loads(reply)["error"], reply
+    config.insert("commander_policy", json.dumps({"delegates": [{"principal": "delegate",
+                                                                 "may_grant_capabilities": ["read_cycle_balance"]}]}))
+    monkeypatch.setattr(main, "_caller", lambda: "delegate")
+    reply = json.loads(main.add_commander_via_policy(json.dumps({"principal": anon,
+                                                                 "capabilities": ["read_cycle_balance"]})))
+    assert not reply["ok"] and "anonymous principal" in reply["error"], reply
+    assert not commanders.contains_key(anon) and "readers" not in config.d and "commander_policy" in config.d
+
+
+def test_a_baton_that_holds_an_anonymous_commander_from_before_still_lists_and_removes_it(monkeypatch):
+    from models import encode_record, new_commander
+
+    config, commanders = _top_commander_calls(monkeypatch)
+    commanders.insert("2vxsx-fae", encode_record(new_commander("2vxsx-fae", ["read_cycle_balance"])))
+    assert "2vxsx-fae" in main.list_commanders()
+    assert json.loads(main.remove_commander("2vxsx-fae"))["ok"] and not commanders.contains_key("2vxsx-fae")

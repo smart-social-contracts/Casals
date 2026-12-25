@@ -4,6 +4,15 @@ import json
 
 from models import decode_record
 
+ANONYMOUS_PRINCIPAL = "2vxsx-fae"  # whoever signs nothing
+
+
+def refuse_anonymous(principal: str, as_what: str) -> None:
+    """The anonymous principal is never written as one who commands or reads the baton: anyone could act as it.
+    A row that holds it from before still loads, and the top commander can remove it."""
+    if str(principal or "").strip() == ANONYMOUS_PRINCIPAL:
+        raise ValueError(f"the anonymous principal cannot be {as_what}: anyone could act as it")
+
 
 class AuthError(Exception):
     pass
@@ -66,6 +75,7 @@ def parse_readers(value) -> list[str]:
     for p in readers:
         if len(p) > 63 or not all(c.isalnum() or c == "-" for c in p) or p != p.lower():
             raise ValueError(f"not a principal: {p!r}")
+        refuse_anonymous(p, "a reader")
     return readers
 
 

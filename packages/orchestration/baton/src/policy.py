@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from auth import AuthError
+from auth import ANONYMOUS_PRINCIPAL, AuthError
 from models import ALL_CAPABILITIES, encode_record, new_commander
 
 
@@ -23,6 +23,11 @@ def validate_policy(policy: dict[str, Any]) -> None:
     for d in delegates:
         if not d.get("principal"):
             raise AuthError("each delegate requires principal")
+        if str(d["principal"]).strip() == ANONYMOUS_PRINCIPAL:
+            raise AuthError("the anonymous principal cannot be a delegate: anyone could act as it")
+        allow_to = d.get("may_grant_to") or "*"
+        if ANONYMOUS_PRINCIPAL in (allow_to if isinstance(allow_to, list) else [allow_to]):
+            raise AuthError("a delegate may not grant to the anonymous principal: anyone could act as it")
         caps = d.get("may_grant_capabilities") or []
         if not caps:
             raise AuthError("each delegate requires may_grant_capabilities")
@@ -68,6 +73,8 @@ def apply_add_commander(
     commander that exists, nor the top commander: only the top commander does (add_commander)."""
     if not isinstance(capabilities, list) or not capabilities:
         raise AuthError("a commander added under the policy needs at least one capability")
+    if str(principal or "").strip() == ANONYMOUS_PRINCIPAL:
+        raise AuthError("the anonymous principal cannot be a commander: anyone could act as it")
     for c in capabilities:
         if c not in ALL_CAPABILITIES:
             raise AuthError(f"unknown capability: {c}")

@@ -435,7 +435,8 @@ class TestReaders:
     def test_readers_are_sorted_principals(self):
         from auth import parse_readers
 
-        assert parse_readers([" 2vxsx-fae ", "aaaaa-aa", "2vxsx-fae", ""]) == ["2vxsx-fae", "aaaaa-aa"]
+        r = "rrkah-fqaaa-aaaaa-aaaaq-cai"
+        assert parse_readers([f" {r} ", "aaaaa-aa", r, ""]) == ["aaaaa-aa", r]
         assert parse_readers([]) == []
 
     @pytest.mark.parametrize("bad", ["aaaaa-aa", [1], ["AAAAA-AA"], ["a a"], ["x" * 64], [f"p{i}" for i in range(17)]])
