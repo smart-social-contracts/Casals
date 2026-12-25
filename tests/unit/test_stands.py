@@ -2,7 +2,7 @@ import op
 import rounds
 from fake_chain import run_timers, run_watchdogs, state
 from kit import call, grant
-from model import Canister, Event, Grant, Section, Stand, orchestra, each
+from model import Canister, Event, Grant, Section, Stand, orchestra, each, resolve
 from test_canisters import catalog
 
 TEMPLATE = {
@@ -188,3 +188,16 @@ def test_a_spare_timer_does_nothing():
     rounds.running[("stand", "t0")] = state["now"]
     op.run(rounds.tick())
     assert rounds.queue == [("stand", "t1")] and rounds.armed == []
+
+
+def test_a_stand_role_is_a_canister_of_that_stand_only():
+    tenants()
+    grant("eve", "stand:d1", "canister.create")
+    assert call("canister_create", "eve", stand="d1", name="t1-backend", wasm="app@1")["ok"]  # before stand t1 exists
+    call("stand_create", section="Tenants", name="t1")
+    run_timers()
+    assert Stand["t1"].build_error.startswith("stand 't1': its template member 't1-backend' is already a canister of "
+                                              "stand 'd1'")
+    assert [c.name for c in Stand["t1"].canisters] == []
+    assert resolve("$stand.backend", Stand["t1"]) == "$stand.backend"  # another stand's row is not this stand's role
+    assert resolve("$stand.backend", Stand["d1"]) == "$stand.backend"  # nor is it d1's: d1-backend does not exist

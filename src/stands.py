@@ -23,6 +23,18 @@ def members(stand, wanted=None):
     return out
 
 
+def template_row(stand, spec):
+    """The row of ``stand``'s template member ``spec``: the one it has, or a new one. A canister of that name on
+    another stand is refused, not taken as this stand's."""
+    row = Canister[spec["name"]]
+    if row is None:
+        return member_row(stand, spec)
+    if row.stand is None or row.stand.name != stand.name:
+        raise ValueError(f"stand '{stand.name}': its template member '{spec['name']}' is already a canister of "
+                         f"stand '{row.stand.name if row.stand else '?'}'")
+    return row
+
+
 def member_row(stand, raw):
     spec = resolve({k: v for k, v in raw.items() if k not in ("controllers", "config")}, stand)
     c = Canister(name=spec["name"], wasm=spec["wasm"], kind=spec.get("kind", "backend"), public=spec.get("public", False),
@@ -52,7 +64,7 @@ def by_controller(stand):
 def build(name):
     stand = find(Stand, name)
     for spec in members(stand) if stand.section.template else []:
-        Canister[spec["name"]] or member_row(stand, spec)
+        template_row(stand, spec)
     for c in stand.canisters:
         if c.status == "created":
             installed = sum(m.status != "created" for m in stand.canisters)

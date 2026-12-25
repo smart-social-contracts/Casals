@@ -348,6 +348,8 @@ def lookup(token, stand, this):
         return this
     row = (Canister[token[10:]] if token.startswith("$canister:")
            else Canister[f"{stand.name}-{token[7:]}"] if stand and token.startswith("$stand.") else None)
+    if row and token.startswith("$stand.") and (row.stand is None or row.stand.name != stand.name):
+        row = None  # a canister of that name on another stand is not this stand's role: the token stays unresolved
     return row.canister_id if row and row.canister_id else token
 
 

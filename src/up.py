@@ -8,7 +8,7 @@ from op import op
 from orchestra import check_principals, monitor_setting, new_read_key
 from rounds import schedule, step
 from snapshots import check_keep
-from stands import build, build_failed, member_row, members
+from stands import build, build_failed, members, template_row
 
 SETTINGS = ("name", "description", "env", "network", "vars", "store_id", "frontend_id", "multisig_id",
             "reserve", "policy", "currency", "subnets", "monitor", "log_viewer", "snapshots_keep", "limits")
@@ -111,7 +111,7 @@ def unprovisioned():
     stand's canisters before it builds any stand."""
     for s in matching(Stand, "state", "pending"):
         for spec in members(s) if s.section.template else []:
-            Canister[spec["name"]] or member_row(s, spec)
+            template_row(s, spec)
         for c in s.canisters:
             if c.status == "created":
                 return c
