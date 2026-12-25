@@ -3,7 +3,7 @@ take one out: a Baton stays a Baton to every check, whatever row names it now. A
 calls, browses, starts, stops, snapshots or restores through the conductor only a stand's own canister that runs code
 the conductor knows."""
 
-from fake_chain import state
+from fake_chain import ANONYMOUS, state
 from kit import call, grant
 from model import (KEPT_FROM, Canister, Deployment, Event, Governor, Stand, _system, keep_governor, orchestra,
                    reindex_batch, reindex_pending)
@@ -142,3 +142,44 @@ def test_a_stand_release_moves_no_baton_whatever_row_names_it():
     assert {m["role"] for m in out["members"]} == {"backend", "frontend"}, out
     out = call("stand_release_preview", **{**RELEASE, "members": {"old": {"wasm": "app@2"}}})
     assert "no canister for role(s) old" in out["error"]
+
+
+def backfill():
+    _system("governors", 0)
+    _system("governors_from", 1)
+    for n in range(1, 200):
+        if reindex_batch():
+            return n
+    raise AssertionError("the backfill did not end")
+
+
+def kept_ids():
+    return {g.canister_id: g.kind for g in Governor.load_some(1, 200)}
+
+
+def test_the_backfill_reads_labels_only_from_events_whose_op_installs_them():
+    stand = Stand(name="own-stand")
+    unread = [{"canister_id": "victim-id", "wasm": BATON_WASM}]  # an argument an earlier conductor kept unread
+    Event(type="canister_start", canister_id="c2-id", payload={"canister": "c2", "wasm": BATON_WASM, "x": unread})
+    Event(type="canister_set", canister_id="c3-id", stand_id=stand._id, payload={"wasm_key": BATON_WASM, "x": unread})
+    Event(type="canister_create", canister_id="made-id", payload={"wasm": BATON_WASM, "x": unread})
+    Event(type="canister_upgrade", canister_id="moved-id", payload={"canister": "m", "wasm": "orchestration-multisig@1.9.0"})
+    Event(type="canister_upgrade_failed", canister_id="tried-id", payload={"wasm": BATON_WASM})
+    Event(type="orchestra_up", payload={"sections": [{"stands": [{"canisters": [
+        {"canister_id": "sheet-id", "wasm": BATON_WASM}]}]}], "wasm": BATON_WASM})
+    Event(type="upgraded", canister_id="u06-id", payload={"wasm_key": BATON_WASM, "v06": 7})  # 0.6's, carried over
+    Event(type="upgraded", canister_id="fake06-id", payload={"wasm_key": BATON_WASM})  # not carried: no 0.6 id
+    Event(type="plan_item_applied", payload={"v06": 8, "target": {"canister_id": "t06-id", "wasm_key": BATON_WASM}})
+    Event(type="canister_create", canister_id="c06-id", payload={"wasm": BATON_WASM, "v06": 9})  # no 0.6 type
+    backfill()
+    assert kept_ids() == {"made-id": "baton", "moved-id": "multisig", "sheet-id": "baton", "u06-id": "baton",
+                          "t06-id": "baton"}
+
+
+def test_only_a_canister_id_is_kept():
+    for who in ("user-ann", ANONYMOUS, "$canister:x", "", None, 5):
+        keep_governor(who, "baton")
+    assert kept_ids() == {}
+    keep_governor("b-id", "baton")
+    assert kept_ids() == {"b-id": "baton"}
+

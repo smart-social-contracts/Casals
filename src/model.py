@@ -1,5 +1,6 @@
 import json
 
+import chain
 from ic_python_db import Boolean, Database, Entity, Integer, ManyToOne, OneToMany, String
 
 
@@ -344,8 +345,9 @@ def governor_kind(label):
 
 
 def keep_governor(canister_id, kind, stand_id=""):
-    """Keep ``canister_id`` as a Baton's or a multisig's for good; the first kind kept stays."""
-    if canister_id and kind and "$" not in canister_id and Governor[canister_id] is None:
+    """Keep ``canister_id`` as a Baton's or a multisig's for good; the first kind kept stays. Only a canister id."""
+    if isinstance(canister_id, str) and canister_id and kind and "$" not in canister_id \
+            and chain.is_canister_id(canister_id) and Governor[canister_id] is None:
         Governor(canister_id=canister_id, kind=kind, stand_id=str(stand_id or ""))
 
 
@@ -479,12 +481,25 @@ def named_codes(value):
             yield from named_codes(v)
 
 
+# Events whose op installed the code their top-level label names on their own canister: this conductor's audit of
+# canister_create and canister_upgrade and its deployments' outcome (canister_upgrade), and 0.6's deployment events
+# (its audit.DEPLOYMENT_EVENT_KINDS), carried over with their 0.6 id (v06). An earlier conductor's audit kept every
+# argument an op was sent, read or not, so no other event's labels say what runs anywhere.
+DEPLOYED = frozenset({"canister_create", "canister_upgrade"})
+DEPLOYED_06 = frozenset({"canister_created", "upgraded", "reinstalled", "canister_reinstalled"})
+
+
 def kept_from_event(e):
+    """The Batons and multisigs ``e`` says the conductor installed or was told of: the top-level label of a DEPLOYED
+    (or carried DEPLOYED_06) event on its own canister, and the (canister id, label) pairs in the sheet of orchestra_up,
+    which only a controller sends, or in an event 0.6 wrote itself and the migration carried over."""
     payload = e.payload if isinstance(e.payload, dict) else {}
-    for label in (payload.get("wasm"), payload.get("wasm_key")):
-        keep_governor(e.canister_id, governor_kind(label), e.stand_id)
-    for cid, label in named_codes(payload):
-        keep_governor(cid, governor_kind(label))
+    carried = "v06" in payload
+    if e.type in (DEPLOYED_06 if carried else DEPLOYED):
+        keep_governor(e.canister_id, governor_kind(payload.get("wasm_key" if carried else "wasm")), e.stand_id)
+    if carried or e.type == "orchestra_up":
+        for cid, label in named_codes(payload):
+            keep_governor(cid, governor_kind(label))
 
 
 # The rows the backfill of Governor reads after an upgrade, in this order: what an earlier conductor knew of its
