@@ -6,6 +6,8 @@
 export interface ReleaseStepView {
   label: string;
   role: string;
+  /** the canister the step acts on: the Baton acts on this id, whatever the role says */
+  cid: string;
   state: 'done' | 'current' | 'pending' | 'failed';
   window: boolean;
 }
@@ -82,7 +84,7 @@ export function releaseMembers(action: { payload?: unknown }): ReleaseMemberView
     const wasm = asRecord(m.wasm);
     const bundle = asRecord(m.bundle);
     const parts: string[] = [];
-    if (wasm) parts.push(`wasm ${text(wasm.key) || `${text(wasm.namespace)}/${text(wasm.path)}`}`);
+    if (wasm) parts.push(`wasm ${text(wasm.namespace)}/${text(wasm.path)}`);
     if (bundle) {
       const files = Object.keys(asRecord(bundle.manifest) ?? {}).length;
       parts.push(`bundle ${text(bundle.namespace)}${files ? ` (${files} files)` : ''}`);
@@ -111,6 +113,7 @@ export function releaseSteps(action: { payload?: unknown; status?: string; relea
     return {
       label,
       role: step.cid ? roles.get(step.cid) ?? step.cid : '',
+      cid: step.cid ?? '',
       state: done ? 'done' : i === cursor ? (failed ? 'failed' : action.status === 'PENDING' ? 'pending' : 'current') : 'pending',
       window: WINDOW_OPS.has(op),
     };

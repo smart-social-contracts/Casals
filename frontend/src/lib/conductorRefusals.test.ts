@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { callRefusal, conductorRefusal, isStandsOwn, type RefusalContext } from './conductorRefusals.ts';
+import { listActionReasons, listActionState, type ListRow } from './orchestraList.ts';
+
+const ctx: RefusalContext = {
+  isController: false,
+  conductorId: 'rrkah-fqaaa-aaaaa-aaaaq-cai',
+  storeId: 'ryjl3-tyaaa-aaaaa-aaaba-cai',
+  frontendId: 'qoctq-giaaa-aaaaa-aaaea-cai',
+  multisigId: 'r7inp-6aaaa-aaaaa-aaabq-cai',
+};
+const row = (name: string, canister_id: string, wasm: string, extra: Record<string, unknown> = {}) =>
+  ({ name, canister_id, wasm, kind: 'backend' as const, ...extra });
+const baton = row('app-baton', 'rkp4c-7iaaa-aaaaa-aaaca-cai', 'orchestration-baton@2.0.0');
+const committee = row('governance', ctx.multisigId, '');
+const app = row('app-backend', 'rno2w-sqaaa-aaaaa-aaacq-cai', 'app@1');
+const adoptedBare = row('legacy', 'renrk-eyaaa-aaaaa-aaada-cai', '', { adopted: true });
+const frontend = { ...row('app-frontend', 'rdmx6-jaaaa-aaaaa-aaadq-cai', 'certified-assets@1'), kind: 'frontend' as const };
+
+describe('what the conductor refuses a caller who is not its controller', () => {
+  it('calls and browsing on a Baton, a multisig or one of its own canisters', () => {
+    for (const c of [baton, committee, row('store', ctx.storeId, ''), row('mgmt', 'aaaaa-aa', '')]) {
+      assert.match(conductorRefusal('call', c, ctx) ?? '', /only a controller of the conductor calls it through the conductor/);
+      assert.ok(conductorRefusal('browse', c, ctx));
+    }
+    assert.equal(conductorRefusal('call', app, ctx), null);
+    assert.equal(callRefusal('__shell__', app, { ...ctx, isController: true }), '__ methods cannot be called here');
+  });
+
+  it('start, stop, snapshot, restore and installing code on a Baton or a multisig', () => {
+    for (const act of ['start', 'stop', 'snapshot', 'restore'] as const) {
+      assert.match(conductorRefusal(act, baton, ctx) ?? '', new RegExp(`may ${act} it here; anyone else goes through its proposals`));
+    }
+    assert.match(conductorRefusal('deploy', committee, ctx) ?? '', /may install code on it here/);
+    assert.match(conductorRefusal('deploy', adoptedBare, ctx) ?? '', /is an adopted canister: only a controller of the conductor installs code on it/);
+    assert.equal(conductorRefusal('stop', app, ctx), null);
+  });
+
+  it('the conductor never acts on itself, for anyone', () => {
+    const self = row('casals-backend', ctx.conductorId, 'casals-backend@1');
+    assert.match(conductorRefusal('stop', self, { ...ctx, isController: true }) ?? '', /does not stop itself/);
+  });
+
+  it('content goes only onto a frontend that is its stand\'s own, or the page for an orchestra-wide deployer', () => {
+    assert.equal(conductorRefusal('bundle', frontend, ctx), null);
+    assert.match(conductorRefusal('bundle', app, { ...ctx, isController: true }) ?? '', /content goes onto a frontend/);
+    assert.match(conductorRefusal('bundle', { ...frontend, adopted: true }, ctx) ?? '', /is not its stand's own/);
+    assert.equal(conductorRefusal('bundle', { ...frontend, adopted: true, vouched: true }, ctx), null);
+    const page = { ...frontend, canister_id: ctx.frontendId };
+    assert.ok(conductorRefusal('bundle', page, ctx));
+    assert.equal(conductorRefusal('bundle', page, { ...ctx, deploysOrchestraWide: true }), null);
+    assert.equal(isStandsOwn(page, ctx), false);
+  });
+
+  it('a controller of the conductor is refused nothing but the conductor acting on itself and __ methods', () => {
+    const c = { ...ctx, isController: true };
+    for (const r of [baton, committee, adoptedBare]) {
+      for (const act of ['call', 'browse', 'start', 'stop', 'snapshot', 'restore', 'deploy'] as const) assert.equal(conductorRefusal(act, r, c), null);
+    }
+  });
+
+  it('a conductor that does not report adopted refuses only by wasm and id, as before', () => {
+    assert.equal(conductorRefusal('deploy', row('legacy', 'renrk-eyaaa-aaaaa-aaada-cai', ''), ctx), null);
+  });
+});
+
+describe('the toolbar', () => {
+  const listRow = (canister: ReturnType<typeof row>) => ({ key: canister.name, canister: { ...canister, status: 'running', snapshot: 'x', tags: [] }, core: false } as unknown as ListRow);
+  const actx = { isController: false, allows: () => true, refusal: (r: ListRow, act: Parameters<typeof conductorRefusal>[0]) => conductorRefusal(act, r.canister, ctx) };
+
+  it('disables what the conductor would refuse on a selected row, and gives its reason', () => {
+    const sel = [listRow(app), listRow(baton)];
+    const state = listActionState(sel, actx);
+    assert.equal(state.stop, false);
+    assert.equal(state.snapshot, false);
+    assert.match(listActionReasons(sel, actx).stop ?? '', /'app-baton' is a Baton or a multisig/);
+    assert.equal(listActionState([listRow(app)], actx).stop, true);
+  });
+});

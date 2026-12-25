@@ -123,7 +123,7 @@
         });
         input.addEventListener('keydown', (e) => { if (e.key === 'Enter') btn.click(); });
       } else {
-        source.innerHTML = 'backend: <code>' + BACKEND_ID + '</code>';
+        source.replaceChildren('backend: ', Object.assign(document.createElement('code'), { textContent: BACKEND_ID }));
         status.textContent = 'Loading agent…';
 
         import('https://esm.sh/@dfinity/agent@2.1.3').then(async ({ HttpAgent, Actor }) => {
@@ -160,11 +160,14 @@
           // ── Baton ─────────────────────────────────────────────────────────
           if (!baton) return;
           card.hidden = false;
-          $('baton-id').innerHTML = 'baton: <code>' + BATON_ID + '</code>';
+          $('baton-id').replaceChildren('baton: ', Object.assign(document.createElement('code'), { textContent: BATON_ID }));
 
           const statusOf = (a) => String(a.status || '').toLowerCase();
           const when = (ns) => { const n = Number(ns); return n ? new Date(n / 1e6).toLocaleString() : ''; };
-          const targetsOf = (a) => (a.payload?.targets || []).map((t) =>
+          const KINDS = { managed_upgrade: 'Upgrade', managed_asset_provision: 'Ship frontend bundle', stand_release: 'Stand release',
+            snapshot_restore: 'Restore from a snapshot', controller_grant: 'Change controllers' };
+          const kindOf = (a) => KINDS[a.action_type || 'managed_upgrade'] || String(a.action_type);
+          const targetsOf = (a) => (a.payload?.targets || []).map((t) => typeof t === 'string' ? t :
             `${short(t.canister_id)} → ${String(t.registry_path || '').split('/').pop() || short(t.wasm_hash)}`);
 
           function render(actions) {
@@ -177,11 +180,28 @@
               const li = document.createElement('li'); li.className = 'action';
               const top = document.createElement('div'); top.className = 'top';
               const left = document.createElement('div');
-              left.innerHTML = `<strong>${a.action_type === 'asset_provision' ? 'Ship frontend bundle' : 'Upgrade'}</strong> <span class="dim">· ${when(a.proposed_at)}</span>`;
+              // Text only: every value here comes from a proposal.
+              left.replaceChildren(
+                Object.assign(document.createElement('strong'), { textContent: kindOf(a) }),
+                ' ',
+                Object.assign(document.createElement('span'), { className: 'dim', textContent: `· ${when(a.proposed_at)}` }),
+              );
               const pill = document.createElement('span'); pill.className = 'pill ' + statusOf(a); pill.textContent = a.status || '?';
               top.append(left, pill);
               const details = document.createElement('div'); details.className = 'dim';
-              details.innerHTML = targetsOf(a).map((t) => `<code>${t}</code>`).join('<br>') || '<code>' + short(a.action_id) + '</code>';
+              const lines = targetsOf(a).length ? targetsOf(a) : [short(a.action_id)];
+              lines.forEach((t, i) => {
+                if (i) details.append(document.createElement('br'));
+                details.append(Object.assign(document.createElement('code'), { textContent: t }));
+              });
+              // Everything the Baton will execute, as it stores it: approve only after reading it, or open the action
+              // on the Casals proposal page, which shows each field.
+              const all = document.createElement('details');
+              all.append(
+                Object.assign(document.createElement('summary'), { textContent: 'Everything this action does (as stored)' }),
+                Object.assign(document.createElement('pre'), { textContent: JSON.stringify(a.payload ?? {}, null, 2), style: 'white-space:pre-wrap;word-break:break-all;max-height:20rem;overflow:auto' }),
+              );
+              details.append(all);
               const votes = document.createElement('div'); votes.className = 'dim';
               votes.textContent = `proposed by ${short(a.proposed_by)} · approvals: ${(a.approvals || []).length ? (a.approvals || []).map((p) => short(typeof p === 'string' ? p : p.principal)).join(', ') : 'none yet'}`;
               li.append(top, details, votes);

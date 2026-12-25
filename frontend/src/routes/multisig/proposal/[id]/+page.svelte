@@ -1,11 +1,12 @@
 <script lang="ts">
   import { page } from '$app/stores';
   import { get } from 'svelte/store';
-  import { candidUiUrl } from '$lib/api';
+  import { backendCanisterId, candidUiUrl, loadView, wasmList } from '$lib/api';
+  import { multisigActionView, type MultisigViewContext } from '$lib/multisigActionViews';
+  import ApprovalViewBlocks from '$lib/components/ApprovalViewBlocks.svelte';
   import { copyText } from '$lib/clipboard';
   import { identity, isAuthenticated, principal, loginInternetIdentity } from '$lib/auth';
   import {
-    actionSummary,
     multisigApprove,
     multisigGetProposal,
     multisigListEvents,
@@ -15,8 +16,6 @@
     type MultisigProposal,
   } from '$lib/multisigClient';
   import {
-    actionBlurb,
-    actionFields,
     actionKind,
     committeePagePath,
     eventsForProposal,
@@ -43,9 +42,20 @@
   const committeeQuery = $derived($page.url.searchParams.get('id') ?? '');
   const backHref = $derived(committeePagePath(committeeQuery));
   const isSigner = $derived($isAuthenticated && signers.includes($principal));
-  const fields = $derived(proposal ? actionFields(proposal.action) : []);
+  let viewCtx = $state<MultisigViewContext>({ conductorId: backendCanisterId() });
+  const approvalView = $derived(proposal ? multisigActionView(proposal.action, viewCtx) : null);
   const kind = $derived(proposal ? actionKind(proposal.action) : '');
-  const blurb = $derived(proposal ? actionBlurb(proposal.action) : '');
+  const blurb = $derived(approvalView?.blurb ?? '');
+  const summary = $derived(approvalView?.summary ?? '');
+
+  // What the page compares the action with: Casals' store, its canisters and its catalog. Optional: a signer without
+  // grants on Casals still sees every field, with the comparisons it could not make said as such.
+  $effect(() => {
+    void loadView().then((view) => {
+      viewCtx = { ...viewCtx, storeId: view.orchestra.store_id, canisters: view.orchestra.canisters };
+    }).catch(() => {});
+    void wasmList().then((wasms) => { viewCtx = { ...viewCtx, wasms }; }).catch(() => {});
+  });
   const trail = $derived(proposal ? eventsForProposal(events, proposal.id) : []);
   const approvals = $derived(proposal?.approvals ?? []);
   const waiting = $derived(signers.filter((s) => !approvals.includes(s)));
@@ -160,7 +170,7 @@
 </script>
 
 <svelte:head>
-  <title>{proposal ? `${actionSummary(proposal.action)} · Proposal` : 'Proposal'} · Casals</title>
+  <title>{proposal ? `${summary} · Proposal` : 'Proposal'} · Casals</title>
 </svelte:head>
 
 <div class="space-y-6 animate-fade-in max-w-3xl">
@@ -169,7 +179,7 @@
       <a href={backHref} class="text-xs text-primary-500 hover:text-primary-800">← Platform committee</a>
       {#if proposal}
         <div class="flex flex-wrap items-center gap-2">
-          <h1 class="text-2xl font-bold text-primary-900">{actionSummary(proposal.action)}</h1>
+          <h1 class="text-2xl font-bold text-primary-900">{summary}</h1>
           <span class="text-xs px-1.5 py-0.5 rounded {proposalStatusClass(proposal.status)}">{proposal.status}</span>
         </div>
         <p class="text-sm text-primary-500">
@@ -238,6 +248,8 @@
               <p class="text-xs text-primary-500">Threshold is met. Execution should already have run.</p>
             {:else if alreadyApproved}
               <p class="text-xs text-primary-500">You approved. {stillNeeded} more needed.</p>
+            {:else if approvalView?.warnings.length}
+              <p class="text-xs text-amber-800">{stillNeeded} more needed before this runs. Read the {approvalView.warnings.length} point{approvalView.warnings.length === 1 ? '' : 's'} flagged below before you approve.</p>
             {:else}
               <p class="text-xs text-primary-500">{stillNeeded} more needed before this runs.</p>
             {/if}
@@ -284,17 +296,9 @@
       </div>
     </section>
 
-    <section class="space-y-2">
-      <h2 class="text-xs font-semibold uppercase tracking-wide text-primary-400">Action</h2>
-      <dl class="rounded-lg border border-[var(--color-border-primary)] bg-white divide-y divide-[var(--color-border-primary)]">
-        {#each fields as field (field.label)}
-          <div class="px-4 py-3 grid gap-1 sm:grid-cols-[11rem_1fr] sm:gap-4">
-            <dt class="text-xs text-primary-500">{field.label}</dt>
-            <dd class="font-mono text-xs text-primary-800 break-all whitespace-pre-wrap">{field.value}</dd>
-          </div>
-        {/each}
-      </dl>
-    </section>
+    {#if approvalView}
+      <ApprovalViewBlocks view={approvalView} />
+    {/if}
 
     <section class="space-y-2">
       <h2 class="text-xs font-semibold uppercase tracking-wide text-primary-400">Approvals</h2>

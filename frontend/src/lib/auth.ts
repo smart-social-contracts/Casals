@@ -5,6 +5,7 @@ import { checkIsCanisterController } from './controllerAccess';
 import { checkCommanderAccess, holdsPermission } from './commanderAccess';
 import { grantClaim } from './api';
 import { toasts } from './stores/toast';
+import { browserTreeStorage, clearCachedTrees } from './treeCache';
 
 export const identity = writable<Identity | null>(null);
 export const isAuthenticated = writable(false);
@@ -88,6 +89,7 @@ async function _getAuthClient(): Promise<AuthClient> {
 }
 
 function _clearSession() {
+  clearCachedTrees(browserTreeStorage());
   identity.set(null);
   isAuthenticated.set(false);
   principal.set('');

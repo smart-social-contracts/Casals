@@ -10,6 +10,7 @@ import { idlFactory } from './conductor';
 import { icHost, isLocalHost } from './ic-host';
 import { governanceConsoleUrl } from './orchestrationNav';
 import { mergeSections, readAll } from './pages';
+import { parseJsonExact } from './jsonText';
 
 export { icHost } from './ic-host';
 
@@ -44,6 +45,10 @@ export interface CanisterRow {
   section: string;
   stand_built_at: number;
   build_error: string;
+  /** Registered by somebody rather than created by the conductor (absent from conductors before this field). */
+  adopted?: boolean;
+  /** An adopted canister a controller of the conductor vouched for: its stand's own again. */
+  vouched?: boolean;
 }
 
 export interface StandRow {
@@ -280,7 +285,7 @@ function _actor(update: boolean, as?: Identity): Promise<any> {
 }
 
 async function _call<T>(method: string, args: object = {}, update = true, as?: Identity): Promise<T> {
-  const reply = JSON.parse(await (await _actor(update, as))[method](JSON.stringify(args)));
+  const reply = parseJsonExact(await (await _actor(update, as))[method](JSON.stringify(args))) as { ok?: boolean; error?: string } | null;
   if (reply?.ok === false) throw new Error(reply.error || `${method} failed`);
   return reply as T;
 }

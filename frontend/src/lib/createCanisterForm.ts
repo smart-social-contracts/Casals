@@ -1,6 +1,7 @@
 import type { CanisterKind, OrchestraView, Wasm } from '$lib/api';
 import { resolveWasmType, wasmTypeTags } from './canisterTypes.ts';
 import { verCmp } from './artifacts.ts';
+import { isPrincipalText } from './candidText.ts';
 
 /** `canister_create` arguments. */
 export interface CreateCanisterPayload {
@@ -51,11 +52,37 @@ export function parseSignerLines(text: string): string[] {
   return text.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
 }
 
-/** Multisig canisters a new baton can name as its top commander. */
-export function multisigCommanderOptions(view: OrchestraView | null): { value: string; label: string }[] {
-  return (view?.orchestra.canisters ?? [])
-    .filter((c) => resolveWasmType(c) === 'multisig')
-    .map((c) => ({ value: `$canister:${c.name}`, label: `${c.name}${c.canister_id ? ` (${c.canister_id.slice(0, 5)}…)` : ''}` }));
+/** Principals that are never a top commander: anyone at all, and the IC's management canister. */
+const ANONYMOUS_PRINCIPAL = '2vxsx-fae';
+const MANAGEMENT_CANISTER = 'aaaaa-aa';
+
+export interface TopCommanderOption {
+  /** the principal the new baton names: a canister id, never a name to be looked up later */
+  value: string;
+  label: string;
+  /** offered as the default: only the orchestra's governance committee */
+  preselect: boolean;
+}
+
+/**
+ * Committee canisters a new baton in `stand` can name as its top commander: the orchestra's governance committee
+ * (orchestra.multisig_id) first, the only one offered as the default, then committees of that same stand, each by
+ * its full id. A committee of another stand is not offered.
+ */
+export function multisigCommanderOptions(view: OrchestraView | null, stand: string): TopCommanderOption[] {
+  const o = view?.orchestra;
+  if (!o) return [];
+  const governance = (o.multisig_id ?? '').trim();
+  const out: TopCommanderOption[] = [];
+  const gov = governance ? o.canisters.find((c) => c.canister_id === governance) : undefined;
+  if (governance) {
+    out.push({ value: governance, label: `${gov?.name ?? 'governance committee'} — the orchestra's governance committee (${governance})`, preselect: true });
+  }
+  for (const c of o.canisters) {
+    if (c.stand !== stand || !c.canister_id || c.canister_id === governance || resolveWasmType(c) !== 'multisig') continue;
+    out.push({ value: c.canister_id, label: `${c.name} — committee of stand ${c.stand} (${c.canister_id})`, preselect: false });
+  }
+  return out;
 }
 
 export function buildCreateCanisterPayload(
@@ -84,6 +111,11 @@ export function buildCreateCanisterPayload(
     payload.config = [{ method: 'configure', arg: `(vec { ${vec} } : vec principal, ${threshold} : nat, ${expiry} : nat)` }];
   }
   const top = (values.top_commander === '__custom__' ? values.top_commander_custom : values.top_commander)?.trim();
-  if (type === 'baton' && top) payload.install_arg = `(record { top_commander = principal "${top}" })`;
+  if (type === 'baton' && top) {
+    if (!isPrincipalText(top)) throw new Error(`The top commander must be a principal (a canister id or a user's principal), not ${JSON.stringify(top)}`);
+    if (top === ANONYMOUS_PRINCIPAL) throw new Error('The top commander cannot be the anonymous principal: anybody could then command the baton.');
+    if (top === MANAGEMENT_CANISTER) throw new Error('The top commander cannot be the management canister (aaaaa-aa): it is no one who could command the baton.');
+    payload.install_arg = `(record { top_commander = principal "${top}" })`;
+  }
   return payload;
 }

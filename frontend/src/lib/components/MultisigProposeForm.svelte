@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { controllersToMergeAgainst, parsePrincipalLines } from '$lib/controllerMerge';
   import type { Identity } from '@dfinity/agent';
   import { backendCanisterId, loadView, orchestraGet, wasmList, type OrchestraView as Tree, type Wasm } from '$lib/api';
   import { bundleHash as hashBundle } from '$lib/bundle';
@@ -183,22 +184,19 @@
     return [];
   });
 
+  // What the form shows as the canister's controllers: the list read from the IC, else Casals' record while that read
+  // runs (marked as such), else what the proposer pasted. A proposal is merged only against a live or pasted list.
   const currentControllers = $derived.by(() => {
-    if (cachedControllers.length) return cachedControllers;
     if (liveControllers.length) return liveControllers;
-    return knownControllersText
-      .split(/[\n,]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    if (cachedControllers.length) return cachedControllers;
+    return parsePrincipalLines(knownControllersText);
   });
 
   const showKnownControllersInput = $derived(
     (actionType === 'AddCanisterControllers' ||
       actionType === 'RemoveCanisterControllers') &&
       (controllersError ||
-        (!controllersLoading &&
-          !cachedControllers.length &&
-          !liveControllers.length)),
+        (!controllersLoading && !liveControllers.length)),
   );
 
   const submitDisabled = $derived(
@@ -234,11 +232,6 @@
 
   async function loadLiveControllers() {
     if (!isControllerAction || !targetCanister) {
-      clearControllerFetchState();
-      return;
-    }
-
-    if (cachedControllers.length) {
       clearControllerFetchState();
       return;
     }
@@ -367,17 +360,17 @@
     return new Error(message);
   }
 
+  /** The canister's controllers read from the IC now, else the pasted list; never Casals' cached record. */
   async function resolveControllersForSubmit(id: Identity) {
-    let controllers = currentControllers;
-    if (!controllers.length) {
-      const list = await resolveCanisterControllers(targetCanister, id);
-      liveControllers = list;
-      controllers = list;
-      if (list.length) {
-        patchTreeControllers(targetCanister, list);
-      }
+    let live: string[] | null = null;
+    try {
+      live = await resolveCanisterControllers(targetCanister, id);
+      liveControllers = live;
+      if (live.length) patchTreeControllers(targetCanister, live);
+    } catch {
+      live = null;
     }
-    return controllers;
+    return controllersToMergeAgainst(live, knownControllersText);
   }
 
   function resetFields() {
@@ -624,6 +617,11 @@
 
       {#if isControllerAction}
         <p class="label">Current controllers</p>
+        {#if liveControllers.length}
+          <p class="text-xs text-[var(--color-text-secondary)]">Read from the Internet Computer just now.</p>
+        {:else if cachedControllers.length}
+          <p class="text-xs text-amber-800">Casals' record, which can be out of date. The proposal is built from the list read from the Internet Computer when you send it.</p>
+        {/if}
         {#if controllersLoading}
           <p class="text-xs text-[var(--color-text-secondary)]">Loading current controllers…</p>
         {/if}
@@ -649,7 +647,7 @@
             bind:value={knownControllersText}
           ></textarea>
           <p class="text-xs text-[var(--color-text-secondary)]">
-            Paste the existing controller principals so Add/Remove can merge. Or use Set controllers.
+            The live list could not be read. Paste the canister's controllers as they are now, so Add/Remove can merge; or use Set controllers.
           </p>
         {/if}
 
