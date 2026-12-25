@@ -51,7 +51,14 @@ from basilisk import (
 )
 from basilisk.canisters.management import management_canister
 
+from config import ACTION_RECORD_MAX, LABEL_MAX, RECORD_HEADROOM
 from models import (
+    PHASE_DETAIL_MAX,
+    cut_text,
+    encode_record,
+    kept_problems,
+    proposal_text,
+    record_bytes,
     STATUS_FINALIZING,
     STATUS_MAINTENANCE,
     STATUS_PRE_FLIGHT,
@@ -65,7 +72,7 @@ from models import (
     append_phase_log,
     phase_entry,
 )
-from assets import AssetCanisterService
+from assets import AssetCanisterService, pinned_content_type
 from registry import AssetStoreService, ListArgs, list_registry_files_gen, store_canister_id, store_key
 from smoke import run_smoke_test_gen, validate_smoke_test
 from snapshots import parse_snapshots_keep, prune_snapshots_gen, snapshots_keep
@@ -327,6 +334,7 @@ def validate_release_payload(payload: dict[str, Any], managed: set) -> list[str]
     release = payload.get("release")
     if not isinstance(release, dict) or not str(release.get("label") or "").strip():
         raise ValueError("release.label is required")
+    proposal_text(release.get("label"), "release.label", LABEL_MAX, required=True)
     members = payload.get("members")
     if not isinstance(members, list) or not members:
         raise ValueError("members must be a non-empty list")
@@ -362,9 +370,9 @@ def validate_release_payload(payload: dict[str, Any], managed: set) -> list[str]
         for p in maint.get("copy_paths") or []:
             if not str(p).startswith("/"):
                 raise ValueError("maintenance.copy_paths must start with /")
-    nb = payload.get("not_before")
-    if nb is not None and int(nb) < 0:
-        raise ValueError("not_before must be a timestamp in nanoseconds")
+    from pipeline import validate_not_before
+
+    validate_not_before(payload)
     if payload.get("snapshots_keep") is not None:
         parse_snapshots_keep(payload["snapshots_keep"])
     validate_payload_bake_window(payload)
@@ -644,7 +652,8 @@ def _bundle_paths_gen(config, member: dict) -> Async[list[dict]]:
         if listed[p]["sha256"] != sha:
             raise ValueError(f"{bundle['namespace']}/{p} changed since the proposal")
     return [
-        {"path": p, "content_type": listed[p]["content_type"] or "application/octet-stream", "sha256": manifest[p]}
+        {"path": p, "content_type": pinned_content_type(bundle.get("content_types"), p, listed[p]["content_type"]),
+         "sha256": manifest[p]}
         for p in sorted(manifest)
     ]
 
@@ -672,6 +681,27 @@ def _create_op(key: str, content_type: str, bundle: dict) -> dict:
         "enable_aliasing": p.get("enable_aliasing"),
         "allow_raw_access": p.get("allow_raw_access"),
     }}
+
+
+STAGED_TYPE_BYTES = 64  # a content type as long as the longest common ones, for the estimate below
+
+
+def staged_bundle_bytes(payload: dict) -> int:
+    """About the most bytes one member's bundle adds to the action's record while it is staged: per file its path,
+    content type and hash, and the three batch operations that write it (see _stage_bundle_gen)."""
+    most = 0
+    for m in payload.get("members") or []:
+        bundle = m.get("bundle") or {}
+        total = 0
+        for path, sha in (bundle.get("manifest") or {}).items():
+            key, ctype = _asset_key(path), "x" * STAGED_TYPE_BYTES
+            entry = {"path": path, "content_type": ctype, "sha256": sha}
+            ops = [{"DeleteAsset": {"key": key}}, _create_op(key, ctype, bundle),
+                   {"SetAssetContent": {"key": key, "content_encoding": "identity", "chunk_ids": [10**6, 10**6],
+                                        "sha256": sha}}]
+            total += len(encode_record(entry).encode()) + len(encode_record(ops).encode()) + 4
+        most = max(most, total)
+    return most
 
 
 def _stage_bundle_gen(config, record, rel, step) -> Async[bool]:
@@ -708,6 +738,12 @@ def _stage_bundle_gen(config, record, rel, step) -> Async[bool]:
             if state["index"] == 0:
                 got = _unwrap((yield store.get({"key": key, "accept_encodings": ["identity"]})))
                 state["total"] = int(_field(got, "total_length", 0) or 0)
+                # The bytes read now are the approved ones only if the store still holds the file the manifest names:
+                # its later chunks are asked for by that hash.
+                held = _hex(_field(got, "sha256"))
+                if held != entry["sha256"]:
+                    raise ValueError(f"store file {key} changed since the proposal: it has sha256 "
+                                     f"{held[:12] or 'none'}…, the release pins {entry['sha256'][:12]}…")
             else:
                 got = _unwrap((yield store.get_chunk({
                     "key": key, "content_encoding": "identity", "index": state["index"],
@@ -1098,9 +1134,12 @@ def release_step_gen(config, record: dict) -> Async[str]:
     try:
         out = STEPS[step["op"]](config, record, rel, step)
         finished = (yield from out) if hasattr(out, "send") else out
+        size = record_bytes(record)
+        if size > ACTION_RECORD_MAX - RECORD_HEADROOM:  # the next save must fit, and so must a rollback's
+            raise ValueError(f"the action's record grew to {size} bytes, more than it may hold while the release runs")
     except Exception as exc:
         where = f"{step['op']}{' ' + step['cid'] if step.get('cid') else ''}"
-        record["release_error"] = f"{where}: {exc}"
+        record["release_error"] = cut_text(f"{where}: {exc}", 2 * PHASE_DETAIL_MAX)
         _log(record, STAGE_OF[step["op"]], record["release_error"], "failed")
         rel["step_state"] = None
         if isinstance(exc, PreflightError):
@@ -1112,7 +1151,7 @@ def release_step_gen(config, record: dict) -> Async[str]:
             rel["outcome"] = "needs_attention"
         else:
             problems = yield from rollback_gen(record)
-            rel["problems"] = problems
+            rel["problems"] = kept_problems(problems)
             rel["outcome"] = "needs_attention" if problems else "rolled_back"
         return "failed"
     if not finished:

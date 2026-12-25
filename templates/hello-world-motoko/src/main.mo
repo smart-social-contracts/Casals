@@ -1,7 +1,9 @@
+import Char "mo:core/Char";
 import Debug "mo:core/Debug";
 import Error "mo:core/Error";
 import Iter "mo:core/Iter";
 import Map "mo:core/Map";
+import Nat32 "mo:core/Nat32";
 import Text "mo:core/Text";
 
 /// Hello-world canister — Motoko.
@@ -60,10 +62,24 @@ persistent actor {
     out;
   };
 
+  /// ``t`` as a JSON string: a quote or backslash escaped, a control character as \u00XX, so each stored
+  /// key and value stays one string in ``get_canister_config_json`` whatever it holds.
+  func jsonText(t : Text) : Text {
+    let hex = Text.toArray("0123456789abcdef");
+    var out = "\"";
+    for (c in t.chars()) {
+      let n = Nat32.toNat(Char.toNat32(c));
+      if (c == '\"') { out #= "\\\"" } else if (c == '\\') { out #= "\\\\" } else if (n < 0x20) {
+        out #= "\\u00" # Text.fromChar(hex[n / 16]) # Text.fromChar(hex[n % 16]);
+      } else { out #= Text.fromChar(c) };
+    };
+    out # "\"";
+  };
+
   func configJson() : Text {
     var fields : [Text] = [];
     for ((k, v) in Map.entries(config)) {
-      fields := Iter.toArray(Iter.concat(fields.vals(), ["\"" # k # "\":\"" # v # "\""].vals()));
+      fields := Iter.toArray(Iter.concat(fields.vals(), [jsonText(k) # ":" # jsonText(v)].vals()));
     };
     "{" # Text.join(fields.vals(), ",") # "}";
   };

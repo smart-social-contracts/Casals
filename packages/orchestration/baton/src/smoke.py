@@ -4,12 +4,21 @@ from basilisk import Async, Principal, ic
 
 
 def validate_smoke_test(smoke) -> None:
+    """Refuse a smoke test the Baton must not run. The Baton calls it as the canister's controller, so it never calls
+    a method whose name begins with ``__``: those are the canister's own, not its application's (Basilisk's
+    ``__shell__`` among them). Checked when the action is proposed, and again before the call, also for an action
+    stored before this check."""
     if smoke is None:
         return
     if not isinstance(smoke, dict):
         raise ValueError("smoke_test must be an object")
-    if not (smoke.get("method") or "").strip():
+    method = smoke.get("method")
+    if method is not None and not isinstance(method, str):
+        raise ValueError("smoke_test.method must be text")
+    if not (method or "").strip():
         raise ValueError("smoke_test.method is required when smoke_test is set")
+    if method.strip().startswith("__"):
+        raise ValueError("smoke_test.method may not begin with '__': a smoke test calls an application method")
 
 
 def check_smoke_response(

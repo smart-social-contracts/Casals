@@ -6,8 +6,10 @@ from typing import Any, Callable
 from basilisk import Async, CallResult, Principal, Service, ic, service_query, text
 from basilisk.canisters.management import management_canister
 
-from config import DEFAULT_INSTALL_CYCLES_BUFFER
+from config import (DEFAULT_INSTALL_CYCLES_BUFFER, MAX_BAKE_WINDOW_SECONDS, MAX_NOT_BEFORE_AHEAD_SECONDS,
+                    REGISTRY_PATH_MAX)
 from models import (
+    proposal_text,
     ACTION_TYPE_CONTROLLER_GRANT,
     STATUS_APPROVED,
     STATUS_NEEDS_ATTENTION,
@@ -64,12 +66,16 @@ def validate_payload_targets(payload: dict[str, Any], affected: list[str]) -> No
             raise ValueError("each target requires registry_namespace")
         if not (target.get("registry_path") or "").strip():
             raise ValueError("each target requires registry_path")
+        proposal_text(target.get("registry_path"), "registry_path", REGISTRY_PATH_MAX, required=True)
+        proposal_text(target.get("registry_namespace"), "registry_namespace", REGISTRY_PATH_MAX, required=True)
         smoke = target.get("smoke_test")
         if smoke is not None:
             validate_smoke_test(smoke)
+        upgrade_arg(target)
     if payload.get("snapshots_keep") is not None:
         parse_snapshots_keep(payload["snapshots_keep"])
     validate_payload_bake_window(payload)
+    refuse_not_before(payload, "a managed upgrade")
     validate_payload_approval_policy(payload)
 
 
@@ -83,6 +89,25 @@ def validate_payload_bake_window(payload: dict[str, Any]) -> None:
         raise ValueError("bake_window_seconds must be a non-negative integer") from exc
     if secs < 0:
         raise ValueError("bake_window_seconds must be non-negative")
+    if secs > MAX_BAKE_WINDOW_SECONDS:
+        raise ValueError(f"bake_window_seconds is at most {MAX_BAKE_WINDOW_SECONDS} (30 days)")
+
+
+def refuse_not_before(payload: dict[str, Any], kind: str) -> None:
+    """Only a stand release waits for ``not_before``; any other action starts once approved, so it takes none."""
+    if payload.get("not_before") is not None:
+        raise ValueError(f"not_before is for stand releases only: {kind} starts once it is approved")
+
+
+def validate_not_before(payload: dict[str, Any], now_ns: int | None = None) -> None:
+    """``not_before``: a time in nanoseconds, at most a year ahead, or none."""
+    raw = payload.get("not_before")
+    if raw is None:
+        return
+    if type(raw) is not int or raw < 0:
+        raise ValueError("not_before must be a timestamp in nanoseconds")
+    if raw > (_now() if now_ns is None else now_ns) + MAX_NOT_BEFORE_AHEAD_SECONDS * 1_000_000_000:
+        raise ValueError("not_before is at most a year ahead")
 
 
 def validate_payload_approval_policy(payload: dict[str, Any]) -> None:
@@ -103,7 +128,7 @@ def action_bake_window_seconds(record: dict[str, Any], config_default: int) -> i
     secs = int(raw)
     if secs < 0:
         raise ValueError("bake_window_seconds must be non-negative")
-    return secs
+    return min(secs, MAX_BAKE_WINDOW_SECONDS)  # an action stored before the bound waits no longer than it
 
 
 def _now() -> int:
@@ -252,7 +277,12 @@ def phase_pre_flight_gen(
         cid = target["canister_id"]
         expected_pre = (target.get("expected_module_hash") or "").lower()
         st_res = yield management_canister.canister_status({"canister_id": _principal(cid)})
-        st = _unwrap(st_res)
+        try:
+            st = _unwrap(st_res)
+        except RuntimeError as exc:  # nothing was changed yet: the action ends here instead of staying open
+            detail = f"status of {cid} not readable: {exc}"
+            append_phase_log(record, phase_entry("PRE_FLIGHT", _now(), "failed", detail))
+            return False, detail
         module_hash = _hex_blob(st.get("module_hash") if isinstance(st, dict) else getattr(st, "module_hash", None))
         if expected_pre and module_hash != expected_pre.lower():
             detail = f"module_hash drift on {cid}: expected {expected_pre}, got {module_hash}"
@@ -354,6 +384,16 @@ def _encode_install_code_upgrade(canister_id: str, wasm: bytes, arg: bytes, memo
     return ic.candid_encode(candid)
 
 
+def upgrade_arg(target: dict[str, Any]) -> bytes:
+    """The install argument of ``target``: its ``upgrade_args_hex``, an even number of hex digits, or none."""
+    text = target.get("upgrade_args_hex")
+    if text is None or text == "":
+        return b""
+    if not isinstance(text, str) or len(text) % 2 or any(ch not in "0123456789abcdefABCDEF" for ch in text):
+        raise ValueError("upgrade_args_hex must be text of an even number of hex digits, and nothing else")
+    return bytes.fromhex(text)
+
+
 def phase_upgrade_step_gen(
     record: dict[str, Any],
     config_store=None,
@@ -378,11 +418,12 @@ def phase_upgrade_step_gen(
         ))
     if idx == 0 and not record.get("upgrade_load"):
         append_phase_log(record, phase_entry("UPGRADE", _now(), "ok", "enter"))
-    arg = bytes.fromhex(target.get("upgrade_args_hex") or "")
     memory_keep = target.get("upgrade_memory_keep", True)
     if isinstance(memory_keep, str):
         memory_keep = memory_keep.lower() not in ("0", "false", "no")
     try:
+        # Inside the try: an argument an action stored before it was checked fails this step, which is rolled back.
+        arg = upgrade_arg(target)
         phase, new_state = yield from registry_install_step_gen(
             config_store,
             cid,

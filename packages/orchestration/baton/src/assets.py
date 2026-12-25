@@ -124,13 +124,29 @@ def manifest_from_listing(namespace: str, files: list) -> dict:
     return manifest
 
 
+def content_types_from_listing(manifest: dict, files: list) -> dict:
+    """{path: content type} for each file of ``manifest`` the store lists now, as it lists it."""
+    listed = {(f.get("path") or "").strip(): (f.get("content_type") or "").strip() for f in files}
+    return {p: listed[p] or "application/octet-stream" for p in manifest if p in listed}
+
+
+def pinned_content_type(pinned: dict | None, path: str, listed: str) -> str:
+    """The type a file is served with: the one pinned when the proposal was filed; an action filed before types
+    were pinned (or a file the store did not hold then) takes the store's current one."""
+    if isinstance(pinned, dict) and pinned.get(path):
+        return str(pinned[path])
+    return listed or "application/octet-stream"
+
+
 def pin_manifests_gen(config_store, payload: dict[str, Any]) -> Async[None]:
-    """Give each target without a ``manifest`` the store's current file hashes."""
+    """Give each target without a ``manifest`` the store's current file hashes, and every target the content
+    types the store lists for its files now: both are what approvers approve."""
     for target in payload.get("targets") or []:
+        namespace = (target.get("bundle_namespace") or "").strip()
+        files = yield from list_registry_files_gen(config_store, namespace)
         if target.get("manifest") is None:
-            namespace = (target.get("bundle_namespace") or "").strip()
-            files = yield from list_registry_files_gen(config_store, namespace)
             target["manifest"] = manifest_from_listing(namespace, files)
+        target["content_types"] = content_types_from_listing(target["manifest"], files)
 
 
 def _provision_state(record: dict[str, Any]) -> dict[str, Any]:
@@ -191,7 +207,7 @@ def asset_provision_step_gen(
         state["paths"] = [
             {
                 "path": path,
-                "content_type": types[path] or "application/octet-stream",
+                "content_type": pinned_content_type(target.get("content_types"), path, types[path]),
                 "sha256": str(manifest[path]).lower(),
             }
             for path in sorted(manifest)

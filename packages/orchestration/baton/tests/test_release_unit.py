@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import os
 import re
 import sys
@@ -322,6 +323,19 @@ class TestValidation:
         with pytest.raises(ValueError, match="maintenance"):
             validate_release_payload(payload(maintenance=None), {BE, FE, BE2})
 
+    @pytest.mark.parametrize("label,match", [("r" * 201, "at most 200"), ("r" + " " * 1000, "no spaces")])
+    def test_a_release_label_is_bounded_text(self, label, match):
+        p = payload()
+        p["release"]["label"] = label
+        with pytest.raises(ValueError, match=match):
+            validate_release_payload(p, {BE, FE, BE2})
+
+    def test_a_member_smoke_test_on_a_double_underscore_method_is_refused(self):
+        p = payload()
+        p["members"][0]["checks"] = {"smoke_test": {"method": "__shell__", "arg": "print(1)"}}
+        with pytest.raises(ValueError, match="may not begin with '__'"):
+            validate_release_payload(p, {BE, FE, BE2})
+
     def test_release_must_change_something(self):
         p = payload()
         p["members"][0].pop("wasm")
@@ -458,6 +472,22 @@ class TestFailures:
         assert record["release_state"]["outcome"] == "rejected"
         assert not any(op in ("stop", "install", "snapshot") for op, _ in world.calls)
 
+    def test_a_bundle_file_changed_after_the_listing_is_not_staged(self, world):
+        record = record_for(payload())
+        for _ in range(200):  # up to the step that reads the frontend's files: the listing matched the manifest
+            assert _drive(release_step_gen({}, record)) == "more", record.get("release_error")
+            if (record["release_state"].get("step_state") or {}).get("phase") == "chunks":
+                break
+        else:
+            raise AssertionError("the bundle never reached its chunks")
+        world.store["/rel/frontend/index.html"] = b"<html>not what was approved</html>"
+        assert run(record) == "failed"
+        assert "changed since the proposal" in record["release_error"]
+        assert record["release_state"]["outcome"] == "abandoned"
+        assert all(b"not what was approved" not in c for b in world.cans[FE].batches.values()
+                   for c in b["chunks"].values())
+        assert world.cans[FE].assets.get("/index.html") != H(b"<html>not what was approved</html>")
+
     def test_staging_failure_cleans_up(self, world):
         world.store["/rel/frontend/app.js"] = b"tampered"
         record = record_for(payload())
@@ -465,6 +495,19 @@ class TestFailures:
         assert record["release_state"]["outcome"] == "abandoned"
         assert "changed since the proposal" in record["release_error"]
         assert world.cans[FE].batches == {} and world.cans[BE].chunks == {}
+        assert world.cans[BE].module == H(OLD_BE)
+
+    def test_a_stored_smoke_test_on_a_double_underscore_method_makes_no_call_and_rolls_back(self, world, monkeypatch):
+        import smoke
+
+        smoke_calls = []
+        monkeypatch.setattr(smoke.ic, "call_raw", lambda *a: smoke_calls.append(a), raising=False)
+        p = payload()  # as an action stored before the check: it is not validated again when it is filed
+        p["members"][0]["checks"] = {"smoke_test": {"method": "__shell__", "arg": "print(1)"}}
+        record = record_for(p)
+        assert run(record) == "failed"
+        assert smoke_calls == [] and "may not begin with '__'" in record["release_error"]
+        assert record["release_state"]["outcome"] == "rolled_back", record["release_state"].get("problems")
         assert world.cans[BE].module == H(OLD_BE)
 
     @pytest.mark.parametrize("op,cid", [
@@ -525,3 +568,117 @@ class TestMaintenanceView:
         p["maintenance"]["message"] = 'say "hi" \\ bye'
         text = maintenance_init_candid(p, [], 0)
         assert 'message = "say \\"hi\\" \\\\ bye"' in text
+
+
+class _Map:
+    def __init__(self):
+        self.d = {}
+
+    def get(self, k):
+        return self.d.get(k)
+
+    def insert(self, k, v):
+        self.d[k] = v
+
+    def remove(self, k):
+        self.d.pop(k, None)
+
+    def contains_key(self, k):
+        return k in self.d
+
+    def items(self):
+        return sorted(self.d.items())
+
+    def range(self, start, end=None, limit=1000):
+        return [(k, v) for k, v in sorted(self.d.items()) if k >= start and (end is None or k < end)][:limit]
+
+
+def test_an_abort_stands_when_a_step_that_was_still_waiting_answers_after_it(world, monkeypatch):
+    import types
+
+    import main
+    from models import ACTION_TYPE_RELEASE, STATUS_APPROVED, STATUS_ROLLED_BACK, decode_record
+
+    now = [1_700_000_000 * 10**9]
+    monkeypatch.setattr(main, "ic", types.SimpleNamespace(time=lambda: now[0]))
+    for name in ("_actions", "_order", "_open", "_config", "_summary", "_snapshot_origins"):
+        monkeypatch.setattr(main, name, _Map())
+    monkeypatch.setattr(main, "_inflight", {})
+    monkeypatch.setattr(main, "_arm_resume_timer", lambda action_id, delay_secs=0: None)
+    monkeypatch.setattr(main, "require_capability", lambda *a, **k: None)
+    monkeypatch.setattr(main, "_caller", lambda: "operator")
+    record = {**record_for(payload()), "action_type": ACTION_TYPE_RELEASE, "status": STATUS_APPROVED,
+              "proposed_at": now[0]}
+    main._save_action(record)
+    rel = lambda: decode_record(main._actions.get("a1"))["release_state"]  # noqa: E731
+    for _ in range(200):  # into the window: a member is stopped or changed
+        if rel().get("stopped") or rel().get("touched"):
+            break
+        _drive(main._execute_action_gen("a1"))
+    late = None
+    for _ in range(200):  # a step that waits on a call
+        late = main._execute_action_gen("a1")
+        try:
+            waiting = next(late)
+            break
+        except StopIteration:
+            late = None
+    assert late is not None
+    now[0] += main.INFLIGHT_TTL_NS + 1
+    assert json.loads(_drive(main.abort_action("a1")))["status"] == STATUS_ROLLED_BACK
+    try:
+        while True:
+            waiting = late.send(waiting)
+    except StopIteration as done:
+        assert not json.loads(done.value)["ok"]
+    assert decode_record(main._actions.get("a1"))["status"] == STATUS_ROLLED_BACK
+
+
+def test_a_release_step_after_which_the_record_could_not_be_saved_fails_and_rolls_back(world, monkeypatch):
+    from models import encode_record
+
+    record = record_for(payload())
+    for _ in range(500):  # into the window
+        if record["release_state"].get("stopped") or record["release_state"].get("touched"):
+            break
+        assert _drive(release_step_gen({}, record)) in ("more", "wait")
+    room = 500_000 - 50_000 - len(encode_record(record).encode())  # the slot less what a rollback needs
+    record["release_state"]["padding"] = "p" * (room + 10)  # as if the progress of a step had grown past it
+    assert _drive(release_step_gen({}, record)) == "failed"
+    assert "more than it may hold" in record["release_error"]
+    assert record["release_state"]["outcome"] == "rolled_back"
+    assert world.cans[BE].module == H(OLD_BE) and world.cans[BE].status == "running"
+
+
+def test_a_bundle_file_takes_the_content_type_pinned_when_the_release_was_filed(world):
+    member = payload()["members"][1]
+    member["bundle"]["content_types"] = {"index.html": "text/html"}  # the store lists text/plain now
+    paths = {p["path"]: p["content_type"] for p in _drive(release._bundle_paths_gen({}, member))}
+    assert paths == {"index.html": "text/html", "app.js": "text/plain"}  # app.js was pinned by none: as listed
+
+
+def test_the_types_pinned_are_those_the_store_lists_for_the_manifest_files():
+    from assets import content_types_from_listing
+
+    listing = [{"path": "a.js", "content_type": "text/javascript"}, {"path": "b.bin", "content_type": ""},
+               {"path": "other.js", "content_type": "text/javascript"}]
+    assert content_types_from_listing({"a.js": "x", "b.bin": "y", "gone.css": "z"}, listing) == {
+        "a.js": "text/javascript", "b.bin": "application/octet-stream"}
+
+
+def test_a_release_error_quoting_a_long_reply_takes_a_bounded_part_of_the_record(world):
+    record = record_for(payload())
+    world.fail.add(("install", BE))
+    world.fail_msg = "\U0001F600" * 10_000
+    orig = world.check
+
+    def check(op, cid):
+        try:
+            orig(op, cid)
+        except RuntimeError:
+            raise RuntimeError(world.fail_msg) from None
+
+    world.check = check
+    assert run(record) == "failed"
+    assert len(json.dumps(record["release_error"])) - 2 <= 1000
+    assert all(len(json.dumps(p)) - 2 <= 500 for p in record["release_state"].get("problems") or [])
