@@ -711,6 +711,12 @@ def _stage_bundle_gen(config, record, rel, step) -> Async[bool]:
             if state["index"] == 0:
                 got = _unwrap((yield store.get({"key": key, "accept_encodings": ["identity"]})))
                 state["total"] = int(_field(got, "total_length", 0) or 0)
+                # The bytes read now are the approved ones only if the store still holds the file the manifest names:
+                # its later chunks are asked for by that hash.
+                held = _hex(_field(got, "sha256"))
+                if held != entry["sha256"]:
+                    raise ValueError(f"store file {key} changed since the proposal: it has sha256 "
+                                     f"{held[:12] or 'none'}…, the release pins {entry['sha256'][:12]}…")
             else:
                 got = _unwrap((yield store.get_chunk({
                     "key": key, "content_encoding": "identity", "index": state["index"],

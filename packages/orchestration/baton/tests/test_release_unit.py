@@ -471,6 +471,22 @@ class TestFailures:
         assert record["release_state"]["outcome"] == "rejected"
         assert not any(op in ("stop", "install", "snapshot") for op, _ in world.calls)
 
+    def test_a_bundle_file_changed_after_the_listing_is_not_staged(self, world):
+        record = record_for(payload())
+        for _ in range(200):  # up to the step that reads the frontend's files: the listing matched the manifest
+            assert _drive(release_step_gen({}, record)) == "more", record.get("release_error")
+            if (record["release_state"].get("step_state") or {}).get("phase") == "chunks":
+                break
+        else:
+            raise AssertionError("the bundle never reached its chunks")
+        world.store["/rel/frontend/index.html"] = b"<html>not what was approved</html>"
+        assert run(record) == "failed"
+        assert "changed since the proposal" in record["release_error"]
+        assert record["release_state"]["outcome"] == "abandoned"
+        assert all(b"not what was approved" not in c for b in world.cans[FE].batches.values()
+                   for c in b["chunks"].values())
+        assert world.cans[FE].assets.get("/index.html") != H(b"<html>not what was approved</html>")
+
     def test_staging_failure_cleans_up(self, world):
         world.store["/rel/frontend/app.js"] = b"tampered"
         record = record_for(payload())
