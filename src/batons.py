@@ -2,8 +2,9 @@ import base64
 import json
 
 import chain
-from auth import find, reader_scopes, readable
+from auth import Unauthorized, find, reader_scopes, readable
 from content import bundle_hash, wanted
+from grants import held_calls
 from model import Canister, Stand, Wasm, first, matching, orchestra, page_of, resolve
 from op import op
 
@@ -201,6 +202,26 @@ def release_bundle(c, ns, spec):
                             for k, v in sorted(want.items()) if "text" in v]}
 
 
+def release_checks(principal, c, checks):
+    """A member's checks as the Baton will run them. Its smoke test is a call the Baton makes as the member's controller:
+    never to a method whose name begins with `__`, and, unless a controller of the conductor files the release, only to a
+    method the caller may call on that canister itself (the grants of call_canister)."""
+    if not isinstance(checks, dict):
+        raise ValueError(f"{c.name}: checks is an object")
+    smoke = checks.get("smoke_test")
+    if smoke is None:
+        return checks
+    method = smoke.get("method") if isinstance(smoke, dict) else None
+    if not isinstance(method, str) or not method.strip():
+        raise ValueError(f"{c.name}: smoke_test names a method")
+    if method.strip().startswith("__"):
+        raise Unauthorized(f"{c.name}: a smoke test calls no method whose name begins with __")
+    if not chain.is_controller(principal) and \
+            {"canister_id": c.canister_id, "method": method} not in held_calls(principal, f"stand:{c.stand.name}"):
+        raise Unauthorized(f"{c.name}: the smoke test calls {method}, and you hold no grant to call it on {c.name}")
+    return checks
+
+
 def wasm_ref(w):
     namespace, path = w.path.strip("/").split("/", 1)
     return {"key": w.key, "namespace": namespace, "path": path, "module_hash": w.sha256, "memory_keep": w.memory_keep == "true"}
@@ -220,7 +241,7 @@ def baton_propose_release(principal, args):
         if ns:
             m["bundle"] = yield from release_bundle(c, ns, spec)
         if spec.get("checks"):
-            m["checks"] = spec["checks"]
+            m["checks"] = release_checks(principal, c, spec["checks"])
         out.append(m)
     payload = {"release": {k: release[k] for k in ("label", "product", "version", "manifest_sha256") if release.get(k)},
                "members": out, "snapshots_keep": orchestra().snapshots_keep}

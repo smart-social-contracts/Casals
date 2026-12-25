@@ -71,7 +71,7 @@ def test_a_role_tag_overrides_the_name():
 
 def test_propose_sends_the_whole_stand_to_the_baton():
     seen = stand()
-    grant("ann", "stand:d1", "canister.deploy")
+    grant("ann", "stand:d1", "canister.deploy", calls=[{"canister_id": "be-id", "method": "ping"}])
     out = call("baton_propose_release", "ann", **RELEASE)
     assert out["action_id"] == "9" and out["members"] == ["backend", "frontend"], out
     p = seen[0]
@@ -210,3 +210,23 @@ def test_settle_records_what_the_stand_runs():
     assert fe.content == "rel/v2" and fe.applied_props() == {"/index.html": {"headers": {"x-frame-options": "DENY"}}}
     assert Stand["d1"].release == "app@2"
     assert "already runs" in call("stand_release_preview", **RELEASE)["error"]
+
+
+def smoke(method, arg="()"):
+    return {**RELEASE, "members": {"backend": {"wasm": "app@2", "checks": {"smoke_test": {"method": method, "arg": arg}}}}}
+
+
+def test_a_smoke_test_calls_only_what_its_caller_may_call_and_never_a_double_underscore_method():
+    seen = stand()
+    grant("ann", "stand:d1", "canister.deploy")
+    out = call("baton_propose_release", "ann", **smoke("__shell__", "print(1)"))
+    assert "a smoke test calls no method whose name begins with __" in out["error"]
+    assert "calls no method whose name begins with __" in call("baton_propose_release", **smoke(" __shell__"))["error"]
+    out = call("baton_propose_release", "ann", **smoke("set_owner", '("mallory")'))
+    assert "the smoke test calls set_owner, and you hold no grant to call it on d1-backend" in out["error"]
+    assert "names a method" in call("baton_propose_release", "ann", **smoke(""))["error"]
+    assert not seen  # nothing reached the Baton
+    grant("ann", "stand:d1", "canister.deploy", calls=[{"canister_id": "be-id", "method": "status"}])
+    assert call("baton_propose_release", "ann", **smoke("status"))["ok"]
+    assert call("baton_propose_release", **smoke("set_owner", '("ops")'))["ok"]  # a controller of the conductor may
+    assert [p["members"][0]["checks"]["smoke_test"]["method"] for p in seen] == ["status", "set_owner"]
