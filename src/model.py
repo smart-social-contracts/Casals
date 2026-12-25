@@ -298,6 +298,14 @@ def orchestra():
 
 
 GOVERNANCE = ("orchestration-baton@", "orchestration-multisig@")  # the labels of a Baton's and a multisig's code
+KINDS = ("backend", "frontend")  # what a canister or a wasm is
+
+
+def check_kind(kind):
+    """``kind`` when it is one of KINDS: a kind is shown, and printed into commands, as it is stored."""
+    if kind not in KINDS:
+        raise ValueError(f"kind is {' or '.join(KINDS)}, not {clip(wire(kind), 80)}")
+    return kind
 
 
 def governor_kind(label):

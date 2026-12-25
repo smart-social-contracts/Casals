@@ -33,7 +33,7 @@ from casals_cli import __version__
 from casals_cli import bundle as _bundle
 from casals_cli.registry import LOCAL_ROOTS_ENV, RELEASE_RE, _http_get, release_asset_url, resolve_source, sha256_hex
 from casals_cli.sheetv2 import CONDUCTOR_NAMES, WASM_NAMESPACE, registry_path, store_key, validate, wasm_ref
-from casals_cli.util import emit_error, load_json_file
+from casals_cli.util import emit_error, load_json_file, shown
 from casals_cli.ic import query_all
 
 SCHEMA = 1
@@ -50,7 +50,7 @@ TERMINAL = {"COMPLETE", "ROLLED_BACK", "NEEDS_ATTENTION", "ABORTED", "FAILED_STA
 
 
 def _progress(msg: str) -> None:
-    print(msg, file=sys.stderr, flush=True)
+    print(shown(msg, lines=True), file=sys.stderr, flush=True)
 
 
 def _ok(res) -> bool:

@@ -1,7 +1,7 @@
 import chain
 import store
 from auth import find, holds
-from model import Wasm, fitted, orchestra, page_of, size
+from model import Wasm, check_kind, fitted, orchestra, page_of, size
 from op import op
 
 UPLOAD_SECS = 3600
@@ -24,6 +24,8 @@ def wasm_list(principal, args):
 
 @op("wasm.authorize")
 def wasm_authorize(principal, args):
+    if "kind" in args:
+        check_kind(args["kind"])
     existed = Wasm[args["key"]] is not None
     w = Wasm[args["key"]] or Wasm(key=args["key"])
     for key in FIELDS:

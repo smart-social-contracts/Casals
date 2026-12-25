@@ -24,13 +24,13 @@ from casals_cli.sheetv2 import CONDUCTOR_NAMES, WASM_NAMESPACE, iter_canisters, 
 from casals_cli.bindings import load_bindings, resolve_new_access_codes, resolve_orchestra_refs
 from casals_cli.multisig import propose
 from casals_cli.registry import ensure_registry_uploads
-from casals_cli.util import emit_error, load_json_file
+from casals_cli.util import command_line, emit_error, load_json_file, shown
 from casals_cli.wasm_store import ensure_commit
 from casals_cli.ic import query_all
 
 
 def _progress(msg: str) -> None:
-    print(msg, file=sys.stderr, flush=True)
+    print(shown(msg, lines=True), file=sys.stderr, flush=True)
 
 
 def _ok(res: Any) -> bool:
@@ -131,9 +131,10 @@ def unvouched(view: dict, env: str, backend_id: str) -> list[dict]:
     rows = []
     for c in sorted(view.get("canisters") or [], key=lambda c: (c.get("stand", ""), c["name"])):
         if c.get("adopted") and not c.get("vouched") and c.get("canister_id") not in infra:
-            rows.append({"canister": c["name"], "result": "not vouched",
-                         "detail": f"gets no top-ups until a controller registers it again: casals -e {env} --conductor "
-                                   f"{backend_id} register {c['stand']} {c['name']} {c['canister_id']} {c.get('kind') or 'backend'}"})
+            again = command_line("casals", "-e", env, "--conductor", backend_id, "register", c.get("stand", ""), c["name"],
+                                 c["canister_id"], c.get("kind") or "backend")
+            rows.append({"canister": shown(c["name"]), "result": "not vouched",
+                         "detail": f"gets no top-ups until a controller registers it again: {again}"})
     return rows
 
 
@@ -340,6 +341,6 @@ def cmd_upgrade(ic, args, project_root: str) -> None:
     else:
         for r in result["rows"]:
             what = r.get("wasm") or r.get("content") or ""
-            print(f"{r['result']:9} {what:40} {r['canister']:30} {r.get('detail') or ''}")
+            print(f"{shown(r['result']):9} {shown(what):40} {shown(r['canister']):30} {shown(r.get('detail') or '')}")
     if not result["ok"]:
         emit_error(result.get("error") or "upgrade failed", rows=result["rows"])

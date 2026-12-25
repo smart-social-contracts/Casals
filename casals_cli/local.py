@@ -6,14 +6,14 @@ import re
 import sys
 
 from casals_cli.replica import icp_project_args, start
-from casals_cli.util import run_icp_cmd
+from casals_cli.util import run_icp_cmd, shown
 
 LOCAL_IDENTITY = "local-dev"
 LOCAL_MINT_TC = 500
 
 
 def _progress(msg: str) -> None:
-    print(msg, file=sys.stderr, flush=True)
+    print(shown(msg, lines=True), file=sys.stderr, flush=True)
 
 
 def _icp(argv: list[str], *, timeout: int = 120) -> tuple[int, str]:

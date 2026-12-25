@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 
-from casals_cli.util import load_json_file
+from casals_cli.util import command_line, load_json_file
 
 CATALOG_FILE = "casals.json"
 
@@ -60,5 +60,5 @@ def resolve_sheet(spec: str, *, cwd: str | None = None) -> tuple[str, dict]:
     named = doc.get("name") or CATALOG_FILE
     raise RuntimeError(
         f"{CATALOG_FILE} is a single sheet named {named!r}. "
-        f"Run `casals up {named}`."
+        f"Run `{command_line('casals', 'up', named)}`."
     )

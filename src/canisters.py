@@ -7,8 +7,8 @@ import store
 from auth import Unauthorized, find, holds, orchestra_wide, reader_scopes, readable
 from content import check_hash, check_page
 import sweeper
-from model import (GOVERNANCE, Canister, Event, Stand, Wasm, check_name, clip, each, first, governor_kind, keep_governor,
-                   keep_row, kept_governor, loads, orchestra, rename, resolve)
+from model import (GOVERNANCE, Canister, Event, Stand, Wasm, check_kind, check_name, clip, each, first, governor_kind,
+                   keep_governor, keep_row, kept_governor, loads, orchestra, rename, resolve)
 from op import op
 
 CREATE_CYCLES = 2_000_000_000_000  # the default deposit; a policy's "create" overrides it (create_deposit)
@@ -400,6 +400,7 @@ def canister_register(principal, args):
     only when a controller of the conductor adopts it; a controller who registers a row already adopted vouches for it."""
     cid = args["canister_id"]
     chain.canonical(cid, "canister_id")  # so that one canister has one text to be found by
+    kind = check_kind(args.get("kind", "backend"))
     if cid in never_own():
         raise ValueError(f"{cid} is a system canister or one of the conductor's own, and no stand holds it")
     if not chain.is_canister_id(cid):
@@ -417,7 +418,7 @@ def canister_register(principal, args):
     if not controller:
         stand = find(Stand, args["stand"])
         limits.check_holding(stand, len(stand.canisters) + 1)
-    c = new_canister(args, canister_id=cid, kind=args.get("kind", "backend"), adopted=True, vouched=controller,
+    c = new_canister(args, canister_id=cid, kind=kind, adopted=True, vouched=controller,
                      status="ready")
     return {"canister_id": c.canister_id}
 
