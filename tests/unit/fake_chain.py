@@ -63,6 +63,11 @@ def subnet(value):
     return ids.subnet(value, canonical)
 
 
+def is_canister_id(text):
+    """The test world's ids are canister ids, but for a user principal (``user-…``) and the anonymous principal."""
+    return text != ANONYMOUS and not text.startswith("user-")
+
+
 def is_controller(principal):
     return principal in state["controllers"]
 

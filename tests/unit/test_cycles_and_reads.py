@@ -283,3 +283,55 @@ def test_call_canister_and_browse():
     assert "__ methods" in call("call_canister", canister="c1", method="__shell__")["error"]
     assert call("canister_browse", "ann", canister="c1")["result"] == {"tables": []}
     assert list(each(Event))[-1].type == "canister_browse"
+
+
+def test_only_a_stands_own_rows_make_their_canisters_insiders_and_only_canisters_are_registered():
+    funded()
+    grant("ann", "stand:d1", "canister.create")
+    for cid in ("2vxsx-fae", "user-ann"):
+        out = call("canister_register", "ann", stand="d1", name="me", canister_id=cid)
+        assert "is not a canister id" in out["error"], cid
+    assert call("canister_register", "ann", stand="d1", name="theirs", canister_id="t-id")["ok"]
+    assert "no resolvable" in call("orchestra_resolve", "t-id", name="api")["error"]  # registered, not vouched
+    assert call("canister_register", stand="d1", name="theirs", canister_id="t-id")["vouched"]
+    assert call("orchestra_resolve", "t-id", name="api")["canister_id"] == Canister["api"].canister_id
+
+
+def test_a_refresh_reads_what_its_caller_reads_and_converts_icp_for_the_whole_orchestra_only():
+    funded()
+    call("canister_create", stand="d2", name="other", wasm="app@1")
+    grant("ann", "stand:d1", "canister.lifecycle")
+    state["calls"].clear()
+    state["now"] += 120
+    assert call("cycles_refresh", "ann")["converted"] == 0
+    asked = {c[1] for c in state["calls"] if c[0] == "status"}
+    assert asked == {Canister["api"].canister_id}  # not d2's canister
+    state["calls"].clear()
+    call("cycles_refresh", "ann")  # again within the minute: no reads
+    assert not [c for c in state["calls"] if c[0] == "status"]
+    call("cycles_refresh")  # a controller: every canister
+    assert {c[1] for c in state["calls"] if c[0] == "status"} >= {Canister["api"].canister_id, Canister["other"].canister_id}
+
+
+def test_a_policy_kept_in_another_shape_counts_for_nothing():
+    funded()
+    Stand["d1"].policy = ["min"]  # written by a conductor before policies were checked
+    Canister["api"].policy = {"min": "5"}
+    assert call("cycles_get")["ok"]
+    assert "a policy is an object" in call("orchestra_set", policy={"min": -1})["error"]
+
+
+def test_a_top_up_writes_nothing_to_a_row_deleted_during_it(monkeypatch):
+    import fake_chain
+
+    funded()
+    grant("ann", "stand:d1", "cycles.top_up", "canister.delete")
+    real = fake_chain.deposit
+
+    def deposit(cid, cycles):
+        Canister["api"].delete()  # canister_delete while the deposit is in flight
+        return (yield from real(cid, cycles))
+
+    monkeypatch.setattr(fake_chain, "deposit", deposit)
+    assert call("cycles_top_up", "ann", canister="api", amount=10**11)["ok"]
+    assert Canister["api"] is None

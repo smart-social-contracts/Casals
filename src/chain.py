@@ -98,6 +98,7 @@ def ok(res):
 
 
 canonical, subnet = ids.canonical, ids.subnet  # the checks every op makes on the ids a caller gives
+is_canister_id = ids.is_canister_id
 
 
 def pid(text):

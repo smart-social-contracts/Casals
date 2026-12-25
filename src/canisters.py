@@ -335,6 +335,9 @@ def canister_register(principal, args):
     chain.canonical(cid, "canister_id")  # so that one canister has one text to be found by
     if cid in never_own():
         raise ValueError(f"{cid} is a system canister or one of the conductor's own, and no stand holds it")
+    if not chain.is_canister_id(cid):
+        raise ValueError(f"{cid} is not a canister id (a user's principal, or the anonymous one): only a canister is "
+                         "registered")
     controller = chain.is_controller(principal)
     known = first(Canister, "canister_id", cid)
     if known and known.adopted and controller:

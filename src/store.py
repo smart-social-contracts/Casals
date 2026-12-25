@@ -117,7 +117,7 @@ def read(store_id, key):
     return b"".join(pieces)
 
 
-MAX_LISTED = 100_000  # keys a listing follows: a canister that answers full pages without end is not followed
+MAX_LISTED = 20_000  # keys a listing follows: a canister that answers full pages without end is not followed
 
 
 def files(canister_id, prefix=""):

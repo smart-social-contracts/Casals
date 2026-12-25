@@ -127,8 +127,12 @@ def orchestra_events(principal, args):
 
 
 def insider(principal):
+    """Whoever resolves the orchestra's canisters that are not public: a controller, the monitor, a grant on the whole
+    orchestra, or a canister of the orchestra's own (one the conductor created, or a controller adopted), not one
+    somebody registered."""
+    row = first(Canister, "canister_id", principal)
     return (chain.is_controller(principal) or is_monitor(principal) or any(g.scope == "orchestra" for g in grants(principal))
-            or first(Canister, "canister_id", principal) is not None)
+            or (row is not None and (not row.adopted or row.vouched)))
 
 
 @step("index", lambda name, error: Event(type="reindex_failed", payload={"error": error[:1000]}, ts=chain.now()),
@@ -193,6 +197,8 @@ def orchestra_set(principal, args):
         raise Unauthorized("only a controller of the conductor sets limits")
     if "limits" in args:
         limits.clean(args["limits"], whole_orchestra=True)
+    if "policy" in args:
+        limits.clean_policy(args["policy"])
     if "snapshots_keep" in args:
         check_keep(args["snapshots_keep"])
     check_principals(args)

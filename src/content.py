@@ -171,6 +171,8 @@ def check_deploy_target(c, principal):
     for a controller of the conductor."""
     from canisters import own  # here: canisters imports this module
 
+    if c.kind != "frontend":
+        raise ValueError(f"'{c.name}' is a {c.kind}: content goes onto a frontend")
     if chain.is_controller(principal) or own(c):
         return
     if c.canister_id and c.canister_id == orchestra().frontend_id and holds(principal, "canister.deploy", "orchestra"):
@@ -186,8 +188,12 @@ def content_deploy(principal, args):
     if deploys.get(c.name, {}).get("status") == "running":
         raise ValueError(f"a content deploy of '{c.name}' is already running")
     pin = check_hash(args.get("bundle_sha256", ""))
-    locks.hold(c)
     namespace = args.get("namespace", c.content)
+    if not isinstance(namespace, str) or not isinstance(pin, str):
+        raise ValueError("namespace and bundle_sha256 are text")
+    if not c.canister_id:
+        raise ValueError(f"'{c.name}' has no canister yet")
+    locks.hold(c)  # nothing between this and the try below can raise
     bundles.pop((c.name, namespace), None)
     before = c.content, c.content_sha256
     # A deploy pins what it ships anew: the bundle_sha256 it names, else what its first round finds.

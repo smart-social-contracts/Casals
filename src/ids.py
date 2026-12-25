@@ -53,6 +53,16 @@ def raw_of(text):
     return raw
 
 
+def is_canister_id(text):
+    """Whether ``text`` names a canister: an opaque id, whose bytes end in 0x01. A user's principal (self-authenticating,
+    0x02), the anonymous principal (0x04) and the management canister (no bytes) are not."""
+    try:
+        raw = raw_of(text)
+    except ValueError:
+        return False
+    return len(raw) > 0 and raw[-1] == 0x01
+
+
 def canonical(text, what="principal"):
     """``text`` if it is a principal in its one canonical text, else a ValueError that says which text it should be."""
     raw = None

@@ -116,3 +116,8 @@ def check_delegation(principal, scope, target, perms):
     current = Grant[f"{scope}|{target}"]
     if not covers(have, perms) or (current and not covers(have, current.permissions)):
         raise Unauthorized("a grant cannot exceed your own")
+    if current and current.calls and "*" not in have:  # nor change or remove calls the delegate could not give
+        above = chain_of(scope)
+        mine = [c for g in grants(principal) if g.scope in above for c in g.calls]
+        if any(c not in mine for c in current.calls):
+            raise Unauthorized("a grant cannot exceed your own: it holds calls you do not")

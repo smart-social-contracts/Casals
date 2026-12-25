@@ -16,8 +16,8 @@ def is_treasury(c):
 def policy(c):
     if is_treasury(c):
         return {"min": 0, "topup": 0}
-    rungs = [c.policy, c.stand.policy, c.stand.section.policy, orchestra().policy]
-    return {k: next((r[k] for r in rungs if r.get(k)), 0) for k in ("min", "topup")}
+    rungs = [r for r in (c.policy, c.stand.policy, c.stand.section.policy, orchestra().policy) if isinstance(r, dict)]
+    return {k: next((r[k] for r in rungs if isinstance(r.get(k), int) and r.get(k)), 0) for k in ("min", "topup")}
 
 
 def treasury():
@@ -79,18 +79,37 @@ def cycles_get(principal, args):
             "next": {"canisters": nxt}}
 
 
+REFRESH_SECS = 60  # how often a reader of part of the orchestra makes the conductor read balances again
+refreshed = {}  # principal → when its last refresh read balances (kept in memory: an upgrade starts it again)
+
+
 @op("reader")
 def cycles_refresh(principal, args):
-    converted = yield from chain.convert_icp()
-    for c in each(Canister):
-        if c.canister_id == chain.self_id():
-            c.cycles = chain.balance()
-        elif c.canister_id:
+    """Read the balances again: of every canister for a reader of the whole orchestra or the monitor, who also has the
+    treasury's ICP converted; of the canisters the caller reads for anyone else, at most once a minute each."""
+    scopes = reader_scopes(principal)
+    whole = scopes is None
+    if not whole:
+        if 0 <= chain.now() - refreshed.get(principal, -REFRESH_SECS) < REFRESH_SECS:
+            return {**cycles_get(principal, args), "converted": 0}
+        if len(refreshed) > 2000:
+            refreshed.clear()
+        refreshed[principal] = chain.now()
+    converted = (yield from chain.convert_icp()) if whole else 0
+    ids = [(c._id, c.canister_id) for c in each(Canister) if c.canister_id and readable(scopes, f"stand:{c.stand.name}")]
+    for rid, cid in ids:
+        if cid == chain.self_id():
+            cycles = chain.balance()
+        else:
             try:
-                c.cycles = (yield from chain.status(c.canister_id))["cycles"]
+                cycles = (yield from chain.status(cid))["cycles"]
             except Exception:  # an adopted canister the conductor does not control
-                pass
-    orchestra().balances_at = chain.now()
+                continue
+        c = Canister.load(rid)  # after the await: a row deleted meanwhile is not written again
+        if c is not None and c.canister_id == cid:
+            c.cycles = cycles
+    if whole:
+        orchestra().balances_at = chain.now()
     return {**cycles_get(principal, args), "converted": converted}
 
 
@@ -117,10 +136,15 @@ def cycles_top_up(principal, args):
     else:  # the stand's own canisters: the treasury does not refill what somebody else registered there
         targets = [c for c in find(Stand, args["stand"]).canisters if not is_treasury(c) and refillable(c, principal)]
     amounts = []
-    for c in targets:
+    for i, c in enumerate(targets):
         p = policy(c)
         if is_monitor(principal):
-            c.cycles = (yield from chain.status(c.canister_id))["cycles"]
+            cycles = (yield from chain.status(c.canister_id))["cycles"]
+            c = targets[i] = Canister.load(c._id)  # after the await: the row as it is now, or None if it went
+            if c is None:
+                amounts.append(0)
+                continue
+            c.cycles = cycles
             amounts.append(p["topup"] if c.cycles < p["min"] else 0)
         else:
             amounts.append(int(args.get("amount", p["topup"])))
@@ -128,14 +152,24 @@ def cycles_top_up(principal, args):
             for c, amount in zip(targets, amounts)]
     out = []
     for c, amount, use in zip(targets, amounts, uses):
+        if c is None:
+            continue
         if amount > 0:
+            c = Canister.load(c._id)  # the previous target's await may have outlived this row
+            if c is None:
+                continue
             # Counted before the await, so that two top-ups in flight cannot both pass the limit.
             c.topups = limits.counted(c.topups, use)
             try:
                 yield from spend(c.canister_id, amount)
             except Exception:
-                c.topups = limits.counted(c.topups, -use)
+                c = Canister.load(c._id)
+                if c is not None:
+                    c.topups = limits.counted(c.topups, -use)
                 raise
+            c = Canister.load(c._id)
+            if c is None:
+                continue
             c.cycles += amount
         out.append({"canister": c.name, "topped_up": amount})
     return {"topped_up": out, "treasury": treasury()}

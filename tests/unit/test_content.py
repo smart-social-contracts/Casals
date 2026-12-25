@@ -240,3 +240,18 @@ def test_content_goes_onto_a_stands_own_frontend_and_the_page_for_the_whole_orch
     assert "is not its stand's own" in call("content_deploy", "ann", canister="web", namespace="web/v1")["error"]
     grant("ops", "orchestra", "canister.deploy")
     assert call("content_deploy", "ops", canister="web", namespace="web/v1")["ok"]
+
+
+def test_content_goes_onto_a_frontend_and_odd_arguments_leave_no_lock():
+    import locks
+
+    frontend(2)
+    created_backend = call("canister_create", stand="d1", name="be", wasm="app@1", controllers=["conductor"])
+    assert created_backend["ok"]
+    Canister["be"].kind = "backend"
+    assert "'be' is a backend: content goes onto a frontend" in call("content_deploy", canister="be",
+                                                                     namespace="web/v1")["error"]
+    for bad in (["web/v1"], {"a": 1}):
+        assert "namespace and bundle_sha256 are text" in call("content_deploy", canister="web", namespace=bad)["error"]
+    assert locks.upgrading == {}
+    assert call("content_deploy", canister="web", namespace="web/v1")["ok"]

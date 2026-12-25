@@ -169,3 +169,9 @@ def test_the_sheet_names_canonical_ids():
     doc["sections"][1]["subnet"] = "type:a b"
     assert "letters and digits" in call("orchestra_up", **doc)["error"]
     assert Section["App"] is None
+
+
+def test_a_canister_id_is_an_opaque_id():
+    assert ids.is_canister_id("ryjl3-tyaaa-aaaaa-aaaba-cai") and ids.is_canister_id("lcbqk-5qaaa-aaaai-ravda-cai")
+    for text in ("aaaaa-aa", "2vxsx-fae", "x5a7t-3syrx-klefo-c6ohm-gw4qj-lnkre-xv4fo-lxzw3-mpvz2-j4wr2-vae", "not a principal"):
+        assert not ids.is_canister_id(text), text

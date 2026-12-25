@@ -1,7 +1,7 @@
 from fake_chain import ANONYMOUS
 from grants import checksum
 from kit import call, grant, world
-from model import Event, each
+from model import Event, Grant, each
 
 
 def test_controller_sets_and_lists_a_grant():
@@ -97,3 +97,15 @@ def test_a_code_that_has_been_public_opens_nothing_off_a_local_network():
     assert Grant[f"section:s1|{public}"] and not Grant["section:s1|bob"] and Grant["section:s1|ann"]
     orchestra().network = "local"
     assert call("grant_claim", "bob", code="casals")["claimed"] == ["section:s1"]
+
+
+def test_a_delegate_does_not_change_or_remove_call_grants_it_cannot_give():
+    world()
+    grant("lead", "section:s1", "grant.assign", "canister.call")
+    grant("ann", "stand:d1", "canister.call", calls=[{"canister_id": "c1-id", "method": "admin"}])
+    out = call("grant_set", "lead", scope="stand:d1", principal="ann", permissions=["canister.call"])
+    assert "it holds calls you do not" in out["error"]
+    assert "it holds calls you do not" in call("grant_remove", "lead", scope="stand:d1", principal="ann")["error"]
+    assert Grant["stand:d1|ann"].calls == [{"canister_id": "c1-id", "method": "admin"}]
+    grant("lead", "section:s1", "grant.assign", "canister.call", calls=[{"canister_id": "c1-id", "method": "admin"}])
+    assert call("grant_remove", "lead", scope="stand:d1", principal="ann")["ok"]  # calls it holds itself
