@@ -107,6 +107,20 @@ def parse_icp_output(output: str):
     return text
 
 
+INGRESS_REFUSED = "Canister rejected the message"
+
+
+def refused(canister: str, method: str, arg=None, identity=None, *, error: str):
+    """Whether ``identity`` is refused ``method`` in one of exactly two ways: the Baton turns the call away at ingress
+    (inspect_message, for whoever its methods do not answer; icp-cli sends even a query as an update when the canister
+    has no Candid interface), or the method itself replies {ok: false} with ``error`` in its error."""
+    try:
+        res = call(canister, method, arg, identity=identity)
+    except RuntimeError as e:
+        return INGRESS_REFUSED in str(e)
+    return isinstance(res, dict) and res.get("ok") is False and bool(error) and error in res.get("error", "")
+
+
 def call(canister: str, method: str, arg=None, cwd=CASALS_ROOT, identity=None):
     cmd = ["canister", "call", canister, method]
     args_file = None
