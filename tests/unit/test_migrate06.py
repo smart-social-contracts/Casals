@@ -126,9 +126,9 @@ def test_a_06_conductor_is_carried_over():
         ("hello@1", "/wasm/hello@1.wasm.gz", "h2", "backend", "", "true")]
     assert {g.key: (g.permissions, g.calls) for g in each(Grant)} == {
         "orchestra|boss": (["*"], []),
-        "section:Demo|lead": (["canister.config", "canister.deploy"], []),
+        "section:Demo|lead": (["canister.deploy"], []),  # canister.tag would be all of canister.config
         "stand:Motoko|op": ([], []),
-        "stand:Motoko|sha256:abc": (["canister.lifecycle"], []),
+        "stand:Motoko|sha256:abc": ([], []),  # snapshot and revert would be all of canister.lifecycle
         "stand:Motoko|caller": (["canister.call"], [{"canister_id": "motoko-backend-id", "method": "greet"},
                                                     {"canister_id": "$canister:gone", "method": "x"},
                                                     {"canister_id": "raw-id", "method": "y"}]),
@@ -151,7 +151,9 @@ def test_a_06_conductor_is_carried_over():
     done = [e for e in each(Event) if e.type == "migrated"]
     assert len(done) == 1 and {k: v for k, v in done[0].payload.items() if k != "instructions"} == {
         "from": "0.6", "events": 3, "wasms": 2, "grants": 5, "templates_not_carried": ["Demo"],
-        "pool_not_carried": ["idle"]}
+        "pool_not_carried": ["idle"], "permissions_not_carried": [
+            {"scope": "section:Demo", "principal": "lead", "keys": ["canister.tag"]},
+            {"scope": "stand:Motoko", "principal": "sha256:abc", "keys": ["canister.revert", "canister.snapshot"]}]}
     assert call("migration_get") == {"ok": True, "from": "0.6", "pending": False, "table": None, "next_id": None,
                                      "instructions": []}
 
@@ -238,7 +240,16 @@ def test_a_failed_step_leaves_an_event_and_stays_pending():
 def test_permissions():
     assert migrate06.permissions("") == migrate06.permissions(None) == migrate06.permissions("a,*") == ["*"]
     assert migrate06.permissions("-") == []
-    assert migrate06.permissions(["settings.cycles", "subnet.whitelist", "commander.assign"]) == [
-        "grant.assign", "orchestra.settings"]
+    assert migrate06.permissions(["settings.cycles", "subnet.whitelist", "commander.assign"]) == ["grant.assign"]
+    assert migrate06.permissions("canister.topup,arrangement.edit,canister.rename") == ["cycles.top_up", "section.edit"]
     assert migrate06.install_arg({}) is None and migrate06.install_arg("()") == "()"
     assert migrate06.loads("[1]", {}) == {} and migrate06.member({}, "backend") == ""
+
+
+def test_the_multisig_is_the_one_0_6_recorded_not_a_name_taken_during_the_migration():
+    rows = conductor06()
+    rows["multisig"].delete()  # a 0.6 orchestra without a multisig
+    claimed = Canister(name="multisig", canister_id="mallory-id", adopted=True, status="ready")  # registered since
+    claimed.stand = Stand["Motoko"]
+    migrate()
+    assert orchestra().multisig_id == ""

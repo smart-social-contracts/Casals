@@ -34,6 +34,11 @@ RENAMED = {
     "settings.cycles": "orchestra.settings", "settings.monitor": "orchestra.settings",
 }
 DROPPED = {"canister.shell", "notification.manage"}  # no counterpart: no shell; contacts are the controllers'
+# 0.6 keys whose key here allows more than they did (a rename's is all of canister.config, config calls included; a
+# snapshot's all of canister.lifecycle; one setting's all of orchestra.settings): not carried, but named in the migrated
+# event (`permissions_not_carried`), for a controller to grant what each holder should have.
+WIDER = {"canister.snapshot", "canister.revert", "canister.rename", "canister.tag", "stand.rename",
+         "subnet.whitelist", "settings.general", "settings.cycles", "settings.monitor"}
 progress = {}  # this run's place (table, next 0.6 id) and each step's instructions. An upgrade starts it again.
 
 
@@ -56,12 +61,17 @@ def loads(text, default):
     return value if isinstance(value, type(default)) else default
 
 
+def keys06(stored):
+    return stored if isinstance(stored, list) else [k.strip() for k in str(stored or "").split(",") if k.strip()]
+
+
 def permissions(stored):
-    """A 0.6 stored grant: "" and "*" are everything, "-" nothing, else keys separated by commas."""
-    keys = stored if isinstance(stored, list) else [k.strip() for k in str(stored or "").split(",") if k.strip()]
+    """A 0.6 stored grant: "" and "*" are everything, "-" nothing, else keys separated by commas. A key whose key here
+    is wider than it is left out (WIDER)."""
+    keys = keys06(stored)
     if stored in ("", "*", None) or "*" in keys:
         return ["*"]
-    return sorted({RENAMED.get(k, k) for k in keys if k != "-" and k not in DROPPED})
+    return sorted({RENAMED.get(k, k) for k in keys if k != "-" and k not in DROPPED and k not in WIDER})
 
 
 def calls(entries):
@@ -86,6 +96,9 @@ def grant(scope, entry):
     g = Grant[f"{scope}|{entry['principal']}"] or Grant(key=f"{scope}|{entry['principal']}", scope=scope,
                                                         principal=entry["principal"])
     g.permissions = sorted(set(g.permissions) | set(permissions(entry.get("permissions", ""))))
+    narrow = sorted(set(keys06(entry.get("permissions", ""))) & WIDER)
+    if narrow and "*" not in g.permissions:
+        progress.setdefault("narrow", []).append({"scope": scope, "principal": entry["principal"], "keys": narrow})
     g.calls = g.calls + [c for c in calls(entry.get("calls")) if c not in g.calls]
 
 
@@ -217,6 +230,8 @@ def copy_canisters(o, got):
         c = Canister.load(cid)
         if c is None:
             continue
+        if c.name == MULTISIG and c.canister_id and "wasm_key" in data:  # a row 0.6 wrote, not one registered since
+            progress["multisig"] = c.canister_id
         key = data.get("wasm_key") or ""
         c.wasm = key if "@" in key or Wasm[key] else ""
         c.snapshot, c.policy = data.get("snapshot_id") or "", policy(data)
@@ -259,11 +274,10 @@ def resume_events():
 
 def finish(o):
     doc, sheet, env, _ = sheet_specs()
-    multisig = Canister[MULTISIG]
     o.env, o.network = doc.get("env") or "", env.get("network") or ""
     o.deployer = doc.get("deployer") or ""
     o.vars = {**o.vars, "$deployer": o.deployer, "$self": chain.self_id()}
-    o.multisig_id = multisig.canister_id if multisig and multisig.canister_id else ""
+    o.multisig_id = progress.get("multisig", "")  # the multisig 0.6 recorded (copy_canisters), not a name taken since
     # Last: an orchestra with a deployer and no built_at is one `up` still has to build.
     o.built_at = chain.now()
     Event(type="migrated", payload={"from": "0.6", **summary(), "instructions": progress.get("cost", [])}, ts=chain.now())
@@ -275,7 +289,8 @@ def count(type_name):
 
 def summary():
     return {"events": count("OrchestrationEvent"), "wasms": count("AuthorizedWasm"), "grants": Grant.count(),
-            "templates_not_carried": progress["templates"], "pool_not_carried": progress["pool"]}
+            "templates_not_carried": progress["templates"], "pool_not_carried": progress["pool"],
+            "permissions_not_carried": progress.get("narrow", [])}
 
 
 def failed(name, error):
@@ -292,7 +307,7 @@ def carry(name):
     o = orchestra()
     if "table" not in progress:
         yield from copy_settings(o, settings06())
-        progress.update(table=0, start=1, templates=[], pool=[])
+        progress.update(table=0, start=1, templates=[], pool=[], narrow=[], multisig="")
         return spent()
     if progress["table"] == len(TABLES):
         finish(o)
