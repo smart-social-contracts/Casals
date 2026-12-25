@@ -648,3 +648,19 @@ def test_a_release_step_after_which_the_record_could_not_be_saved_fails_and_roll
     assert "more than it may hold" in record["release_error"]
     assert record["release_state"]["outcome"] == "rolled_back"
     assert world.cans[BE].module == H(OLD_BE) and world.cans[BE].status == "running"
+
+
+def test_a_bundle_file_takes_the_content_type_pinned_when_the_release_was_filed(world):
+    member = payload()["members"][1]
+    member["bundle"]["content_types"] = {"index.html": "text/html"}  # the store lists text/plain now
+    paths = {p["path"]: p["content_type"] for p in _drive(release._bundle_paths_gen({}, member))}
+    assert paths == {"index.html": "text/html", "app.js": "text/plain"}  # app.js was pinned by none: as listed
+
+
+def test_the_types_pinned_are_those_the_store_lists_for_the_manifest_files():
+    from assets import content_types_from_listing
+
+    listing = [{"path": "a.js", "content_type": "text/javascript"}, {"path": "b.bin", "content_type": ""},
+               {"path": "other.js", "content_type": "text/javascript"}]
+    assert content_types_from_listing({"a.js": "x", "b.bin": "y", "gone.css": "z"}, listing) == {
+        "a.js": "text/javascript", "b.bin": "application/octet-stream"}

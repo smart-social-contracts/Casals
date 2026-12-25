@@ -119,6 +119,7 @@ from policy import (
 )
 from assets import (
     asset_provision_step_gen,
+    content_types_from_listing,
     manifest_from_listing,
     pin_manifests_gen,
     validate_asset_payload,
@@ -1234,9 +1235,11 @@ def propose_release(args: text) -> Async[text]:
         action_id = _new_action_id(params)
         for m in payload["members"]:
             bundle = m.get("bundle")
-            if bundle and bundle.get("manifest") is None:
+            if bundle:  # its hashes, unless the proposal names them, and its content types are pinned now
                 files = yield from list_registry_files_gen(_config, bundle["namespace"])
-                bundle["manifest"] = manifest_from_listing(bundle["namespace"], files)
+                if bundle.get("manifest") is None:
+                    bundle["manifest"] = manifest_from_listing(bundle["namespace"], files)
+                bundle["content_types"] = content_types_from_listing(bundle["manifest"], files)
         if _active_action_id() or _actions.contains_key(action_id):
             return _err("another action was filed meanwhile")
         record = new_action_record(

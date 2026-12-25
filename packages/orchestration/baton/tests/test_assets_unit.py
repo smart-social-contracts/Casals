@@ -121,6 +121,10 @@ class _Cfg(dict):
 class _Store:
     def __init__(self, files):
         self.files = files
+        self.types = {}
+
+    def _type(self, key):
+        return self.types.get(key) or ("text/javascript" if key.endswith(".js") else "text/html")
 
     def _entry(self, key):
         data = self.files[key]
@@ -128,24 +132,26 @@ class _Store:
                 "length": len(data), "modified": 0}
 
     def list(self, arg):
-        return [{"key": k, "content_type": "text/html", "encodings": [self._entry(k)]}
+        return [{"key": k, "content_type": self._type(k), "encodings": [self._entry(k)]}
                 for k in sorted(self.files)][int(arg["start"]):]
 
     def get(self, arg):
         data = self.files[arg["key"]]
-        return {"content": data, "content_type": "text/html", "content_encoding": "identity",
+        return {"content": data, "content_type": self._type(arg["key"]), "content_encoding": "identity",
                 "sha256": hashlib.sha256(data).digest(), "total_length": len(data)}
 
 
 class _Target:
     def __init__(self):
         self.stored = []
+        self.types = {}
 
     def grant_permission(self, arg):
         return None
 
     def store(self, arg):
         self.stored.append((arg["key"], arg["content"], arg["sha256"]))
+        self.types[arg["key"]] = arg["content_type"]
         return None
 
 
@@ -225,3 +231,18 @@ class TestAssetManifest:
         del record["payload"]["targets"][0]["manifest"]
         with pytest.raises(ValueError, match="no sha256 manifest"):
             _drive(asset_provision_step_gen(cfg, record))
+
+    def test_a_file_is_served_with_the_content_type_pinned_when_the_proposal_was_filed(self, bundle):
+        _, target, cfg, record = bundle
+        assert record["payload"]["targets"][0]["content_types"] == {"app.js": "text/javascript",
+                                                                     "index.html": "text/html"}
+        registry.AssetStoreService(None).types["/site/app.js"] = "text/html"  # changed in the store since
+        _drive(asset_provision_step_gen(cfg, record))
+        assert target.types == {"/app.js": "text/javascript", "/index.html": "text/html"}
+
+    def test_an_action_filed_before_types_were_pinned_takes_the_store_types(self, bundle):
+        _, target, cfg, record = bundle
+        del record["payload"]["targets"][0]["content_types"]
+        registry.AssetStoreService(None).types["/site/app.js"] = "application/javascript"
+        _drive(asset_provision_step_gen(cfg, record))
+        assert target.types["/app.js"] == "application/javascript"

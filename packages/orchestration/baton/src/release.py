@@ -71,7 +71,7 @@ from models import (
     append_phase_log,
     phase_entry,
 )
-from assets import AssetCanisterService
+from assets import AssetCanisterService, pinned_content_type
 from registry import AssetStoreService, ListArgs, list_registry_files_gen, store_canister_id, store_key
 from smoke import run_smoke_test_gen, validate_smoke_test
 from snapshots import parse_snapshots_keep, prune_snapshots_gen, snapshots_keep
@@ -651,7 +651,8 @@ def _bundle_paths_gen(config, member: dict) -> Async[list[dict]]:
         if listed[p]["sha256"] != sha:
             raise ValueError(f"{bundle['namespace']}/{p} changed since the proposal")
     return [
-        {"path": p, "content_type": listed[p]["content_type"] or "application/octet-stream", "sha256": manifest[p]}
+        {"path": p, "content_type": pinned_content_type(bundle.get("content_types"), p, listed[p]["content_type"]),
+         "sha256": manifest[p]}
         for p in sorted(manifest)
     ]
 
