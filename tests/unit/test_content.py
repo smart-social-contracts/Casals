@@ -3,7 +3,7 @@ import json
 
 from fake_chain import run_timers, state
 from kit import call, grant
-from model import Canister, Event, Stand, Wasm, each
+from model import Canister, Event, Stand, Wasm, each, orchestra
 from test_canisters import catalog
 
 
@@ -217,3 +217,26 @@ def test_wasm_upload_end_reads_one_key():
     assert state["permits"]["dev"] is False
     call("wasm_upload_begin", "dev")
     assert call("wasm_upload_end", "dev", key="/wasm/missing@9")["files"] == {}
+
+
+def test_asset_properties_go_into_no_call_unless_they_have_their_types():
+    cid = frontend(2)
+    policy = "/web/v1/.casals-assets.json"
+    for bad in ({"max_age": "60 : nat64); headers = null"}, {"max_age": True}, {"max_age": -1},
+                {"headers": {"x": 1}}, {"headers": ["x"]}, {"enable_aliasing": "yes"}):
+        state["store"][policy] = json.dumps({"/f00.js": bad}).encode()
+        out = call("content_deploy", canister="web", namespace="web/v1")
+        assert "the asset properties of /f00.js are not max_age" in json.dumps(out), bad
+    assert (cid, "/f00.js") not in state.get("props", {})
+
+
+def test_content_goes_onto_a_stands_own_frontend_and_the_page_for_the_whole_orchestra():
+    frontend(2)
+    grant("ann", "stand:d1", "canister.create", "canister.deploy")
+    assert call("canister_register", "ann", stand="d1", name="theirs", canister_id="t-id", kind="frontend")["ok"]
+    out = call("content_deploy", "ann", canister="theirs", namespace="web/v1")
+    assert "'theirs' is not its stand's own" in out["error"]
+    orchestra().frontend_id = Canister["web"].canister_id  # the conductor's page, say
+    assert "is not its stand's own" in call("content_deploy", "ann", canister="web", namespace="web/v1")["error"]
+    grant("ops", "orchestra", "canister.deploy")
+    assert call("content_deploy", "ops", canister="web", namespace="web/v1")["ok"]

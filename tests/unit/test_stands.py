@@ -289,3 +289,29 @@ def test_a_template_written_during_a_controllers_build_is_built_under_the_limits
     call("stand_create", section="Tenants", name="t1")  # asked again for the template as it is now
     run_timers()
     assert Stand["t1"].built_at and Canister["t1-extra"].status == "ready"
+
+
+def test_stand_create_grows_only_its_callers_own_stand():
+    tenants()
+    grant("inst", "section:Tenants", "stand.create")
+    grant("tenant", "stand:t9", "stand.edit")
+    call("stand_create", "inst", section="Tenants", name="t9")
+    run_timers()
+    assert Stand["t9"].created_by == "inst"
+    assert call("stand_create", "inst", section="Tenants", name="t9")["ok"]  # its own: a retry grows it
+    assert call("stand_set", "tenant", stand="t9", name="t10")["ok"]  # renamed into the next name the installer mints
+    assert Stand["t10"].created_by == "tenant"
+    out = call("stand_create", "inst", section="Tenants", name="t10")
+    assert "stand 't10' exists, and was made or renamed by someone else" in out["error"]
+    assert call("stand_create", section="Tenants", name="t10")["ok"]  # a controller of the conductor may
+
+
+def test_a_round_whose_stand_is_gone_still_lets_the_others_run():
+    import rounds
+
+    tenants()
+    call("stand_create", section="Tenants", name="t1")
+    call("stand_create", section="Tenants", name="t2")
+    Stand["t1"].delete()  # gone while its build waits: its failure has no row to write to
+    run_timers()
+    assert not rounds.running and Stand["t2"].built_at
