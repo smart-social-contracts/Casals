@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { readCallError } from '$lib/callError';
-  import { formatCycles, loadView, orchestraEvents, shortPrincipal, type OrchestraEvent } from '$lib/api';
+  import { formatCycles, loadView, orchestraEventsPage, shortPrincipal, type OrchestraEvent } from '$lib/api';
+  import { olderCursor, withOlder } from '$lib/activityPaging';
 
   let events = $state<OrchestraEvent[]>([]);
   let canisterNames = $state<Record<string, string>>({});
@@ -12,22 +13,42 @@
   let filter = $state('');
   let typeFilter = $state('');
   let kindFilter = $state<'all' | 'failures'>('all');
+  /** The conductor cut its last reply (at most 1.5 MB of events): older events were not loaded. */
+  let more = $state(false);
+  let loadingOlder = $state(false);
 
   async function load() {
     loading = true;
     error = '';
     try {
-      const [evs, view] = await Promise.all([
-        orchestraEvents({ take, ...(typeFilter ? { type: typeFilter } : {}) }),
+      const [page, view] = await Promise.all([
+        orchestraEventsPage({ take, ...(typeFilter ? { type: typeFilter } : {}) }),
         loadView().catch(() => null),
       ]);
-      events = evs;
+      events = page.events;
+      more = page.more;
       monitorPrincipal = view?.orchestra.monitor.principal ?? '';
       canisterNames = Object.fromEntries((view?.orchestra.canisters ?? []).map((c) => [c.canister_id, c.name]));
     } catch (e: any) {
       error = e?.message ?? String(e);
     } finally {
       loading = false;
+    }
+  }
+
+  async function loadOlder() {
+    const before = olderCursor(events);
+    if (before === null) return;
+    loadingOlder = true;
+    error = '';
+    try {
+      const page = await orchestraEventsPage({ take, before, ...(typeFilter ? { type: typeFilter } : {}) });
+      events = withOlder(events, page.events);
+      more = page.more;
+    } catch (e: any) {
+      error = e?.message ?? String(e);
+    } finally {
+      loadingOlder = false;
     }
   }
 
@@ -161,6 +182,18 @@
   {#if error}
     <div class="card border-red-200 bg-red-50 px-4 py-3 flex items-center gap-3">
       <span class="text-sm text-red-700">{error}</span>
+    </div>
+  {/if}
+
+  {#if more && !loading}
+    <div class="card border-amber-200 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <p class="text-sm text-amber-900">
+        Older events were not loaded: one reply from the conductor carries at most 1.5 MB of events. Read on, or pick
+        fewer events or one event type above.
+      </p>
+      <button class="btn-secondary btn-sm" type="button" disabled={loadingOlder} onclick={loadOlder}>
+        {loadingOlder ? 'Loading…' : 'Load older events'}
+      </button>
     </div>
   {/if}
 
