@@ -11,9 +11,11 @@ then holds them to this branch's rules with their defaults.
 2. Upgrade to this branch: every field the release exported, and every canister row it showed, reads back the same;
    the network is still ic.
 3. Use it: the limits show their defaults; a creation that would take the treasury under its reserve, or past a
-   stand's creations for the day, is refused; the monitor's ninth refill of a canister in a day is refused; an id in
+   stand's creations for the day, is refused; a canister registered before the upgrade gets no refill until a
+   controller registers it again, and then the monitor's ninth refill of it in a day is refused; an id in
    another text is refused; a grant on one stand reaches no other; an access-code checksum of a code that has been
-   public is refused; the row with the upper-case id reads back, cannot be acted on, and is replaced by deleting it
+   public is refused; an emoji sent as CPython's json writes it and a lone escaped surrogate are read on the canister
+   as the character and U+FFFD; the row with the upper-case id reads back, cannot be acted on, and is replaced by deleting it
    and registering its canonical id; a code that has been public claims nothing, its open slot reads back and is
    removed, and a new code is claimed once.
 4. Upgrade again: nothing changes.
@@ -167,6 +169,10 @@ def use(c, web, api, loud):
     check("nothing was created", sorted(cn["name"] for cn in c.run("orchestra_get", {}, query=True)["canisters"]),
           names)
 
+    contains("a canister registered before the upgrade gets no refill", c.run("cycles_top_up", {"canister": "web-frontend"},
+                                                                             MONITOR), "is not its stand's own")
+    check("a controller registers it again, which vouches for it", c.run("canister_register", {
+        "stand": "web", "name": "web-frontend", "canister_id": web, "kind": "frontend"}).get("vouched"), True)
     refills = [c.run("cycles_top_up", {"canister": "web-frontend"}, MONITOR) for _ in range(9)]
     check("eight refills a day", [r.get("topped_up", [{}])[0].get("topped_up") for r in refills[:8]], [10**9] * 8)
     contains("the ninth is refused", refills[8], "may get 8 top-ups")
@@ -179,9 +185,16 @@ def use(c, web, api, loud):
     contains("a grant on one stand reaches no other",
              c.run("canister_create", {"stand": "web", "name": "new-3", "wasm": "app@1",
                                        "config": [{"canister": api, "method": "set", "arg": "()"}]}, ANN),
-             f"goes to {api}, not to a canister of stand 'web'")
+             f"the config call set goes to {api}")
     contains("a code that has been public", c.run("grant_set", {"scope": "stand:web", "principal": PUBLIC_CODE,
                                                                  "permissions": ["*"]}), "has been public")
+
+    # JSON as CPython's json.dumps writes an emoji (an escaped surrogate pair), and a lone escaped surrogate: the
+    # canister reads them as the character and as U+FFFD, keeps them, and sends them back.
+    sent = '{"section": "Product", "description": "\\ud83d\\ude00 and \\udc00"}'
+    check("escaped surrogates in an argument", c.text("section_set", sent).get("ok"), True)
+    check("read on the canister as their characters", next(s["description"] for s in c.run(
+        "orchestra_get", {}, query=True)["sections"] if s["name"] == "Product"), "\U0001F600 and \ufffd")
 
     contains("the upper-case row cannot be acted on", c.run("canister_start", {"canister": "loud"}),
              f"is not a principal in its canonical text (did you mean {loud}?)")

@@ -438,6 +438,11 @@ and URL), the reserve and the orchestra's policy: they are trusted with what the
 key goes. When you remove such a holder, check **Settings → Cycle operations** first: the monitor URL and principal
 they left stay, and a rotated read key goes to that URL on the next use. Set the monitor you mean, then rotate the key.
 
+**Who names the code.** Holders of `wasm.authorize` on the whole orchestra write the catalog's rows, any key and over
+an existing one, so they decide which code the names `orchestration-baton@…`, `orchestration-multisig@…` and
+`casals-maintenance@…` stand for. The conductor's rules for Batons, multisigs and the maintenance page go by those
+names, and so trust whoever holds `wasm.authorize` there.
+
 ## Canister logs
 
 A canister's log holds whatever its code prints, so Casals never makes it public. Every canister the

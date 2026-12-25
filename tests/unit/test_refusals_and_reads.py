@@ -126,3 +126,24 @@ def test_a_row_deleted_during_a_call_is_not_written_back(monkeypatch):
     assert call("canister_stop", canister="api")["ok"]
     assert Canister["api"] is None
 
+
+
+def test_an_early_sweep_armed_over_a_late_one_ends_with_a_single_timer():
+    from op import run
+    uploading()  # a hold to the hour, and its sweep at the hour
+    t0 = state["now"]
+
+    def fire(secs):
+        state["timers"].remove((secs, wasms.sweep))
+        run(wasms.sweep())
+
+    state["now"] = t0 + 10
+    wasms.arm(100)  # an earlier sweep, a retry say, over the one at the hour
+    state["now"] = t0 + 110
+    fire(100)  # arms the next for the hold's end
+    state["now"] = t0 + 120
+    assert wasms.extend("dev", "upload:1") == t0 + 120 + wasms.UPLOAD_SECS  # the page still sending
+    state["now"] = t0 + wasms.UPLOAD_SECS
+    fire(wasms.UPLOAD_SECS)  # the first timer, at the hour
+    fire(wasms.UPLOAD_SECS - 110)  # the one the early sweep armed, due at the same time
+    assert [t for t in state["timers"] if t[1] is wasms.sweep] == [(120, wasms.sweep)]

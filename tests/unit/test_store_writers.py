@@ -43,7 +43,8 @@ def test_the_grant_is_kept_in_stable_memory_and_ends_on_its_timer():
 
 def test_an_upgrade_forgets_no_grant():
     uploading()
-    state["timers"].clear()  # an upgrade drops every timer; the conductor's start arms a sweep
+    state["timers"].clear()  # an upgrade drops every timer and the heap; the conductor's start arms a sweep
+    wasms.armed.clear()
     run(wasms.sweep())
     assert state["permits"]["dev"] is True, "an upload in progress keeps its grant"
     assert [t for t in state["timers"] if t[1] is wasms.sweep] == [(wasms.UPLOAD_SECS, wasms.sweep)]

@@ -100,7 +100,8 @@ def sweep():
     """On a timer, and when the conductor starts (after an upgrade too): end the holds that ran out, then revoke Commit
     from anyone else the store lets write except its controllers, such as a grant an earlier conductor kept only in
     memory. Arms itself again for the next hold to run out, and sooner after a revoke the store refused."""
-    armed.clear()  # this is the sweep it was set for, or one that runs before it
+    if armed and armed[0] <= chain.now():
+        armed.clear()  # the sweep that was armed is this one; a stray earlier timer leaves the armed one in place
     store_id = orchestra().store_id
     if not store_id:
         return
