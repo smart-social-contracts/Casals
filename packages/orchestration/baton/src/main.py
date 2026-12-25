@@ -5,9 +5,9 @@ state machine with automatic rollback. Never upgrades itself — the multisig
 does that externally.
 """
 
+import hashlib
 import json
 import traceback
-import uuid
 
 from basilisk import (
     Async,
@@ -289,7 +289,15 @@ def _active_action_id() -> str | None:
 
 
 def _new_action_id(params: dict) -> str:
-    action_id = str(params.get("action_id") or "").strip() or str(uuid.uuid4())
+    """The proposer's ``action_id``, or one made from this canister's id, the time and a counter kept in stable memory,
+    hashed: unique, and needing no randomness, which a canister does not have in the first messages after an install
+    or an upgrade. It is not secret: every method that acts on an action checks who calls it."""
+    action_id = str(params.get("action_id") or "").strip()
+    if not action_id:
+        n = int(_config.get("action_id_counter") or 0) + 1
+        _config.insert("action_id_counter", str(n))
+        h = hashlib.sha256(f"{ic.id().to_str()}|{ic.time()}|{n}".encode()).hexdigest()
+        action_id = f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
     if len(action_id) > 128:
         raise ValueError("action_id is longer than 128 characters")
     if _actions.contains_key(action_id):

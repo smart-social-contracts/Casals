@@ -8,6 +8,8 @@ on PocketIC, with actions it filed before, and check that they read back the sam
 2. Upgrade it in place to this branch's build (an upgrade takes no argument): both actions read back with the same
    status, payload, canisters, proposer and time (get_action), and the listing names both, newest first.
 3. Use it: the open action is rejected, and a new one is filed.
+4. Upgrade it again and, as the very first call after that, file an action without an action_id: the Baton makes the
+   id with no randomness, which a canister does not have in its first messages after an upgrade.
 
 Plain test principals only. Exits 1 and names each failed check when anything differs.
 """
@@ -93,8 +95,15 @@ def main():
               [str(s.get("action_id")) for s in listed if str(s.get("action_id")) in ids], ids[::-1])
 
         check("the open action is rejected now", baton.text("reject_action", ids[1]).get("ok"), True)
-        check("a new action is filed",
-              baton.text("propose_managed_upgrade", json.dumps(upgrade_of(target, "app@4"))).get("ok"), True)
+        third = baton.text("propose_managed_upgrade", json.dumps(upgrade_of(target, "app@4")))
+        check("a new action is filed", third.get("ok"), True)
+
+        # A canister has no random bytes in its first messages after an upgrade (basilisk 0.15.2 refuses them until
+        # its generator is seeded): an action id needs none, so the first call after an upgrade can be a proposal.
+        check("and rejected", baton.text("reject_action", str(third.get("action_id"))).get("ok"), True)
+        check("upgrade again", baton.install(a.new, "upgrade"), "")
+        fresh = baton.text("propose_managed_upgrade", json.dumps(upgrade_of(target, "app@5")))
+        check("the first call after an upgrade files an action with no action_id given", fresh.get("ok") or fresh.get("error"), True)
     finally:
         if old != a.old:
             os.unlink(old)

@@ -34,6 +34,7 @@ test-unit:
 		tests/test_release_unit.py \
 		tests/test_controllers_unit.py \
 		tests/test_rollback_unit.py \
+		tests/test_action_id_unit.py \
 		$(PYTEST_FLAGS)
 	cd $(MULTISIG_DIR) && $(PYTEST) tests/test_unit.py $(PYTEST_FLAGS)
 
