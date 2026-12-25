@@ -35,16 +35,16 @@ Execute failures land as proposal status `#failed` (audit `execute_failed`); hum
 
 ### Multisig `BatonAction` variants
 
-Includes baton/controller actions plus **`DestroyCanisters`** (one proposal, many ids + Casals treasury; drain remaining cycles to the conductor, then IC stop/delete as the multisig — if drain fails, do not delete), **`DestroyCanister`** (single id, same IC path), and **`DestroyStand`** (Casals `destroy_stand`, which also drains first). `SetCanisterControllers` only succeeds when the multisig is already an IC controller of the target. Casals is never a lasting controller.
+Includes baton/controller actions plus **`DestroyCanisters`** (one proposal, many ids + Casals treasury; drain remaining cycles to the conductor, then IC stop/delete as the multisig — if drain fails, do not delete), **`DestroyCanister`** (single id, same IC path), and **`DestroyStand`** (the conductor's `stand_destroy`, which also drains first). `SetCanisterControllers` only succeeds when the multisig is already an IC controller of the target. Casals is never a lasting controller.
 
 **v1.5 — declarative orchestra apply:**
 
 | Action | Purpose |
 |--------|---------|
-| **`ApplySheet`** | The committee applies a plan it reviewed: loops `casals_backend.apply(text)` until the plan is fully applied or a stop condition is hit. |
+| **`ApplySheet`** | No longer runs: the conductor has no `apply` method. A new proposal of it is refused; one stored before still loads and, if approved, ends `#failed` with nothing called. |
 | **`CallCanister`** | Generic `text → text` inter-canister call for admin endpoints without a variant of their own (e.g. `set_sheet`, `set_public_read`). Reply stored on the proposal (truncated to 4 KiB). |
 
-`ApplySheet` record: `{ casals_backend, plan_hash, confirm_destructive, max_items }`.
+`ApplySheet` record (kept so stored proposals load): `{ casals_backend, plan_hash, confirm_destructive, max_items }`.
 
 **v1.6 — upgrade from the WASM store:**
 
@@ -54,15 +54,7 @@ Includes baton/controller actions plus **`DestroyCanisters`** (one proposal, man
 
 `UpgradeCanister` needs the multisig to be an IC controller of the target — that is the conductor canisters and the Batons, not the stand members handed to a Baton (those go through the Baton's managed upgrade, which the multisig approves via `CallCanister submit_approval`). The multisig refuses to upgrade itself (open call context); bump its version in the sheet and let `casals up` do it.
 
-On execution the multisig sends this JSON on every iteration (UTF-8 text argument to `apply`):
-
-```json
-{"plan_hash":"<hash>","max_items":<nat>,"confirm_destructive":<bool>}
-```
-
-Loop semantics: call `apply` → parse the Casals envelope; stop with proposal status `#failed` when `ok == false`, when `remaining` cannot be parsed, when the inter-canister call traps, or after **50** iterations; stop with `#executed` and a summary in `proposal.result` when `remaining == 0` or when `failed` is non-null (partial apply). Between iterations, `next_plan_hash` from the response replaces `plan_hash` when present. Summary text looks like `iterations=N applied=M remaining=R next_plan_hash=…`.
-
-Executed proposals expose the summary or call reply via `get_proposal(...).result` (`opt text`). Query `version()` returns `1.8.0`; the hardening and read rules of each version are in [`multisig/README.md`](multisig/README.md).
+Executed proposals expose the call reply via `get_proposal(...).result` (`opt text`). Query `version()` returns `1.8.0`; the hardening and read rules of each version are in [`multisig/README.md`](multisig/README.md).
 
 ## Casals demo (opt-in)
 

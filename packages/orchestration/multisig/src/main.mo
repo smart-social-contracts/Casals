@@ -1,11 +1,13 @@
 import Array "mo:core/Array";
 import Blob "mo:core/Blob";
+import Char "mo:core/Char";
 import Cycles "mo:core/Cycles";
 import Error "mo:core/Error";
 import IC "mo:core/InternetComputer";
 import List "mo:core/List";
 import Map "mo:core/Map";
 import Nat "mo:core/Nat";
+import Nat32 "mo:core/Nat32";
 import Nat8 "mo:core/Nat8";
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
@@ -39,6 +41,17 @@ persistent actor Self {
   /// What ``list_proposals`` / ``list_events`` return; the ``*_page`` reads go further back.
   private transient let LIST_LATEST : Nat = 100;
   private transient let PAGE_MAX : Nat = 200;
+  /// About the most bytes of proposals one listing returns (an IC reply holds at most 2 MiB): a page ends
+  /// early rather than fail, and always holds at least one proposal; ``next`` goes on from there.
+  private transient let LIST_REPLY_BYTES : Nat = 1_500_000;
+  /// About the most bytes one proposal may take, so that it, its result and its approvals fit one reply
+  /// (2 MiB). A larger module goes through ``UpgradeCanister``, which streams it from the store by its key.
+  private transient let PROPOSAL_MAX_BYTES : Nat = 1_900_000;
+  /// Pending, unexpired proposals one signer may have at a time.
+  private transient let OPEN_PROPOSALS_PER_SIGNER : Nat = 20;
+  /// The largest argument of an ingress call, but for a signer's ``propose`` (which may carry a Baton module up
+  /// to the IC's 2 MiB ingress limit).
+  private transient let INGRESS_ARG_MAX : Nat = 64_000;
 
   private stable var signers : [Principal] = [];
   private stable var threshold : Nat = 1;
@@ -108,11 +121,39 @@ persistent actor Self {
     #ok;
   };
 
+  private transient let STOPPED_PART_WAY : Text =
+    "the action stopped part-way, and what it did before is not undone: check the target before proposing it again. ";
+
   system func postupgrade() {
     for ((k, v) in proposal_entries.vals()) { Map.add(proposals, Nat.compare, k, v) };
     proposal_entries := [];
     for (e in event_log.vals()) { List.add(events, e) };
     event_log := [];
+    // No action runs across an upgrade: one still marked #executing never finishes, so it ends #failed.
+    let stuck = List.empty<Proposal>();
+    for ((_, p) in Map.entries(proposals)) { if (p.status == #executing) { List.add(stuck, p) } };
+    for (p in List.values(stuck)) {
+      Map.add(proposals, Nat.compare, p.id, {
+        p with status = #failed;
+        result = ?(STOPPED_PART_WAY # "It was still running when the committee was upgraded.");
+      });
+      List.add(events, { at = Time.now(); kind = "execute_failed"; detail = "proposal " # Nat.toText(p.id) # " was running at an upgrade" });
+    };
+    // Approvals of signers removed before this build kept their place; they are dropped once here.
+    dropApprovalsOfFormerSigners();
+  };
+
+  /// Pending proposals keep only the approvals of current signers, so one removed and added again later
+  /// approves anew.
+  private func dropApprovalsOfFormerSigners() {
+    let changed = List.empty<Proposal>();
+    for ((_, p) in Map.entries(proposals)) {
+      if (p.status == #pending) {
+        let kept = Array.filter<Principal>(p.approvals, func(a) { isSigner(a) });
+        if (kept.size() != p.approvals.size()) { List.add(changed, { p with approvals = kept }) };
+      };
+    };
+    for (p in List.values(changed)) { Map.add(proposals, Nat.compare, p.id, p) };
   };
 
   private func setProposal(id : Nat, p : Proposal) {
@@ -134,11 +175,77 @@ persistent actor Self {
     };
     let out = List.empty<Proposal>();
     var next : ?Nat = null;
-    label page for ((k, p) in it) {
-      if (List.size(out) == n) { next := ?(k + 1); break page };
+    var bytes = 0;
+    label page for ((k, stored) in it) {
+      let p = listable(stored);
+      let size = proposalBytes(p);
+      if (List.size(out) == n or (List.size(out) > 0 and bytes + size > LIST_REPLY_BYTES)) {
+        next := ?(k + 1);
+        break page;
+      };
       List.add(out, p);
+      bytes += size;
     };
     { proposals = List.toArray(out); next };
+  };
+
+  private func textBytes(t : Text) : Nat { Text.encodeUtf8(t).size() };
+
+  /// About the bytes ``p`` takes in a reply: its blobs and texts, and a margin for the rest.
+  private func proposalBytes(p : Proposal) : Nat {
+    let action = switch (p.action) {
+      case (#UpgradeBaton(a)) { a.wasm_module.size() + a.arg.size() };
+      case (#UpgradeCanister(a)) { textBytes(a.key) + a.arg.size() + a.sha256.size() };
+      case (#SetPolicy(a)) { textBytes(a.policy_json) };
+      case (#CallCanister(a)) { textBytes(a.method) + textBytes(a.arg_json) };
+      case (#AddCommander(a)) {
+        var n = 0;
+        for (c in a.capabilities.vals()) { n += textBytes(c) + 8 };
+        n;
+      };
+      case (#SetCanisterControllers(a)) { 32 * a.controllers.size() };
+      case (#UpdateBatonSettings(a)) { 32 * (a.add_controllers.size() + a.remove_controllers.size()) };
+      case (#ManageSigners(a)) { 32 * (a.add.size() + a.remove.size()) };
+      case (#DestroyStand(a)) { textBytes(a.stand) };
+      case (#DestroyCanisters(a)) { 32 * a.canister_ids.size() };
+      case (#ApplySheet(a)) { textBytes(a.plan_hash) };
+      case _ { 0 };
+    };
+    let result = switch (p.result) { case (?r) { textBytes(r) }; case null { 0 } };
+    256 + action + result + 32 * p.approvals.size();
+  };
+
+  /// ``p`` as a listing gives it: in full, unless it is larger than a proposal may now be (one stored before the
+  /// limit, filed by a canister signer). Then its module, arguments and texts are left out, and its result says
+  /// so; it is still listed, and approved or rejected by its id.
+  private func listable(p : Proposal) : Proposal {
+    let size = proposalBytes(p);
+    if (size <= PROPOSAL_MAX_BYTES) { return p };
+    let action : BatonAction = switch (p.action) {
+      case (#UpgradeBaton(a)) { #UpgradeBaton({ a with wasm_module = ("" : Blob); arg = ("" : Blob) }) };
+      case (#UpgradeCanister(a)) { #UpgradeCanister({ a with arg = ("" : Blob) }) };
+      case (#SetPolicy(a)) { #SetPolicy({ a with policy_json = "" }) };
+      case (#CallCanister(a)) { #CallCanister({ a with arg_json = "" }) };
+      case (#AddCommander(a)) { #AddCommander({ a with capabilities = [] }) };
+      case (#DestroyStand(a)) { #DestroyStand({ a with stand = "" }) };
+      case (#ApplySheet(a)) { #ApplySheet({ a with plan_hash = "" }) };
+      case (other) { other };
+    };
+    {
+      p with action;
+      result = ?("left out of this listing: this proposal takes about " # Nat.toText(size) #
+        " bytes, more than a reply holds; its module, arguments and texts are not shown here");
+    };
+  };
+
+  /// The pending, unexpired proposals ``signer`` filed.
+  private func openProposalsOf(signer : Principal) : Nat {
+    let t = now();
+    var n = 0;
+    for ((_, p) in Map.entries(proposals)) {
+      if (p.status == #pending and p.proposed_by == signer and t <= p.expires_at) { n += 1 };
+    };
+    n;
   };
 
   /// Newest first: the events logged before position ``before`` (from the newest when null), at most
@@ -171,7 +278,12 @@ persistent actor Self {
       return;
     };
     setProposal(p.id, { p with status = #executing });
-    let done = switch (await executeAction(p.action)) {
+    // executeAction runs as a message of its own: if it traps (a reply that does not decode, say), its
+    // future fails here and the proposal ends #failed instead of staying #executing.
+    let outcome = try { await executeAction(p.action) } catch (e) {
+      #err(STOPPED_PART_WAY # JsonParse.truncate(Error.message(e), 512));
+    };
+    let done = switch (outcome) {
       case (#ok(r)) {
         log("executed", "proposal " # Nat.toText(p.id));
         { p with status = #executed; result = r };
@@ -217,7 +329,9 @@ persistent actor Self {
   /// Reinstall the tiny sweeper on ``cid`` (multisig is the controller) and
   /// deposit almost all of its cycles to the Casals treasury *before* delete.
   /// IC ``delete_canister`` burns leftovers — it does not credit the caller.
-  /// Casals is never added as a controller.
+  /// Casals is never added as a controller. The sweeper replaces the canister's
+  /// code and data first: if the sweep then fails, the canister is not deleted
+  /// but runs the sweeper, with its cycles, until the destroy is filed again.
   private func drainToTreasury(cid : Principal, treasury : Principal) : async Result {
     if (Principal.isAnonymous(treasury) or treasury == Principal.fromActor(Self)) {
       return #err("invalid treasury");
@@ -339,115 +453,74 @@ persistent actor Self {
     if (Text.size(resp) == 0) { "casals returned empty response" } else { resp };
   };
 
+  /// ``t`` as a JSON string, quotes included: a quote or backslash in it is escaped and a control character
+  /// written as ``\u00XX``, so it stays one string whatever it holds.
+  private func jsonText(t : Text) : Text {
+    let hex = Text.toArray("0123456789abcdef");
+    var out = "\"";
+    for (c in t.chars()) {
+      let n = Nat32.toNat(Char.toNat32(c));
+      if (c == '\"') { out #= "\\\"" } else if (c == '\\') { out #= "\\\\" } else if (n < 0x20) {
+        out #= "\\u00" # Text.fromChar(hex[n / 16]) # Text.fromChar(hex[n % 16]);
+      } else { out #= Text.fromChar(c) };
+    };
+    out # "\"";
+  };
+
   private func encodeCaps(caps : [Capability]) : Text {
     var first = true;
     var out = "[";
     for (c in caps.vals()) {
       if (not first) { out := out # "," };
-      out := out # "\"" # c # "\"";
+      out := out # jsonText(c);
       first := false;
     };
     out # "]";
   };
 
-  private func applySheetPayload(
-    plan_hash : Text,
-    max_items : Nat,
-    confirm_destructive : Bool,
-  ) : Text {
-    "{\"plan_hash\":\"" # plan_hash # "\",\"max_items\":" # Nat.toText(max_items) #
-      ",\"confirm_destructive\":" # (if confirm_destructive { "true" } else { "false" }) # "}";
+  /// A Baton capability name: 1 to 64 of a-z, 0-9 and ``_ : . -`` (the Baton's are ``propose:managed_upgrade``
+  /// and the like; it refuses any it does not know).
+  private func validCapability(c : Text) : Bool {
+    if (c.size() == 0 or c.size() > 64) { return false };
+    for (ch in c.chars()) {
+      let ok = (ch >= 'a' and ch <= 'z') or (ch >= '0' and ch <= '9') or ch == '_' or ch == ':' or ch == '.' or ch == '-';
+      if (not ok) { return false };
+    };
+    true;
   };
 
-  private func applySheetSummary(
-    iterations : Nat,
-    total_applied : Nat,
-    remaining : Nat,
-    next_plan_hash : ?Text,
-    note : Text,
-  ) : Text {
-    var out =
-      "iterations=" # Nat.toText(iterations) #
-      " applied=" # Nat.toText(total_applied) #
-      " remaining=" # Nat.toText(remaining);
-    switch (next_plan_hash) {
-      case (?h) { out := out # " next_plan_hash=" # h };
-      case null {};
-    };
-    if (note.size() > 0) { out # " " # note } else { out };
-  };
-
-  private func executeApplySheet(a : {
-    casals_backend : Principal;
-    plan_hash : Text;
-    confirm_destructive : Bool;
-    max_items : Nat;
-  }) : async ExecuteResult {
-    let casals = actor (Principal.toText(a.casals_backend)) : actor {
-      apply : shared Text -> async Text;
-    };
-    var plan_hash = a.plan_hash;
-    var iterations : Nat = 0;
-    var total_applied : Nat = 0;
-    var last_remaining : Nat = 0;
-    var last_next : ?Text = null;
-    label apply_loop while (iterations < APPLY_ITERATION_CAP) {
-      iterations += 1;
-      let payload = applySheetPayload(plan_hash, a.max_items, a.confirm_destructive);
-      let resp = try {
-        await casals.apply(payload);
-      } catch (_) {
-        return #err("apply call failed");
-      };
-      if (JsonParse.responseNotOk(resp)) {
-        let summary = applySheetSummary(
-          iterations,
-          total_applied,
-          last_remaining,
-          last_next,
-          "error=" # JsonParse.truncate(resp, 512),
-        );
-        return #err(summary);
-      };
-      total_applied += JsonParse.countAppliedOk(resp);
-      last_remaining := switch (JsonParse.remaining(resp)) {
-        case (?r) r;
-        case null {
-          return #err(
-            applySheetSummary(iterations, total_applied, 0, last_next, "error=missing remaining"),
-          );
+  /// Why the committee does not take ``action`` (null when it does). A controller list may not be empty or name
+  /// the anonymous principal: either would leave the canister controlled by no one or by anyone. To make a
+  /// canister immutable on purpose, give it a blackhole canister as its only controller.
+  private func actionRefusal(action : BatonAction) : ?Text {
+    switch (action) {
+      case (#SetCanisterControllers(a)) {
+        if (a.controllers.size() == 0) {
+          return ?"refusing to leave the canister without a controller; to make it immutable on purpose, give it a blackhole canister as its only controller";
         };
+        for (c in a.controllers.vals()) {
+          if (Principal.isAnonymous(c)) { return ?"the anonymous principal cannot be a controller" };
+        };
+        null;
       };
-      last_next := JsonParse.nextPlanHash(resp);
-      if (JsonParse.failedNonNull(resp)) {
-        let summary = applySheetSummary(
-          iterations,
-          total_applied,
-          last_remaining,
-          last_next,
-          "failed=" # JsonParse.truncate(resp, 512),
-        );
-        return #ok(?summary);
+      case (#UpdateBatonSettings(a)) {
+        for (c in a.add_controllers.vals()) {
+          if (Principal.isAnonymous(c)) { return ?"the anonymous principal cannot be a controller" };
+        };
+        null;
       };
-      if (last_remaining == 0) {
-        return #ok(
-          ?applySheetSummary(iterations, total_applied, 0, last_next, ""),
-        );
+      case (#AddCommander(a)) {
+        if (a.capabilities.size() == 0) { return ?"a commander needs at least one capability" };
+        for (c in a.capabilities.vals()) {
+          if (not validCapability(c)) { return ?("not a Baton capability: " # JsonParse.truncate(c, 64)) };
+        };
+        null;
       };
-      switch (last_next) {
-        case (?h) { plan_hash := h };
-        case null {};
+      case (#ApplySheet(_)) {
+        ?"ApplySheet is no longer supported: the conductor has no apply method; file the change as its own action";
       };
+      case _ { null };
     };
-    #err(
-      applySheetSummary(
-        iterations,
-        total_applied,
-        last_remaining,
-        last_next,
-        "error=iteration cap " # Nat.toText(APPLY_ITERATION_CAP),
-      ),
-    );
   };
 
   private func executeCallCanister(a : {
@@ -462,7 +535,9 @@ persistent actor Self {
     };
     let resp : ?Text = from_candid (raw);
     switch (resp) {
-      case null { #err("empty reply") };
+      // The call ran: the proposal is executed whatever the reply holds, so nobody files it again for a reply
+      // that is not text.
+      case null { #ok(?("the call ran; its reply is not text (" # Nat.toText(raw.size()) # " bytes)")) };
       case (?text) { #ok(?JsonParse.truncate(text, JsonParse.MAX_RESULT_CHARS)) };
     };
   };
@@ -630,6 +705,11 @@ persistent actor Self {
   };
 
   private func executeAction(action : BatonAction) : async ExecuteResult {
+    switch (actionRefusal(action)) {
+      // A proposal stored before these checks is held to them when it runs.
+      case (?why) { return #err(why # "; nothing was called") };
+      case null {};
+    };
     switch (action) {
       case (#UpgradeCanister(a)) {
         await executeUpgradeCanister(a);
@@ -760,21 +840,26 @@ persistent actor Self {
         };
         let th = switch (a.new_threshold) { case (?t) t; case null threshold };
         switch (validateSigners(th, filtered)) {
-          case (#ok) { signers := filtered; threshold := th; #ok(null) };
+          case (#ok) {
+            signers := filtered;
+            threshold := th;
+            dropApprovalsOfFormerSigners();
+            #ok(null);
+          };
           case (#err(e)) { #err(e) };
         };
       };
       case (#DestroyStand(a)) {
-        // Casals.destroy_stand drains to the treasury before any IC delete.
+        // The conductor's stand_destroy drains each canister to the treasury before any IC delete.
         // This action does not call delete_canister itself.
         let casals = actor (Principal.toText(a.casals_backend)) : actor {
-          destroy_stand : shared Text -> async Text;
+          stand_destroy : shared Text -> async Text;
         };
-        let payload = "{\"stand\":\"" # a.stand # "\"}";
+        let payload = "{\"stand\":" # jsonText(a.stand) # "}";
         try {
-          let resp = await casals.destroy_stand(payload);
+          let resp = await casals.stand_destroy(payload);
           if (casalsResponseOk(resp)) { #ok(null) } else { #err(casalsErrorDetail(resp)) };
-        } catch (_) { #err("destroy_stand failed") };
+        } catch (_) { #err("stand_destroy failed") };
       };
       case (#DestroyCanister(a)) {
         switch (await destroyCanistersOnIc([a.canister_id], a.casals_backend)) {
@@ -788,12 +873,47 @@ persistent actor Self {
           case (#err(e)) { #err(e) };
         };
       };
-      case (#ApplySheet(a)) {
-        await executeApplySheet(a);
+      case (#ApplySheet(_)) {
+        // Kept so that proposals of this kind stored before still load; it no longer runs.
+        #err("ApplySheet is no longer supported: the conductor has no apply method; nothing was called");
       };
       case (#CallCanister(a)) {
         await executeCallCanister(a);
       };
+    };
+  };
+
+  /// Which ingress calls the committee takes (and pays for): ``propose``, ``approve`` and ``reject`` from its
+  /// signers, ``configure`` and ``set_public_read`` from its controllers, and a read called as an update from
+  /// those who may read; every argument but a ``propose``'s at most ``INGRESS_ARG_MAX`` bytes. Query calls and
+  /// calls from canisters are not inspected; each method checks its caller as well.
+  system func inspect({
+    caller : Principal;
+    arg : Blob;
+    msg : {
+      #approve : Any;
+      #configure : Any;
+      #cycles_balance : Any;
+      #default_proposal_expiry_secs : Any;
+      #get_proposal : Any;
+      #get_public_read : Any;
+      #list_events : Any;
+      #list_events_page : Any;
+      #list_proposals : Any;
+      #list_proposals_page : Any;
+      #list_signers : Any;
+      #propose : Any;
+      #reject : Any;
+      #set_public_read : Any;
+      #version : Any;
+    };
+  }) : Bool {
+    let small = arg.size() <= INGRESS_ARG_MAX;
+    switch (msg) {
+      case (#propose _) { isSigner(caller) }; // the IC holds an ingress argument to 2 MiB
+      case (#approve _ or #reject _) { small and isSigner(caller) };
+      case (#configure _ or #set_public_read _) { small and Principal.isController(caller) };
+      case _ { small and (public_read or isSigner(caller) or Principal.isController(caller)) };
     };
   };
 
@@ -803,6 +923,11 @@ persistent actor Self {
 
   public shared ({ caller }) func propose(action : BatonAction, expiry_secs : ?Nat) : async Nat {
     assert (isSigner(caller));
+    switch (actionRefusal(action)) { case (?why) { Runtime.trap(why) }; case null {} };
+    if (openProposalsOf(caller) >= OPEN_PROPOSALS_PER_SIGNER) {
+      Runtime.trap("a signer may have at most " # Nat.toText(OPEN_PROPOSALS_PER_SIGNER) #
+        " open proposals; let some be decided, rejected or expire first");
+    };
     let id = next_proposal_id;
     next_proposal_id += 1;
     let secs = switch (expiry_secs) {
@@ -821,6 +946,10 @@ persistent actor Self {
       created_at = now();
       expires_at = now() + secs * 1_000_000_000;
       result = null;
+    };
+    if (proposalBytes(p) > PROPOSAL_MAX_BYTES) {
+      Runtime.trap("a proposal takes at most about " # Nat.toText(PROPOSAL_MAX_BYTES) # " bytes; " #
+        "for a larger module use UpgradeCanister, which streams it from the store by its key");
     };
     log("proposed", Nat.toText(id));
     await* runIfApproved(p);
