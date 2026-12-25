@@ -55,11 +55,11 @@
   import SubnetFlags from '$lib/components/SubnetFlags.svelte';
   import CanisterControllersBadge from '$lib/components/CanisterControllersBadge.svelte';
   import { resolveWasmType, canBrowse } from '$lib/canisterTypes';
-  import { familyOf, versionOptions } from '$lib/createCanisterForm';
+  import { catalogEntryForKey, familyOf, versionOptions } from '$lib/createCanisterForm';
   import { buildPrincipalLabels, controllerLabel } from '$lib/controllerLabels';
   import { sortCanistersForDisplay, isCasalsCanister } from '$lib/orchestraGovernance';
   import { canActOnCanister, canActOnStand } from '$lib/commanderPermissions';
-  import { conductorRefusal, type ConductorAct, type RefusalContext } from '$lib/conductorRefusals';
+  import { conductorRefusal, standDeployRefusal, type ConductorAct, type RefusalContext } from '$lib/conductorRefusals';
   import { payloadShortening, readablePayload } from '$lib/eventPayload';
   import { aliasLabel } from '$lib/aliasRows';
   import { createOrchestrationLogPoll } from '$lib/orchestrationLogPoll';
@@ -645,7 +645,13 @@
         },
       ],
       submitLabel: 'Deploy',
-      onsubmit: (v) => canisterUpgrade({ stand: stand.name, wasm: text(v.wasm), reinstall: Boolean(v.reinstall) }),
+      onsubmit: (v) => {
+        // What the conductor would refuse is said before it is asked, in its own words.
+        const key = catalogEntryForKey(text(v.wasm), catalog)?.key ?? text(v.wasm);
+        const why = refusalCtx ? standDeployRefusal(key, stand.name, stand.canisters, refusalCtx) : null;
+        if (why) throw new Error(why);
+        return canisterUpgrade({ stand: stand.name, wasm: text(v.wasm), reinstall: Boolean(v.reinstall) });
+      },
     });
   }
 

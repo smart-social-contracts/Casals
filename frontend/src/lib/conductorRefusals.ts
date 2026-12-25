@@ -99,3 +99,20 @@ export function callRefusal(method: string, c: Row, ctx: RefusalContext): string
   if (method.startsWith('__')) return '__ methods cannot be called here';
   return conductorRefusal('call', c, ctx);
 }
+
+/** The canisters a stand deploy installs on (canister_upgrade with a stand): its members but the conductor itself, a
+ * Baton, a multisig and an adopted canister whose code the conductor does not know. */
+export function standDeployTargets<T extends Row>(canisters: T[], ctx: RefusalContext): T[] {
+  return canisters.filter((c) => !!c.canister_id && c.canister_id !== ctx.conductorId && !isGoverned(c) && !isGovernance(c, ctx));
+}
+
+/** The refusal of deploying the wasm `key` onto the stand `stand`, or null: no member to deploy, else the first member's. */
+export function standDeployRefusal(key: string, stand: string, canisters: Row[], ctx: RefusalContext): string | null {
+  const targets = standDeployTargets(canisters, ctx);
+  if (!targets.length) return `stand '${stand}' has no canister the conductor upgrades`;
+  for (const c of targets) {
+    const refused = deployRefusal(key, c, ctx);
+    if (refused) return refused;
+  }
+  return null;
+}
