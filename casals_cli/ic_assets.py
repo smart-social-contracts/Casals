@@ -208,4 +208,5 @@ def properties_file(files: dict[str, bytes]) -> dict[str, bytes]:
         return {}
     rules = rules_from(policy.decode("utf-8"))
     props = {f"/{p}": properties_for(f"/{p}", rules) for p in sorted(files)}
-    return {PROPERTIES_FILE: json.dumps({k: v for k, v in props.items() if any_properties(v)}, sort_keys=True).encode()}
+    kept = {k: v for k, v in props.items() if any_properties(v)}
+    return {PROPERTIES_FILE: json.dumps(kept, sort_keys=True, ensure_ascii=False).encode("utf-8")}

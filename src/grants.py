@@ -1,9 +1,8 @@
 import hashlib
-import json
 
 import chain
 from auth import KEYS, Unauthorized, chain_of, check_delegation, find, grants, holds, keys, reader_scopes, readable
-from model import Canister, Grant, matching, orchestra, page_of
+from model import Canister, Grant, clip, fitted, loads, matching, orchestra, page_of, size, wire
 from op import op
 
 CLAIM_LIMIT, CLAIM_WINDOW = 5, 3600
@@ -13,7 +12,8 @@ PUBLIC_CODES = frozenset({
     "sha256:ccadbf8d475e57765abdd4150b80abaa1cf0467e2c79b2f7f4adebc53d9b0e31",
     "sha256:0ee72a3fff6256024f93326689d0ac6e371020c41cfa925c30e4dfa63b4d9980",
 })
-REPLY_MAX = 4096
+REPLY_MAX = 4096  # UTF-8 bytes of a call_canister reply shown
+REPLY_BYTES = 1_000_000  # UTF-8 bytes of a canister_browse reply passed on
 failures = {}
 
 
@@ -66,7 +66,8 @@ def grant_list(principal, args):
     """One page of grants (``grants_from``, ``count``); ``next`` continues it."""
     scopes = reader_scopes(principal)
     got, nxt = page_of(Grant, args, "grants")
-    return {"grants": [view(g, principal) for g in got if readable(scopes, g.scope)], "next": {"grants": nxt}}
+    grants, nxt = fitted(got, nxt, lambda g: view(g, principal) if readable(scopes, g.scope) else None)
+    return {"grants": grants, "next": {"grants": nxt}}
 
 
 @op("grant.assign", at="scope")
@@ -143,12 +144,17 @@ def call_canister(principal, args):
     if not chain.is_controller(principal) and wanted not in held_calls(principal, f"stand:{c.stand.name}"):
         raise Unauthorized(f"no grant to call {method} on {c.name}")
     reply = yield from chain.call_text(c.canister_id, method, args.get("arg", ""))
-    return {"canister_id": c.canister_id, "reply": reply[:REPLY_MAX], "truncated": len(reply) > REPLY_MAX}
+    return {"canister_id": c.canister_id, "reply": clip(reply, REPLY_MAX), "truncated": len(reply.encode()) > REPLY_MAX}
 
 
 @op("canister.browse", at="canister")
 def canister_browse(principal, args):
     c = find(Canister, args["canister"])
     check_callable(c, principal)
-    reply = yield from chain.call_text(c.canister_id, "__browse__", json.dumps(args.get("query", {"action": "schema"})))
-    return {"canister_id": c.canister_id, "result": json.loads(reply)}
+    reply = yield from chain.call_text(c.canister_id, "__browse__", wire(args.get("query", {"action": "schema"})))
+    if size(reply) > REPLY_BYTES:
+        raise ValueError(f"{c.name} answered more than {REPLY_BYTES} bytes")
+    try:
+        return {"canister_id": c.canister_id, "result": loads(reply)}
+    except ValueError:
+        raise ValueError(f"{c.name} did not answer JSON: {clip(reply, 300)}") from None

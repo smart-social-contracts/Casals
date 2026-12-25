@@ -3,7 +3,7 @@ import limits
 import progress
 from auth import Unauthorized, grants, holds, is_monitor, reader_scopes, readable
 from canisters import share_viewers
-from model import Canister, Event, Section, Stand, first, orchestra, page_of, reindex_batch, reindex_pending
+from model import Canister, Event, Section, Stand, first, fitted, orchestra, page_of, reindex_batch, reindex_pending, size
 from op import SECRET, op
 from rounds import step
 from snapshots import check_keep
@@ -16,6 +16,7 @@ SHOWN = ("name", "description", "currency", "reserve", "policy", "subnets", "cre
 CANISTER = ("name", "canister_id", "kind", "wasm", "wasm_hash", "status", "public", "tags", "controllers", "cycles",
             "content", "content_sha256", "snapshot", "adopted", "vouched")
 EVENTS_MAX = 2000
+EVENTS_BYTES = 1_500_000  # UTF-8 bytes of the events one orchestra_events reply carries, under the 2 MiB a reply may be
 
 
 def canister_view(c):
@@ -30,11 +31,17 @@ def stand_view(s):
             "limits": limits.of_stand(s), "created_today": limits.count_today(s.created)}
 
 
+def section_view(s, scopes):
+    return {"name": s.name, "description": s.description, "template": s.template, "limits": s.limits,
+            # who last wrote the template: "" for one from before the conductor kept it
+            **({"template_by": s.template_by} if scopes is None else {})}
+
+
 def tree(scopes, args):
     """The page of canisters ``args`` asks for (``canisters_from``, ``count``) that ``scopes`` reads, and
     where the next page starts."""
     got, nxt = page_of(Canister, args, "canisters")
-    return [canister_view(c) for c in got if readable(scopes, f"stand:{c.stand.name}")], nxt
+    return fitted(got, nxt, lambda c: canister_view(c) if readable(scopes, f"stand:{c.stand.name}") else None)
 
 
 def one_stand(scopes, name):
@@ -73,14 +80,14 @@ def orchestra_get(principal, args):
         canisters, next_canister = tree(scopes, args)
         sections, next_section = page_of(Section, args, "sections")
         stands, next_stand = page_of(Stand, args, "stands")
-        stand_rows = [stand_view(s) for s in stands if readable(scopes, f"stand:{s.name}")]
+        stand_rows, next_stand = fitted(stands, next_stand,
+                                        lambda s: stand_view(s) if readable(scopes, f"stand:{s.name}") else None)
     seen = None if scopes is None else visible_sections(scopes)
+    sections, next_section = fitted(sections, next_section, lambda s: section_view(s, scopes) if seen is None or
+                                    s.name in seen else None)
     return {**shown, "limits": limits.effective(o.limits), "limit_defaults": limits.DEFAULTS,
             "canister_id": chain.self_id(), "scoped": scopes is not None, "canisters": canisters,
-            "sections": [{"name": s.name, "description": s.description, "template": s.template, "limits": s.limits,
-                          # who last wrote the template: "" for one from before the conductor kept it
-                          **({"template_by": s.template_by} if scopes is None else {})}
-                         for s in sections if seen is None or s.name in seen],
+            "sections": sections,
             "stands": stand_rows,
             "next": {"canisters": next_canister, "sections": next_section, "stands": next_stand},
             "email": o.contacts.get(principal, ""), "contacts": o.contacts if sees_contacts(principal) else {}}
@@ -122,8 +129,15 @@ def orchestra_events(principal, args):
 
     keep = [e for e in evs if mine(e)
             and args.get("type", e.type) == e.type and args.get("canister_id", e.canister_id) == e.canister_id]
-    return {"events": [{"idx": e._id, "type": e.type, "caller": e.caller, "canister_id": e.canister_id,
-                        "payload": payload(e), "ts": e.ts} for e in reversed(keep)]}
+    out, left = [], EVENTS_BYTES
+    for e in reversed(keep):
+        view = {"idx": e._id, "type": e.type, "caller": e.caller, "canister_id": e.canister_id, "payload": payload(e),
+                "ts": e.ts}
+        left -= size(view) + 2
+        if left < 0:
+            return {"events": out, "more": True}  # the newest that fit; a smaller take, or a type, reads the rest
+        out.append(view)
+    return {"events": out}
 
 
 def insider(principal):
@@ -230,16 +244,16 @@ def alias_set(principal, args):
     orchestra().aliases = aliases
 
 
-EMAIL_MAX = 254  # the longest address mail can carry (RFC 5321)
+EMAIL_MAX = 254  # UTF-8 bytes: the longest address mail can carry (RFC 5321 counts octets)
 
 
 def check_email(email):
     """An address as the Settings page asks for one: something@domain.tld, with no space or control character."""
     local, at, domain = email.partition("@")
     host, dot, tld = domain.rpartition(".")
-    if len(email) > EMAIL_MAX or not (local and at and host and dot and tld) or "@" in domain or any(
+    if len(email.encode()) > EMAIL_MAX or not (local and at and host and dot and tld) or "@" in domain or any(
             ch.isspace() or not ch.isprintable() for ch in email):
-        raise ValueError(f"not an email address of at most {EMAIL_MAX} characters")
+        raise ValueError(f"not an email address of at most {EMAIL_MAX} bytes")
 
 
 @op("reader")

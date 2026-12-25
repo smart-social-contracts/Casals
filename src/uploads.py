@@ -8,7 +8,7 @@ back from the store itself, so the record does not rest on the page's word for i
 import chain
 import store
 import wasms
-from model import Event, Upload, orchestra
+from model import Event, Upload, clip, orchestra
 from op import op
 
 ITEMS_MAX = 25  # one row holds them all, and a row is at most 20,000 bytes
@@ -99,7 +99,7 @@ def upload_item(principal, args):
         found["store_sha256"] = str(args.get("store_sha256", ""))
         found["files"] = int(args.get("files", 0))
     if state == "failed" and "error" not in found:
-        found["error"] = str(args.get("error", ""))[:ERROR_MAX]
+        found["error"] = clip(str(args.get("error", "")), ERROR_MAX)
     # Read the row again after the call to the store: another report may have been saved meanwhile.
     u = load(args["id"])
     items = u.items

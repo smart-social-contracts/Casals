@@ -68,7 +68,7 @@ def unbuilt():
 
 
 def template_hash(section):
-    return hashlib.sha256(json.dumps(section.template or {}, sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(section.template or {}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def by_controller(stand):

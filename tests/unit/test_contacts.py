@@ -13,7 +13,7 @@ from test_canisters import catalog
 def test_an_address_is_short_and_one_address(bad):
     catalog()
     grant("ann", "stand:d1", "canister.deploy")
-    assert "not an email address of at most 254 characters" in call("me_set", "ann", email=bad)["error"]
+    assert "not an email address of at most 254 bytes" in call("me_set", "ann", email=bad)["error"]
     assert orchestra().contacts == {}
 
 

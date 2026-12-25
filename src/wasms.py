@@ -1,7 +1,7 @@
 import chain
 import store
 from auth import find
-from model import Wasm, orchestra, page_of
+from model import Wasm, fitted, orchestra, page_of, size
 from op import op
 
 UPLOAD_SECS = 3600
@@ -10,11 +10,15 @@ RETRY_SECS = 3600  # after a revoke the store refused (stopped, out of cycles): 
 FIELDS = ("path", "sha256", "kind", "type", "memory_keep")
 
 
+FILES_BYTES = 1_500_000  # UTF-8 bytes of one wasm_files reply, under the 2 MiB of a reply
+
+
 @op("reader", read=True)
 def wasm_list(principal, args):
     """One page of wasm rows (``wasms_from``, ``count``); ``next`` continues it."""
     got, nxt = page_of(Wasm, args, "wasms")
-    return {"wasms": [{"key": w.key, **{k: getattr(w, k) for k in FIELDS}} for w in got], "next": {"wasms": nxt}}
+    wasms, nxt = fitted(got, nxt, lambda w: {"key": w.key, **{k: getattr(w, k) for k in FIELDS}})
+    return {"wasms": wasms, "next": {"wasms": nxt}}
 
 
 @op("wasm.authorize")
@@ -151,4 +155,8 @@ def wasm_upload_end(principal, args):
         return {"files": (yield from store.file(orchestra().store_id, args["key"]))}
     if "prefix" not in args:
         return {"files": {}}
-    return {"files": (yield from store.files(orchestra().store_id, args["prefix"]))}
+    files = yield from store.files(orchestra().store_id, args["prefix"])
+    if size(files) > FILES_BYTES:
+        raise ValueError(f"the files under {args['prefix']!r} take more than {FILES_BYTES} bytes to list: name a longer "
+                         "prefix")
+    return {"files": files}

@@ -2,7 +2,7 @@ import chain
 import limits
 from auth import find, holds, is_monitor, reader_scopes, readable
 from canisters import own, tc
-from model import Canister, Event, Stand, each, orchestra, page_of, resolve
+from model import Canister, Event, Stand, each, fitted, orchestra, page_of, resolve
 from op import op
 
 SUBNET_SECS = 3600
@@ -74,9 +74,8 @@ def cycles_get(principal, args):
         got, nxt = [c for c in [Canister[args["canister"]]] if c is not None], None
     else:
         got, nxt = page_of(Canister, args, "canisters")
-    return {"treasury": treasury(), "balances_at": orchestra().balances_at,
-            "canisters": [row(c) for c in got if readable(scopes, f"stand:{c.stand.name}")],
-            "next": {"canisters": nxt}}
+    rows, nxt = fitted(got, nxt, lambda c: row(c) if readable(scopes, f"stand:{c.stand.name}") else None)
+    return {"treasury": treasury(), "balances_at": orchestra().balances_at, "canisters": rows, "next": {"canisters": nxt}}
 
 
 REFRESH_SECS = 60  # how often a reader of part of the orchestra makes the conductor read balances again

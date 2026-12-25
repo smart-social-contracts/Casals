@@ -3,7 +3,7 @@ import limits
 from auth import KEYS
 from canisters import provision, share_viewers
 from grants import upsert, view
-from model import Canister, Grant, Section, Stand, Wasm, first, matching, orchestra, page, page_of, resolve, set_build
+from model import Canister, Grant, Section, Stand, Wasm, first, fitted, matching, orchestra, page, page_of, resolve, set_build
 from op import op
 from orchestra import check_principals, monitor_setting, new_read_key
 from rounds import schedule, step
@@ -160,16 +160,16 @@ def orchestra_export(principal, args):
     belong to it, and a stand whose section is on another page comes under ``{"name"}`` alone: callers
     merge sections by name."""
     o = orchestra()
-    wasms, next_wasm = page_of(Wasm, args, "wasms")
-    grants, next_grant = page_of(Grant, args, "grants")
-    sections, next_section = page_of(Section, args, "sections")
-    stands, next_stand = page_of(Stand, args, "stands")
+    wasms, next_wasm = fitted(*page_of(Wasm, args, "wasms"), lambda w: export_row(Wasm, w))
+    grants, next_grant = fitted(*page_of(Grant, args, "grants"), lambda g: view(g, principal))
+    sections, next_section = fitted(*page_of(Section, args, "sections"), lambda sec: export_row(Section, sec))
+    stands, next_stand = fitted(*page_of(Stand, args, "stands"), lambda st: [st.section.name, {
+        **export_row(Stand, st), "canisters": [export_row(Canister, c) for c in st.canisters]}])
     by_section = {}
-    for st in stands:
-        by_section.setdefault(st.section.name, []).append(
-            {**export_row(Stand, st), "canisters": [export_row(Canister, c) for c in st.canisters]})
-    out = [{**export_row(Section, sec), "stands": by_section.pop(sec.name, [])} for sec in sections]
+    for section, st in stands:
+        by_section.setdefault(section, []).append(st)
+    out = [{**sec, "stands": by_section.pop(sec[Section.__alias__], [])} for sec in sections]
     return {**{k: getattr(o, k) for k in SETTINGS}, "deployer": o.deployer, "built_at": o.built_at,
-            "wasms": [export_row(Wasm, w) for w in wasms], "grants": [view(g, principal) for g in grants],
+            "wasms": wasms, "grants": grants,
             "sections": out + [{"name": name, "stands": st} for name, st in by_section.items()],
             "next": {"wasms": next_wasm, "grants": next_grant, "sections": next_section, "stands": next_stand}}

@@ -1,12 +1,11 @@
 import hashlib
-import json
 
 import chain
 import locks
 import progress
 import store
 from auth import Unauthorized, find, holds, reader_scopes, readable
-from model import Canister, Event, orchestra, resolve
+from model import Canister, Event, loads, orchestra, resolve
 from op import op
 from rounds import schedule, step
 
@@ -53,7 +52,7 @@ def wanted(c, content=None):
     published = (yield from store.files(orchestra().store_id, prefix + "/")) if content else {}
     props = {}
     if prefix + "/" + PROPERTIES in published:
-        props = json.loads((yield from store.read(orchestra().store_id, prefix + "/" + PROPERTIES)))
+        props = loads((yield from store.read(orchestra().store_id, prefix + "/" + PROPERTIES)))
         if not isinstance(props, dict):
             raise ValueError(f"{prefix}/{PROPERTIES} is not an object of files' asset properties")
         props = {k: checked_props(v, k) for k, v in props.items()}

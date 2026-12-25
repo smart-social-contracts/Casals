@@ -70,8 +70,21 @@ def parse_icp_output(output: str):
         return text
 
 
+def raw_json(text: str) -> str:
+    """JSON text with its non-ASCII as it is, not as \\u escapes, which is how the conductor's runtime reads it
+    (escaped surrogate pairs, which json.dumps writes for an emoji, are not). Text that is not JSON is left as it is."""
+    if "\\u" not in text:
+        return text
+    try:
+        raw = json.dumps(json.loads(text), ensure_ascii=False)
+        raw.encode("utf-8")  # a lone surrogate stays escaped
+    except (ValueError, UnicodeError):
+        return text
+    return raw
+
+
 def candid_text_arg(json_str: str) -> str:
-    escaped = json_str.replace("\\", "\\\\").replace('"', '\\"')
+    escaped = raw_json(json_str).replace("\\", "\\\\").replace('"', '\\"')
     return f'("{escaped}")'
 
 

@@ -11,7 +11,7 @@ import snapshots
 from auth import find, readable, reader_scopes
 from canisters import check_deployable, install, install_mode, record_running, went_in
 from content import check_page
-from model import Canister, Deployment, Event, Wasm, first
+from model import Canister, Deployment, Event, Wasm, clip, first
 from op import op
 from rounds import schedule, step
 
@@ -26,7 +26,7 @@ def enter(d, name):
 
 def event(d, kind, error=""):
     Event(type=kind, caller=d.undone_by or d.caller, canister_id=d.canister_id, ts=chain.now(),
-          payload={"canister": d.canister, "wasm": d.wasm, "deployment": int(d._id), **({"error": error[:1000]} if error else {})})
+          payload={"canister": d.canister, "wasm": d.wasm, "deployment": int(d._id), **({"error": clip(error, 1000)} if error else {})})
 
 
 def close(d, name, kind, error=""):
@@ -43,24 +43,24 @@ def failed(id, error):
         return  # it had ended; only what came after it (pruning snapshots) failed
     c = first(Canister, "canister_id", d.canister_id)
     if d.step in ("install", "check"):
-        d.error = error[:ERROR_MAX]
+        d.error = clip(error, ERROR_MAX)
         enter(d, "restore")
         schedule("deploy", id, first=True)
     elif d.step == "restore" and [s for s, _ in d.log].count("restore") < RESTORE_TRIES:
         enter(d, "restore")
         schedule("deploy", id)  # behind the others: one that hangs would otherwise hold them up for an hour
     elif d.step == "restore":
-        d.error = f"{d.error}\nPutting the previous version back failed too: {error}"[:ERROR_MAX]
+        d.error = clip(f"{d.error}\nPutting the previous version back failed too: {error}", ERROR_MAX)
         if c:
             snapshots.taken(c, d.snapshot, f"before the failed upgrade to {d.wasm}")
         close(d, "failed", "canister_upgrade_failed", d.error)
     elif d.step == "undo":
-        d.error = f"Undo failed: {error}"[:ERROR_MAX]
+        d.error = clip(f"Undo failed: {error}", ERROR_MAX)
         event(d, "canister_undo_failed", error)
         d.undone_by, d.active = "", None
         enter(d, "done")
     else:
-        d.error, d.untouched = error[:ERROR_MAX], True
+        d.error, d.untouched = clip(error, ERROR_MAX), True
         close(d, "failed", "canister_upgrade_failed", d.error)
 
 
@@ -118,7 +118,7 @@ def advance(id):
         except Exception as e:
             if Deployment.load(id).step not in ("install", "check"):
                 return True  # the watchdog has given this round up and put the previous version back
-            d.error = str(e)[:ERROR_MAX]
+            d.error = clip(str(e), ERROR_MAX)
             enter(d, "restore")
         else:
             if Deployment.load(id).step != "check":

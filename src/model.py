@@ -1,4 +1,5 @@
 import json
+import re
 
 from ic_python_db import Boolean, Database, Entity, Integer, ManyToOne, OneToMany, String
 
@@ -10,16 +11,56 @@ PAGE_MAX = 500
 PROPS_BATCH = 1
 
 
+def wire(value):
+    """JSON text as the conductor writes it everywhere, on a laptop as on the canister: non-ASCII as it is."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def size(value):
+    """The UTF-8 bytes of ``value`` as JSON: what a reply carries and what stable memory keeps of it."""
+    return len(wire(value).encode())
+
+
+def clip(text, most):
+    """``text`` cut to at most ``most`` UTF-8 bytes, never inside a character."""
+    raw = text.encode()
+    return text if len(raw) <= most else raw[:most].decode("utf-8", "ignore")
+
+
+# A JSON escape of a surrogate: a pair (high, low) stands for one character, either one alone for none. An escaped
+# backslash is matched first, so that the text after it is not read as an escape.
+SURROGATES = re.compile(r"\\\\|\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})|\\u[dD][89a-fA-F][0-9a-fA-F]{2}")
+
+
+def _character(m):
+    if m.group(0) == "\\\\":
+        return m.group(0)
+    if m.group(1):
+        return chr(0x10000 + ((int(m.group(1), 16) - 0xD800) << 10) + int(m.group(2), 16) - 0xDC00)
+    return "\ufffd"
+
+
+def loads(text):
+    """json.loads of text somebody else wrote (a caller's arguments, a canister's reply, a file in the store): an
+    escaped surrogate pair is read as the character it stands for and a lone one as U+FFFD, so that no text with a
+    lone surrogate, which no stable map can keep, comes out of it, whatever the runtime's json does with them."""
+    if isinstance(text, (bytes, bytearray)):
+        text = bytes(text).decode("utf-8")
+    if "\\u" in text:
+        text = SURROGATES.sub(_character, text)
+    return json.loads(text)
+
+
 class Json(String):
     # Read gives a copy; write by assignment, in-place edits are not saved.
     def __init__(self, default=None):
-        super().__init__(default=json.dumps(default))
+        super().__init__(default=wire(default))
 
     def __get__(self, obj, t=None):
-        return self if obj is None else json.loads(super().__get__(obj, t))
+        return self if obj is None else loads(super().__get__(obj, t))
 
     def __set__(self, obj, value):
-        super().__set__(obj, json.dumps(value))
+        super().__set__(obj, wire(value))
 
 
 class Orchestra(Entity):
@@ -242,6 +283,24 @@ def page_of(cls, args, name):
     return page(cls, args.get(key) or 1, args.get("count") or PAGE_MAX)
 
 
+LIST_BYTES = 400_000  # UTF-8 bytes of one list of a reply: the four of orchestra_get stay under the 2 MiB of a reply
+
+
+def fitted(rows, nxt, view, most=None):
+    """``view`` of each of ``rows`` (one page; ``view`` gives None for a row the caller does not see) while they fit
+    in ``most`` UTF-8 bytes, and where the next page starts: at the first row left out, else at ``nxt``."""
+    out, left = [], LIST_BYTES if most is None else most
+    for row in rows:
+        v = view(row)
+        if v is None:
+            continue
+        left -= size(v) + 2
+        if left < 0 and out:
+            return out, int(row._id)
+        out.append(v)
+    return out, nxt
+
+
 def each(cls):
     """Every row of ``cls``, a page at a time. Only for loops that await per row, so that no
     message handles more than a page; lists use page_of, lookups matching."""
@@ -256,7 +315,7 @@ def stand_state(stand):
 
 
 def set_build(stand, built_at=0, error=""):
-    stand.built_at, stand.build_error = built_at, error
+    stand.built_at, stand.build_error = built_at, clip(error, 2000)
     stand.state = stand_state(stand)
 
 

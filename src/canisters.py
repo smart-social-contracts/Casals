@@ -1,4 +1,3 @@
-import json
 
 import chain
 import limits
@@ -8,7 +7,7 @@ import store
 from auth import Unauthorized, find, holds, orchestra_wide
 from content import check_hash, check_page
 import sweeper
-from model import Canister, Event, Stand, Wasm, check_name, each, first, orchestra, rename, resolve
+from model import Canister, Event, Stand, Wasm, check_name, clip, each, first, loads, orchestra, rename, resolve
 from op import op
 
 CREATE_CYCLES = 2_000_000_000_000  # the default deposit; a policy's "create" overrides it (create_deposit)
@@ -126,16 +125,25 @@ def provision(c, controller=False):
     c.status = "installed"
 
 
+def answer(reply):
+    """A config call's JSON reply, or {} for one that is not an object of JSON."""
+    try:
+        got = loads(reply)
+    except ValueError:
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
 def configure(c, call):
     target = call.get("canister") or c.canister_id
     if call.get("text"):
         reply = yield from chain.call_text(target, call["method"], call["arg"])
-        failed = reply.startswith("{") and json.loads(reply).get("ok") is False
+        failed = reply.startswith("{") and answer(reply).get("ok") is False
     else:
         reply = yield from chain.call(target, call["method"], call["arg"])
         failed = any(tag in reply.split("=")[0].lower() for tag in ("err", "5_048_165"))  # untyped replies hash labels
     if failed:
-        raise Exception(f"{c.name}.{call['method']}: {reply[:300]}")
+        raise Exception(f"{c.name}.{call['method']}: {clip(reply, 300)}")
 
 
 def stand_controllers(c, stand):
@@ -432,7 +440,7 @@ def upgrade(principal, targets, w, mode):
     except Exception as e:
         for c, *_ in taken:
             Event(type="canister_upgrade_failed", caller=principal, canister_id=c.canister_id,
-                  payload={"canister": c.name, "wasm": w.key, "error": str(e)[:1000]}, ts=chain.now())
+                  payload={"canister": c.name, "wasm": w.key, "error": clip(str(e), 1000)}, ts=chain.now())
         for c, wasm, wasm_hash, snap in taken:
             if (yield from went_in(c.canister_id, wasm_hash, w.sha256, mode)):
                 yield from chain.snapshot(c.canister_id, "load", snap)

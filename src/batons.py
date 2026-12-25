@@ -1,11 +1,10 @@
 import base64
-import json
 
 import chain
 from auth import Unauthorized, find, reader_scopes, readable
 from content import bundle_hash, wanted
 from grants import held_calls
-from model import Canister, Stand, Wasm, first, matching, orchestra, page_of, resolve
+from model import Canister, Stand, Wasm, clip, first, loads, matching, orchestra, page_of, resolve, wire
 from op import op
 
 BATON = "orchestration-baton@"
@@ -31,13 +30,13 @@ def members(args):
 
 def propose(baton, method, payload):
     ids = [t["canister_id"] for t in payload]
-    reply = json.loads((yield from chain.call_text(baton.canister_id, method, json.dumps(
+    reply = loads((yield from chain.call_text(baton.canister_id, method, wire(
         {"affected_canisters": ids, "payload": {"targets": payload, "snapshots_keep": orchestra().snapshots_keep}}))))
     if not reply.get("action_id"):
         raise Exception(f"baton {baton.name}: {reply}")
     action = str(reply["action_id"])
     vote = yield from chain.call_text(baton.canister_id, "submit_approval", action)
-    return {"action_id": action, "baton": baton.name, "baton_id": baton.canister_id, "vote": vote[:200]}
+    return {"action_id": action, "baton": baton.name, "baton_id": baton.canister_id, "vote": clip(vote, 200)}
 
 
 def readable_baton(principal, canister_id):
@@ -48,7 +47,7 @@ def readable_baton(principal, canister_id):
 
 
 def read(baton, method, arg=None):
-    reply = json.loads((yield from chain.call_text(baton.canister_id, method, arg)))
+    reply = loads((yield from chain.call_text(baton.canister_id, method, arg)))
     if isinstance(reply, dict) and reply.get("ok") is False:
         raise Exception(f"baton {baton.name}: {reply.get('error')}")
     return reply
@@ -86,7 +85,7 @@ def baton_failures(principal, args):
         try:
             actions = yield from read(c, "list_actions")
         except Exception as e:
-            unread.append({"baton": c.name, "error": str(e)[:300]})
+            unread.append({"baton": c.name, "error": clip(str(e), 300)})
             continue
         for a in actions:
             last = (a.get("phase_log") or [{}])[-1]
@@ -95,7 +94,7 @@ def baton_failures(principal, args):
                 out.append({"stand": c.stand.name, "baton": c.name, "action_id": a.get("action_id"),
                             "action_type": a.get("action_type"), "label": a.get("release_label") or "",
                             "status": a["status"], "phase": last.get("phase", ""),
-                            "detail": str(last.get("detail", ""))[:500], "at": at})
+                            "detail": clip(str(last.get("detail", "")), 500), "at": at})
     return {"failures": out, "unread": unread, "next": {"canisters": nxt}}
 
 
@@ -252,13 +251,13 @@ def baton_propose_release(principal, args):
     for key in ("not_before", "bake_window_seconds"):
         if args.get(key) is not None:
             payload[key] = int(args[key])
-    reply = json.loads((yield from chain.call_text(baton.canister_id, "propose_release", json.dumps({"payload": payload}))))
+    reply = loads((yield from chain.call_text(baton.canister_id, "propose_release", wire({"payload": payload}))))
     if not reply.get("action_id"):
         raise Exception(f"baton {baton.name}: {reply.get('error') or reply}")
     action = str(reply["action_id"])
     vote = yield from chain.call_text(baton.canister_id, "submit_approval", action)
     return {"action_id": action, "baton": baton.name, "baton_id": baton.canister_id, "steps": reply.get("steps"),
-            "vote": vote[:200], "members": [m["role"] for m in out]}
+            "vote": clip(vote, 200), "members": [m["role"] for m in out]}
 
 
 @op("canister.deploy", at="stand")
@@ -273,13 +272,13 @@ def baton_propose_restore(principal, args):
             raise ValueError(f"every target must be on stand '{stand.name}'")
         targets.append({"canister_id": c.canister_id, "snapshot_id": str(t["snapshot_id"])})
     payload = {"targets": targets, "label": str(args.get("label") or ""), "snapshots_keep": orchestra().snapshots_keep}
-    reply = json.loads((yield from chain.call_text(baton.canister_id, "propose_snapshot_restore",
-                                                   json.dumps({"payload": payload}))))
+    reply = loads((yield from chain.call_text(baton.canister_id, "propose_snapshot_restore",
+                                                   wire({"payload": payload}))))
     if not reply.get("action_id"):
         raise Exception(f"baton {baton.name}: {reply.get('error') or reply}")
     action = str(reply["action_id"])
     vote = yield from chain.call_text(baton.canister_id, "submit_approval", action)
-    return {"action_id": action, "baton": baton.name, "baton_id": baton.canister_id, "vote": vote[:200]}
+    return {"action_id": action, "baton": baton.name, "baton_id": baton.canister_id, "vote": clip(vote, 200)}
 
 
 @op("canister.deploy", at="stand")
@@ -351,7 +350,7 @@ def actions_since(baton, version, since):
         return [a for a in (yield from read(baton, "list_actions")) if (a.get("proposed_at") or 0) > since]
     out, before = [], None
     while True:
-        page = yield from read(baton, "list_actions_page", json.dumps({"before": before} if before else {}))
+        page = yield from read(baton, "list_actions_page", wire({"before": before} if before else {}))
         for a in page["actions"]:
             if (a.get("proposed_at") or 0) <= since:
                 return out
