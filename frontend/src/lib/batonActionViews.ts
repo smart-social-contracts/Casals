@@ -17,7 +17,9 @@ import {
   finishView,
   flagText,
   listOf,
+  jsonTextRows,
   nsText,
+  nsWithDigits,
   prefixed,
   pythonTruthy,
   rawRow,
@@ -146,7 +148,7 @@ function smokeSpec(): Spec {
     arg: (value, at) => {
       if (value === null) return [row(at, 'Argument', '() — no argument')];
       if (typeof value !== 'string') {
-        return [warn(at, 'Argument', rawText(value), 'The smoke-test argument is not text: the Baton sends Python\'s str() of it as one text value.')];
+        return [warn(at, 'Argument', rawText(value, at), 'The smoke-test argument is not text: the Baton sends Python\'s str() of it as one text value.')];
       }
       return value.trim()
         ? [warn(at, 'Argument', `(${JSON.stringify(value.trim())})`, 'The canister receives this text in the smoke-test call.', { long: value.length > 120 })]
@@ -171,7 +173,7 @@ function smokeRows(at: Walk, value: unknown): ApprovalRow[] {
 }
 
 export const APPROVAL_POLICY_SPEC: Spec = {
-  threshold: (value, at) => [row(at, 'Approvals needed', rawText(value))],
+  threshold: (value, at) => [row(at, 'Approvals needed', rawText(value, at))],
   eligible: (value, at) => principalList(at, 'May approve', value),
   required: (value, at) => principalList(at, 'Must approve', value),
 };
@@ -185,14 +187,16 @@ function approvalPolicyField(): Spec[string] {
   return {
     show: (value, at) => {
       let policy: unknown = value;
+      const asSent: ApprovalRow[] = [];
       if (typeof value === 'string') {
+        asSent.push(...jsonTextRows(at, 'Approval policy, as sent', value));
         try {
           policy = JSON.parse(value);
         } catch {
-          return [rawRow(at, value, 'the approval policy is not JSON')];
+          return asSent;
         }
       }
-      const rows = prefixed('Approval policy', accountFor(policy, APPROVAL_POLICY_SPEC, at));
+      const rows = [...asSent, ...prefixed('Approval policy', accountFor(policy, APPROVAL_POLICY_SPEC, at))];
       rows.unshift(row(at, 'Approval policy', 'this proposal\'s own',
         { note: 'The Baton takes it only when it is at least as strict as its configured policy; it refuses a laxer one.' }));
       return rows;
@@ -219,7 +223,7 @@ function snapshotsKeepField(ctx: BatonViewContext): Spec[string] {
 
 function bakeWindowField(ctx: BatonViewContext): Spec[string] {
   return {
-    show: (value, at) => [row(at, 'Bake window', `${rawText(value)} s`, { note: 'The Baton waits this long after the change before it marks the action complete.' })],
+    show: (value, at) => [row(at, 'Bake window', `${rawText(value, at)} s`, { note: 'The Baton waits this long after the change before it marks the action complete.' })],
     absent: (at) => [row(at, 'Bake window', ctx.config?.bake_window_seconds != null ? `${ctx.config.bake_window_seconds} s (the Baton's setting)` : 'the Baton\'s setting')],
   };
 }
@@ -251,9 +255,9 @@ function upgradeTargetSpec(ctx: BatonViewContext): Spec {
     registry_namespace: textField('Store namespace'),
     registry_path: textField('Store path'),
     wasm_hash: hashRow('Installs module sha256', 'The Baton installs the store file only when its bytes have this sha256.'),
-    wasm_key: (value, at) => [row(at, 'Catalog key', rawText(value).replace(/^"|"$/g, ''), { note: 'A label from Casals\' catalog: the Baton does not read it.' })],
+    wasm_key: (value, at) => [row(at, 'Catalog key', rawText(value, at).replace(/^"|"$/g, ''), { note: 'A label from Casals\' catalog: the Baton does not read it.' })],
     upgrade_memory_keep: {
-      show: (value, at) => [row(at, 'Keep Wasm memory', flagText(value, batonFlag))],
+      show: (value, at) => [row(at, 'Keep Wasm memory', flagText(value, batonFlag, at))],
       absent: (at) => [row(at, 'Keep Wasm memory', 'yes (the Baton\'s default)')],
     },
     upgrade_args_hex: {
@@ -262,7 +266,7 @@ function upgradeTargetSpec(ctx: BatonViewContext): Spec {
     },
     expected_module_hash: hashRow('Module hash now', 'Pre-flight refuses the upgrade unless the canister runs this module.'),
     require_health: {
-      show: (value, at) => [row(at, 'Health check after', flagText(value, batonFlag))],
+      show: (value, at) => [row(at, 'Health check after', flagText(value, batonFlag, at))],
       absent: (at) => [],
     },
     smoke_test: (value, at) => smokeRows(at, value),
@@ -290,6 +294,8 @@ export function upgradePayloadSpec(ctx: BatonViewContext): Spec {
     snapshots_keep: snapshotsKeepField(ctx),
     bake_window_seconds: bakeWindowField(ctx),
     approval_policy: approvalPolicyField(),
+    not_before: (value, at) => value === null ? [row(at, 'not_before', 'none')]
+      : [warn(at, 'not_before', nsWithDigits(value, at), 'A managed upgrade does not wait for not_before: the Baton runs it as soon as it is approved. Only a stand release waits.')],
   };
 }
 
@@ -358,12 +364,12 @@ export const RELEASE_INFO_SPEC: Spec = {
 
 function wasmRefSpec(): Spec {
   return {
-    key: (value, at) => [row(at, 'Catalog key', rawText(value).replace(/^"|"$/g, ''), { note: 'A label: the Baton installs namespace/path, not this key.' })],
+    key: (value, at) => [row(at, 'Catalog key', rawText(value, at).replace(/^"|"$/g, ''), { note: 'A label: the Baton installs namespace/path, not this key.' })],
     namespace: textField('Store namespace'),
     path: textField('Store path'),
     module_hash: hashRow('Module sha256', 'The Baton installs the store file only when its bytes have this sha256.'),
     memory_keep: {
-      show: (value, at) => [row(at, 'Keep Wasm memory', flagText(value, pythonTruthy))],
+      show: (value, at) => [row(at, 'Keep Wasm memory', flagText(value, pythonTruthy, at))],
       absent: (at) => [row(at, 'Keep Wasm memory', 'no')],
     },
     arg_hex: {
@@ -392,9 +398,9 @@ export const PROPS_ENTRY_SPEC: Spec = {
     const lines = Object.entries(rec).map(([k, v]) => `${shownText(k)}: ${typeof v === 'string' ? shownText(v) : rawText(v)}`);
     return [warn(at, 'Response headers', lines.join('\n') || '(none)', 'The frontend serves this file with these headers.', { long: lines.length > 2 })];
   },
-  max_age: (value, at) => [row(at, 'max_age', rawText(value))],
-  enable_aliasing: (value, at) => [row(at, 'Aliasing', rawText(value))],
-  allow_raw_access: (value, at) => [row(at, 'Raw access', rawText(value))],
+  max_age: (value, at) => [row(at, 'max_age', rawText(value, at))],
+  enable_aliasing: (value, at) => [row(at, 'Aliasing', rawText(value, at))],
+  allow_raw_access: (value, at) => [row(at, 'Raw access', rawText(value, at))],
 };
 
 function propsRows(at: Walk, value: unknown): ApprovalRow[] {
@@ -414,7 +420,7 @@ export const BUNDLE_SPEC: Spec = {
 
 export const HTTP_CHECK_SPEC: Spec = {
   path: textField('Path'),
-  status: (value, at) => [row(at, 'Status', rawText(value))],
+  status: (value, at) => [row(at, 'Status', rawText(value, at))],
   contains: textField('Body contains'),
 };
 
@@ -466,7 +472,7 @@ function maintenanceSpec(ctx: BatonViewContext): Spec {
     },
     message: textField('Maintenance message'),
     title: textField('Maintenance title'),
-    duration_seconds: (value, at) => [row(at, 'Announced duration', `${rawText(value)} s`)],
+    duration_seconds: (value, at) => [row(at, 'Announced duration', `${rawText(value, at)} s`)],
     copy_paths: {
       show: (value, at) => {
         if (value === null) return [row(at, 'Files kept through the window', BATON_DEFAULT_COPY_PATHS.join('\n'))];
@@ -486,7 +492,7 @@ export function releasePayloadSpec(ctx: BatonViewContext): Spec {
     maintenance: (value, at) => value === null ? [row(at, 'Maintenance page', 'none')] : accountFor(value, maintenanceSpec(ctx), at),
     not_before: {
       show: (value, at) => value === null ? [row(at, 'Starts', 'as soon as it is approved')]
-        : [row(at, 'Starts no earlier than', nsText(value), { note: 'Once approved, the Baton waits until then.' })],
+        : [row(at, 'Starts no earlier than', nsWithDigits(value, at), { note: 'Once approved, the Baton waits until then.' })],
       absent: (at) => [row(at, 'Starts', 'as soon as it is approved')],
     },
     bake_window_seconds: bakeWindowField(ctx),
@@ -547,12 +553,12 @@ export function grantPayloadSpec(ctx: BatonViewContext): Spec {
       return [row(at, 'Canisters', value.map((cid) => (typeof cid === 'string' ? canisterName(ctx, cid.trim()) : rawText(cid))).join('\n') || '(none)', { long: value.length > 3 })];
     },
     revoke: {
-      show: (value, at) => [row(at, 'Grant or revoke', value === true ? 'revoke' : value === false ? 'grant' : `${pythonTruthy(value) ? 'revoke' : 'grant'} (stored as ${rawText(value)})`)],
+      show: (value, at) => [row(at, 'Grant or revoke', value === true ? 'revoke' : value === false ? 'grant' : `${pythonTruthy(value) ? 'revoke' : 'grant'} (stored as ${rawText(value, at)})`)],
       absent: (at) => [row(at, 'Grant or revoke', 'grant')],
     },
     expires_at: {
       show: (value, at) => value === null ? [warn(at, 'Expires', 'never', 'The grant has no expiry: the principal stays a controller until a revoke.')]
-        : [row(at, 'Expires', nsText(value), { note: 'The Baton removes the controller again then.' })],
+        : [row(at, 'Expires', nsWithDigits(value, at), { note: 'The Baton removes the controller again then.' })],
       absent: (at) => [warn(at, 'Expires', 'never', 'The grant has no expiry: the principal stays a controller until a revoke.')],
     },
     reason: textField('Reason'),
@@ -574,10 +580,9 @@ function blocksFor(payload: unknown, listKey: string, titleOf: (item: Record<str
   rowsOf: (item: unknown, at: Walk) => ApprovalRow[], spec: Spec, at: Walk, firstTitle: string): ApprovalBlock[] {
   const rec = asRecord(payload);
   if (!rec) return [{ title: firstTitle, rows: [rawRow(at, payload, 'the payload should be an object')] }];
-  const { [listKey]: list, ...rest } = rec;
-  const restSpec: Spec = Object.fromEntries(Object.entries(spec).filter(([k]) => k !== listKey));
+  const list = rec[listKey];
   const blocks: ApprovalBlock[] = [];
-  const general = accountFor(rest, restSpec, at);
+  const general = accountFor(rec, spec, at, [listKey]);
   if (general.length) blocks.push({ title: firstTitle, rows: general });
   const listAt = child(at, listKey);
   if (!Object.prototype.hasOwnProperty.call(rec, listKey)) {
@@ -588,7 +593,7 @@ function blocksFor(payload: unknown, listKey: string, titleOf: (item: Record<str
     list.forEach((item, i) => {
       const r = asRecord(item);
       const cid = typeof r?.canister_id === 'string' ? r.canister_id.trim() : undefined;
-      blocks.push({ title: titleOf(r, i), canisterId: cid, rows: rowsOf(item, child(listAt, i)) });
+      blocks.push({ title: titleOf(r, i), canisterId: cid, rows: rowsOf(item, child(listAt, i, list)) });
     });
   }
   return blocks;

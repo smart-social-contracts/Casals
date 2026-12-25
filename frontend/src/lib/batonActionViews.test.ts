@@ -380,7 +380,7 @@ describe('controller grant', () => {
     assert.equal(rowAt(v, 'principal')[0].tone, 'warn');
     assert.match(rowAt(v, 'targets')[0].value, /app-backend[\s\S]*app-frontend/);
     assert.equal(rowAt(v, 'revoke')[0].value, 'grant');
-    assert.match(rowAt(v, 'expires_at')[0].value, /UTC$/);
+    assert.match(rowAt(v, 'expires_at')[0].value, /UTC \(/);
   });
 
   it('warns that a grant without expires_at is permanent', () => {

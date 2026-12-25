@@ -10,6 +10,7 @@ import { idlFactory } from './conductor';
 import { icHost, isLocalHost } from './ic-host';
 import { governanceConsoleUrl } from './orchestrationNav';
 import { mergeSections, readAll } from './pages';
+import { parseJsonExact } from './jsonText';
 
 export { icHost } from './ic-host';
 
@@ -280,7 +281,7 @@ function _actor(update: boolean, as?: Identity): Promise<any> {
 }
 
 async function _call<T>(method: string, args: object = {}, update = true, as?: Identity): Promise<T> {
-  const reply = JSON.parse(await (await _actor(update, as))[method](JSON.stringify(args)));
+  const reply = parseJsonExact(await (await _actor(update, as))[method](JSON.stringify(args))) as { ok?: boolean; error?: string } | null;
   if (reply?.ok === false) throw new Error(reply.error || `${method} failed`);
   return reply as T;
 }

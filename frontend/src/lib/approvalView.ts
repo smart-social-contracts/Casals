@@ -8,7 +8,8 @@
  * too. Pure: no agent or canister calls, so node:test imports it directly.
  */
 
-import { decodeCandid, hasUnseenCharacters, quoteText, type DecodedArg } from './candidText.ts';
+import { decodeCandid, escapeUnseen, hasUnseenCharacters, quoteText, type DecodedArg } from './candidText.ts';
+import { exactNumberText, jsonAsSent, jsonValueText } from './jsonText.ts';
 import { sha256Hex } from './sha256.ts';
 
 export type RowTone = 'plain' | 'warn' | 'raw';
@@ -48,6 +49,9 @@ export interface Walk {
   path: string;
   unknown: string[];
   warnings: string[];
+  /** the object or list the current value sits in, and its key there: a number's digits as sent are kept per holder */
+  holder?: object;
+  key?: string;
 }
 
 export type Show = (value: unknown, at: Walk) => ApprovalRow[];
@@ -64,9 +68,10 @@ export function startWalk(): Walk {
   return { path: '', unknown: [], warnings: [] };
 }
 
-export function child(at: Walk, key: string | number): Walk {
-  const path = typeof key === 'number' ? `${at.path}[${key}]` : at.path ? `${at.path}.${key}` : key;
-  return { ...at, path };
+export function child(at: Walk, key: string | number, holder?: object): Walk {
+  const name = typeof key === 'number' ? '' : escapeUnseen(key);
+  const path = typeof key === 'number' ? `${at.path}[${key}]` : at.path ? `${at.path}.${name}` : name;
+  return { ...at, path, holder, key: holder ? String(key) : undefined };
 }
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
@@ -81,15 +86,17 @@ export function specFields(spec: Spec): string[] {
 
 /**
  * Rows for every field of `value`: the spec's fields first, in the spec's order,
- * then every other field as sent. Not an object at all: one raw row.
+ * then every other field as sent. Not an object at all: one raw row. Keys in
+ * `elsewhere` are shown by the caller (a list that gets a block per item).
  */
-export function accountFor(value: unknown, spec: Spec, at: Walk): ApprovalRow[] {
+export function accountFor(value: unknown, spec: Spec, at: Walk, elsewhere: readonly string[] = []): ApprovalRow[] {
   const rec = asRecord(value);
   if (!rec) return [rawRow(at, value, 'expected an object')];
   const rows: ApprovalRow[] = [];
   for (const [key, f] of Object.entries(spec)) {
+    if (elsewhere.includes(key)) continue;
     const field: Field = typeof f === 'function' ? { show: f } : f;
-    const here = child(at, key);
+    const here = child(at, key, rec);
     if (own(rec, key)) {
       const shown = field.show(rec[key], here);
       rows.push(...(shown.length ? shown : [rawRow(here, rec[key])]));
@@ -98,7 +105,7 @@ export function accountFor(value: unknown, spec: Spec, at: Walk): ApprovalRow[] 
     }
   }
   for (const key of Object.keys(rec)) {
-    if (!own(spec, key)) rows.push(rawRow(child(at, key), rec[key]));
+    if (!own(spec, key) && !elsewhere.includes(key)) rows.push(rawRow(child(at, key, rec), rec[key]));
   }
   return rows;
 }
@@ -108,7 +115,7 @@ export function rawRow(at: Walk, value: unknown, why = ''): ApprovalRow {
   at.unknown.push(at.path || '(payload)');
   return {
     label: at.path || 'payload',
-    value: rawText(value),
+    value: rawText(value, at),
     path: at.path,
     tone: 'raw',
     long: true,
@@ -116,22 +123,34 @@ export function rawRow(at: Walk, value: unknown, why = ''): ApprovalRow {
   };
 }
 
-/** Any value as text, whole: JSON for data, hex for bytes, `principal "…"` for principals. */
-export function rawText(value: unknown): string {
-  if (value === undefined) return '(absent)';
+/**
+ * Any value as text, whole: JSON for data with every number as sent (`at` names where the value sits), hex for
+ * bytes, `principal "…"` for principals, and every character that does not print as itself escaped.
+ */
+export function rawText(value: unknown, at?: Walk): string {
   if (value instanceof Uint8Array) return `${value.length} bytes: ${[...value].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
-  const principal = principalOf(value);
-  if (principal) return `principal ${principal}`;
-  try {
-    return JSON.stringify(value, (_k, v) => {
-      if (typeof v === 'bigint') return v.toString();
-      if (v instanceof Uint8Array) return [...v].map((b) => b.toString(16).padStart(2, '0')).join('');
-      const p = principalOf(v);
-      return p ? `principal ${p}` : v;
-    }, 2) ?? String(value);
-  } catch {
-    return String(value);
+  return jsonValueText(value, 0, at?.holder, at?.key);
+}
+
+/** A number as sent: its digits from the JSON it came from when the page kept them. */
+export function numberText(value: unknown, at: Walk): string {
+  return typeof value === 'number' ? exactNumberText(value, at.holder, at.key) : rawText(value, at);
+}
+
+/**
+ * Rows for text the canister parses as JSON: the text as sent (only whitespace outside strings moves), a warning for
+ * every key written twice in one object (the canister keeps the last), and for characters that do not print.
+ */
+export function jsonTextRows(at: Walk, label: string, value: unknown, note?: string): ApprovalRow[] {
+  if (typeof value !== 'string') return [rawRow(at, value, `${label} should be text`)];
+  const j = jsonAsSent(value);
+  const rows: ApprovalRow[] = [row(at, label, j.text || '(empty)', { long: true, ...(note ? { note } : {}) })];
+  if (!j.valid) rows.push(warn(at, `${label}: not JSON`, 'shown as written', `${label} is not valid JSON: the canister refuses it or reads it its own way.`));
+  if (j.duplicates.length) {
+    rows.push(warn(at, `${label}: keys written twice`, j.duplicates.join('\n'), `${label} names ${j.duplicates.length === 1 ? 'a key' : 'keys'} twice in one object: the canister keeps the last one written.`));
   }
+  if (j.unseen) rows.push(warn(at, `${label}: unseen characters`, 'shown as \\u{…}', `${label} holds characters that do not print as themselves.`));
+  return rows;
 }
 
 /** The text of a Principal-like object, else ''. */
@@ -183,9 +202,9 @@ export function batonFlag(value: unknown): boolean {
 }
 
 /** `yes` / `no`, saying when the stored value is not a plain boolean the way the canister reads it. */
-export function flagText(value: unknown, read: (v: unknown) => boolean): string {
+export function flagText(value: unknown, read: (v: unknown) => boolean, at?: Walk): string {
   const on = read(value);
-  return typeof value === 'boolean' ? (on ? 'yes' : 'no') : `${on ? 'yes' : 'no'} (stored as ${rawText(value)})`;
+  return typeof value === 'boolean' ? (on ? 'yes' : 'no') : `${on ? 'yes' : 'no'} (stored as ${rawText(value, at)})`;
 }
 
 /** Rows for a Candid argument sent as hex or bytes: decoded text, every byte in hex, and a warning when not empty. */
@@ -221,15 +240,13 @@ export function base64ContentRows(at: Walk, label: string, value: unknown): Appr
   const text = utf8OrNull(bytes);
   return [
     row(at, `${label}, sha256`, `${sha256Hex(bytes)} (${bytes.length.toLocaleString('en-US')} bytes)`),
-    row(at, label, text !== null ? shownBody(text) : [...bytes].map((b) => b.toString(16).padStart(2, '0')).join(''), {
-      long: true,
-      note: text !== null ? undefined : 'Not text: every byte in hex.',
-    }),
+    text !== null && hasUnseenCharacters(text.replace(/[\n\r\t]/g, ''))
+      ? warn(at, label, escapeUnseen(text), `${label} holds characters that do not print as themselves; they are shown as \\u{…}.`, { long: true })
+      : row(at, label, text !== null ? text : [...bytes].map((b) => b.toString(16).padStart(2, '0')).join(''), {
+        long: true,
+        note: text !== null ? undefined : 'Not text: every byte in hex.',
+      }),
   ];
-}
-
-function shownBody(text: string): string {
-  return hasUnseenCharacters(text.replace(/[\n\r\t]/g, '')) ? quoteText(text) : text;
 }
 
 export function base64ToBytes(b64: string): Uint8Array {
@@ -250,18 +267,25 @@ function utf8OrNull(bytes: Uint8Array): string | null {
 }
 
 /** Nanoseconds since the epoch as UTC, or the raw value when it is not a time. */
-export function nsText(value: unknown): string {
+/** Nanoseconds since the epoch as UTC with the digits as sent beside it, or the raw value when it is not a time. */
+export function nsWithDigits(value: unknown, at: Walk): string {
+  const date = nsText(value, at);
+  return typeof value === 'number' || typeof value === 'bigint' || (typeof value === 'string' && /^\d+$/.test(value.trim()))
+    ? `${date} (${numberText(value, at)} ns)` : date;
+}
+
+export function nsText(value: unknown, at?: Walk): string {
   const n = typeof value === 'number' ? value : typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : typeof value === 'bigint' ? Number(value) : NaN;
-  if (!Number.isFinite(n) || n <= 0) return rawText(value);
+  if (!Number.isFinite(n) || n <= 0) return rawText(value, at);
   const d = new Date(n / 1e6);
-  return Number.isNaN(d.getTime()) ? rawText(value) : `${d.toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC')}`;
+  return Number.isNaN(d.getTime()) ? rawText(value, at) : `${d.toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC')}`;
 }
 
 /** A list field: one block of rows per item, through `each`; anything else raw. */
 export function listOf(at: Walk, value: unknown, each: (item: unknown, at: Walk, index: number) => ApprovalRow[]): ApprovalRow[] {
   if (!Array.isArray(value)) return [rawRow(at, value, 'expected a list')];
   if (!value.length) return [row(at, at.path.split('.').pop() ?? 'list', '(empty list)')];
-  return value.flatMap((item, i) => each(item, child(at, i), i));
+  return value.flatMap((item, i) => each(item, child(at, i, value), i));
 }
 
 /** Prefix every row's label (a sub-object's rows inside its parent's block). */
@@ -269,9 +293,21 @@ export function prefixed(prefix: string, rows: ApprovalRow[]): ApprovalRow[] {
   return rows.map((r) => (r.tone === 'raw' ? r : { ...r, label: `${prefix} · ${r.label}` }));
 }
 
+/**
+ * The view as the page shows it. Every text in it passes escapeUnseen last, whatever its source (a payload, a Casals
+ * name, a summary built from both), so no character that prints as something else reaches the page as it is.
+ */
 export function finishView(kind: string, summary: string, blurb: string, blocks: ApprovalBlock[], at: Walk, extraWarnings: string[] = []): ApprovalView {
-  const unknown = [...new Set(at.unknown)];
-  const warnings = [...new Set([...extraWarnings, ...at.warnings])];
+  const e = escapeUnseen;
+  blocks = blocks.map((b) => ({
+    ...b,
+    title: e(b.title),
+    ...(b.canisterId !== undefined ? { canisterId: e(b.canisterId) } : {}),
+    rows: b.rows.map((r) => ({ ...r, label: e(r.label), value: e(r.value), path: e(r.path), ...(r.note !== undefined ? { note: e(r.note) } : {}) })),
+  }));
+  summary = e(summary);
+  const unknown = [...new Set(at.unknown.map(e))];
+  const warnings = [...new Set([...extraWarnings, ...at.warnings].map(e))];
   if (unknown.length) {
     warnings.unshift(`${unknown.length} field${unknown.length === 1 ? '' : 's'} this page does not know ${unknown.length === 1 ? 'is' : 'are'} shown as sent: ${unknown.join(', ')}. The canister may act on ${unknown.length === 1 ? 'it' : 'them'}.`);
   }

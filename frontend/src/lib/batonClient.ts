@@ -7,6 +7,7 @@ import { batonAction, batonGet } from './api';
 import { identity as sessionIdentity } from './auth';
 import { icHost, isLocalHost } from './ic-host';
 import { isBatonTerminal } from './batonPipelineLog';
+import { parseJsonExact } from './jsonText';
 
 export const BATON_CAPABILITIES = [
   'propose:managed_upgrade',
@@ -110,8 +111,9 @@ function asText(raw: unknown): string {
   return raw;
 }
 
+/** The Baton's JSON reply; numbers keep their digits as sent for the approval views (jsonText.ts). */
 function parseJsonText<T>(raw: unknown): T {
-  return JSON.parse(asText(raw)) as T;
+  return parseJsonExact(asText(raw)) as T;
 }
 
 /** Baton 1.6.0 answers reads from non-commanders with `{ok: false, error}`. */

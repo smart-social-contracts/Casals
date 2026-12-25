@@ -96,12 +96,23 @@ export function hexToBytes(hex: string): Uint8Array | null {
   return out;
 }
 
-/** Characters that print as nothing or as something else: shown as `\u{…}` wherever the page quotes text. */
-const UNSEEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb]/u;
+/**
+ * Characters that print as nothing or as something else, by Unicode property: controls (Cc), format characters
+ * (Cf), line and paragraph separators, every space but the plain one, default-ignorable code points, and U+2800.
+ * Shown as `\u{…}` wherever the page quotes text.
+ */
+const UNSEEN_SOURCE = '[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\u2800]|(?! )\\p{Zs}';
+const UNSEEN = new RegExp(UNSEEN_SOURCE, 'u');
+const UNSEEN_ALL = new RegExp(UNSEEN_SOURCE, 'gu');
 
-/** Whether `s` holds a character that does not print as itself. */
+/** Whether `s` holds a character that does not print as itself (line breaks and tabs count). */
 export function hasUnseenCharacters(s: string): boolean {
   return UNSEEN.test(s);
+}
+
+/** `s` with every character that does not print as itself written `\u{…}`; line breaks and tabs stay as they are. */
+export function escapeUnseen(s: string): string {
+  return s.replace(UNSEEN_ALL, (ch) => (ch === '\n' || ch === '\r' || ch === '\t' ? ch : `\\u{${ch.codePointAt(0)!.toString(16)}}`));
 }
 
 /** `s` as a Candid text literal: quotes, backslashes and every unseen character escaped. */

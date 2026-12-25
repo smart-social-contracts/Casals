@@ -13,6 +13,7 @@ import {
   candidArgRows,
   child,
   finishView,
+  jsonTextRows,
   principalOf,
   rawRow,
   rawText,
@@ -118,18 +119,6 @@ function natField(label: string) {
   };
 }
 
-function prettyJson(value: unknown, at: Walk, label: string, note?: string): ApprovalRow[] {
-  if (typeof value !== 'string') return [rawRow(at, value, `${label} should be text`)];
-  let shown = value;
-  try {
-    shown = JSON.stringify(JSON.parse(value), null, 2);
-  } catch {
-    // shown as written
-  }
-  if (hasUnseenCharacters(shown.replace(/[\n\t]/g, ''))) shown = quoteText(value);
-  return [row(at, label, shown || '(empty)', { long: true, ...(note ? { note } : {}) })];
-}
-
 /** What a content_deploy argument will do on the conductor (src/content.py). */
 function deployRows(ctx: MultisigViewContext, at: Walk, argJson: unknown): ApprovalRow[] {
   if (typeof argJson !== 'string') return [];
@@ -215,7 +204,7 @@ export function multisigActionSpecs(ctx: MultisigViewContext): Record<string, Sp
     },
     SetPolicy: {
       baton_id: principalField(ctx, 'Baton'),
-      policy_json: (v, at) => prettyJson(v, at, 'Commander policy', 'Sent to the Baton\'s set_commander_policy as written.'),
+      policy_json: (v, at) => jsonTextRows(at, 'Commander policy', v, 'Sent to the Baton\'s set_commander_policy as written.'),
     },
     ManageSigners: {
       add: principalListField(ctx, 'Add signers', { warnIfAny: 'Each new signer can propose and approve committee actions.' }),
@@ -241,7 +230,8 @@ export function multisigActionSpecs(ctx: MultisigViewContext): Record<string, Sp
       casals_backend: (v, at) => {
         const id = idText(v);
         if (!id) return [rawRow(at, v, 'casals_backend should be a principal')];
-        return ctx.conductorId && id !== ctx.conductorId
+        if (!ctx.conductorId) return [warn(at, 'Applied on', id, 'The conductor\'s id is not known here, so it could not be compared.')];
+        return id !== ctx.conductorId
           ? [warn(at, 'Applied on', nameOf(ctx, id), `Not the Casals conductor (${ctx.conductorId}).`)]
           : [row(at, 'Applied on', nameOf(ctx, id))];
       },
@@ -256,7 +246,7 @@ export function multisigActionSpecs(ctx: MultisigViewContext): Record<string, Sp
         return [row(at, 'Calls canister', nameOf(ctx, id))];
       },
       method: textField('Method'),
-      arg_json: (v, at) => prettyJson(v, at, 'Argument', 'Sent as one text argument, as written.'),
+      arg_json: (v, at) => jsonTextRows(at, 'Argument', v, 'Sent as one text argument, as written.'),
     },
     UpgradeCanister: {
       canister_id: principalField(ctx, 'Canister'),
@@ -264,7 +254,8 @@ export function multisigActionSpecs(ctx: MultisigViewContext): Record<string, Sp
         const id = idText(v);
         if (!id) return [rawRow(at, v, 'store should be a principal')];
         const note = 'The multisig streams the module from this canister.';
-        if (ctx.storeId && id !== ctx.storeId) {
+        if (!ctx.storeId) return [warn(at, 'Store', nameOf(ctx, id), `${note} Casals' store id is not known here, so it could not be compared.`)];
+        if (id !== ctx.storeId) {
           return [warn(at, 'Store', nameOf(ctx, id), `${note} It is not the Casals store (${ctx.storeId}).`)];
         }
         return [row(at, 'Store', nameOf(ctx, id), { note })];
