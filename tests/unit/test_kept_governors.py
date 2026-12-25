@@ -170,10 +170,21 @@ def test_the_backfill_reads_labels_only_from_events_whose_op_installs_them():
     Event(type="upgraded", canister_id="u06-id", payload={"wasm_key": BATON_WASM, "v06": 7})  # 0.6's, carried over
     Event(type="upgraded", canister_id="fake06-id", payload={"wasm_key": BATON_WASM})  # not carried: no 0.6 id
     Event(type="plan_item_applied", payload={"v06": 8, "target": {"canister_id": "t06-id", "wasm_key": BATON_WASM}})
-    Event(type="canister_create", canister_id="c06-id", payload={"wasm": BATON_WASM, "v06": 9})  # no 0.6 type
+    Event(type="canister_create", canister_id="c06-id", payload={"wasm": BATON_WASM, "v06": 9})  # the op's own label
     backfill()
     assert kept_ids() == {"made-id": "baton", "moved-id": "multisig", "sheet-id": "baton", "u06-id": "baton",
-                          "t06-id": "baton"}
+                          "t06-id": "baton", "c06-id": "baton"}
+
+
+def test_a_v06_a_caller_sent_does_not_make_an_event_one_the_migration_carried():
+    victim = [{"canister_id": "victim-id", "wasm": BATON_WASM}]
+    Event(type="canister_start", canister_id="c2-id", payload={"canister": "c2", "v06": 1, "x": victim})
+    Event(type="canister_create", canister_id="made-id", payload={"wasm": BATON_WASM, "v06": 1, "x": victim})
+    Event(type="me_set", payload={"v06": 2, "wasm_key": BATON_WASM, "x": victim})
+    Event(type="upgraded", canister_id="u06-id", payload={"wasm_key": BATON_WASM, "v06": 3})  # carried over
+    Event(type="plan_item_applied", payload={"v06": 4, "target": {"canister_id": "t06-id", "wasm_key": BATON_WASM}})
+    backfill()
+    assert kept_ids() == {"made-id": "baton", "u06-id": "baton", "t06-id": "baton"}
 
 
 def test_only_a_canister_id_is_kept():

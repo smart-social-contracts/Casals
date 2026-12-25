@@ -31,7 +31,7 @@ TEMPLATE_URL = (f"https://github.com/smart-social-contracts/basilisk/releases/do
 # sha256 of that release's template, 5,029,124 bytes; GitHub reports the same digest for the asset. Change it only
 # together with BASILISK_VERSION, from the new release's checksums.
 TEMPLATE_SHA256 = "97f085cc38dc1ba2d848b65663929802f589ed50ee1e18bc476b7523e7a71e9b"
-# The Baton's: ic-basilisk 0.15.2 and its plain template (basilisk 08ec39bf), 5,789,450 bytes. Change both only
+# The Baton's: ic-basilisk 0.15.2 and its plain template (basilisk 809c270d, the release commit), 5,789,450 bytes. Change both only
 # together, from the release's checksums; scripts/build_orchestration.py refuses any other ic-basilisk. (The 0.6 build
 # that migration-0-6.yml rebuilds stays on its own, 0.15.1's.)
 BATON_BASILISK_VERSION = "0.15.2"

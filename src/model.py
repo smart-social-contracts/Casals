@@ -489,6 +489,18 @@ def named_codes(value):
 # argument an op was sent, read or not, so no other event's labels say what runs anywhere.
 DEPLOYED = frozenset({"canister_create", "canister_upgrade"})
 DEPLOYED_06 = frozenset({"canister_created", "upgraded", "reinstalled", "canister_reinstalled"})
+# Names of ops that a conductor from 0.7.0 to 0.8.1-rc4 had and this one has not: none, every one is in op.OPS (checked
+# against each tag). An op this conductor drops later keeps its name here.
+OPS_BEFORE = frozenset()
+
+
+def carried_06(e, payload):
+    """Whether ``e`` is one the 0.6 migration carried over: it holds its 0.6 id (v06), and its type is the name of no op
+    of 0.7 or later. Their audit kept every argument a caller sent, a v06 too, so a 0.6 type that is also an op's name
+    is not trusted."""
+    from op import OPS  # here: op imports this module
+
+    return "v06" in payload and e.type not in OPS and e.type not in OPS_BEFORE
 
 
 def kept_from_event(e):
@@ -496,7 +508,7 @@ def kept_from_event(e):
     (or carried DEPLOYED_06) event on its own canister, and the (canister id, label) pairs in the sheet of orchestra_up,
     which only a controller sends, or in an event 0.6 wrote itself and the migration carried over."""
     payload = e.payload if isinstance(e.payload, dict) else {}
-    carried = "v06" in payload
+    carried = carried_06(e, payload)
     if e.type in (DEPLOYED_06 if carried else DEPLOYED):
         keep_governor(e.canister_id, governor_kind(payload.get("wasm_key" if carried else "wasm")), e.stand_id)
     if carried or e.type == "orchestra_up":
