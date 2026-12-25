@@ -99,7 +99,7 @@ def test_a_release_ships_the_baton_and_committee_of_its_source_checked_against_i
         assert f"cp seed/templates/{name} ./{name}" in text, name  # staged
         assert text.count(name) >= 5, name  # and in the checksums, the module list, the upload and the release
     doc = yaml.safe_load(text)
-    assert set(doc["jobs"]["release"]["needs"]) == {"build", "orchestration"}
+    assert {"build", "orchestration"} <= set(doc["jobs"]["release"]["needs"])
     runs = "".join(s.get("run") or "" for s in doc["jobs"]["orchestration"]["steps"])
     assert "scripts/build_orchestration.py --check" in runs
     assert re.findall(r"ic-basilisk==([\d.]+)", runs) == [build.template_pins().pin("baton")[0]]

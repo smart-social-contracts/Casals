@@ -24,7 +24,7 @@ def release_steps() -> dict:
 
 def test_the_job_that_may_write_builds_nothing_and_publishes_what_the_build_made():
     """The build runs with a read-only token; the job that drafts the release only takes its files."""
-    for name in ("release.yml", "release-verify.yml", "publish-pypi.yml"):
+    for name in ("release.yml", "release-verify.yml"):
         workflow = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text())
         for job_name, job in workflow["jobs"].items():
             if "write" in (job.get("permissions") or {}).get("contents", "") and "steps" in job:
@@ -32,14 +32,25 @@ def test_the_job_that_may_write_builds_nothing_and_publishes_what_the_build_made
                 assert all(re.search(r"@[0-9a-f]{40}$", s["uses"]) for s in job["steps"]), job_name
     jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
     assert jobs["build"]["permissions"] == {"contents": "read"} == jobs["orchestration"]["permissions"]
-    assert set(jobs["release"]["needs"]) == {"build", "orchestration"}  # it also waits for the orchestration check
+    # it also waits for the orchestration check, and for the wheel installed and run after the files were listed
+    assert set(jobs["release"]["needs"]) == {"build", "orchestration", "package-check"}
+    assert jobs["package-check"]["needs"] == "build" and jobs["package-check"]["permissions"] == {"contents": "read"}
+    build_runs = "".join(s.get("run") or "" for s in jobs["build"]["steps"])
+    assert "pip install package/" not in build_runs and "-wheel/bin/pip\" install" not in build_runs
+    check_runs = "".join(s.get("run") or "" for s in jobs["package-check"]["steps"])
+    assert "pip\" install release-files/ic_casals-*.whl" in check_runs and "casals\" -V" in check_runs
     made = jobs["build"]["steps"][-1]["with"]["path"].split()
     assert sorted(made) == sorted(release_steps()["Create GitHub Release"]["with"]["files"].split())
 
 
 def test_the_release_attaches_and_checksums_every_file_under_its_versioned_name(tmp_path):
     steps = release_steps()
-    attached = steps["Create GitHub Release"]["with"]["files"].replace("${{ github.ref_name }}", TAG).split()
+    from casals_cli import __version__
+    # The wheel and sdist are attached by pattern; the build names them by the package's version.
+    package = {"ic_casals-*.whl": f"ic_casals-{__version__}-py3-none-any.whl", "ic_casals-*.tar.gz": f"ic_casals-{__version__}.tar.gz"}
+    attached = [package.get(n, n) for n in
+                steps["Create GitHub Release"]["with"]["files"].replace("${{ github.ref_name }}", TAG).split()]
+    assert set(package.values()) <= set(attached)
     for name in ("casals_backend.wasm.gz", "casals_backend.did", "casals_frontend.tar.gz", *attached):
         if name.startswith("casals-") and TAG in name or name == "checksums.txt":
             continue  # the steps below make these
@@ -55,7 +66,7 @@ def test_the_release_attaches_and_checksums_every_file_under_its_versioned_name(
     sums = {name: digest for digest, name in lines}
     for name in set(attached) - {"checksums.txt"}:
         assert sums[name] == hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
-        assert re.search(r"@\d|-v\d", name), f"{name} does not say its version"
+        assert re.search(r"@\d|-v\d|^ic_casals-\d", name), f"{name} does not say its version"
     assert sums[f"casals-backend-{TAG}.wasm.gz (module)"] == hashlib.sha256(b"casals_backend.wasm.gz").hexdigest()
     assert sums[f"casals-frontend-{TAG}.tar.gz (bundle)"] == "b" * 64
 
