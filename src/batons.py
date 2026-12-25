@@ -14,10 +14,11 @@ READS = {"config": "get_config", "commanders": "list_commanders", "managed": "li
 
 
 def baton_of(stand):
-    for c in stand.canisters:
-        if c.wasm.startswith(BATON):
-            return c
-    raise ValueError(f"stand '{stand.name}' has no baton")
+    """The stand's Baton: the first it had (the lowest row id), whatever rows took a Baton's code since."""
+    batons = [c for c in stand.canisters if c.wasm.startswith(BATON)]
+    if not batons:
+        raise ValueError(f"stand '{stand.name}' has no baton")
+    return min(batons, key=lambda c: int(c._id))
 
 
 def members(args):
@@ -41,7 +42,8 @@ def propose(baton, method, payload):
 
 def readable_baton(principal, canister_id):
     c = first(Canister, "canister_id", canister_id) if canister_id else None
-    if c is None or not c.wasm.startswith(BATON) or not readable(reader_scopes(principal), f"stand:{c.stand.name}"):
+    if c is None or not c.wasm.startswith(BATON) or not readable(reader_scopes(principal), f"stand:{c.stand.name}") \
+            or baton_of(c.stand).canister_id != c.canister_id:
         raise ValueError(f"no readable baton '{canister_id}'")
     return c
 
@@ -246,8 +248,12 @@ def baton_propose_release(principal, args):
                "members": out, "snapshots_keep": orchestra().snapshots_keep}
     if any(m["kind"] == "frontend" for m in out):
         maint = dict(args.get("maintenance") or {})
+        page = find(Wasm, maint.get("wasm") or MAINTENANCE_WASM)
+        if not page.key.startswith(MAINTENANCE_WASM.split("@")[0] + "@") and not chain.is_controller(principal):
+            raise Unauthorized(f"{page.key} is not a maintenance page: only a controller of the conductor has another "
+                               "wasm serve the frontends during a release")
         payload["maintenance"] = {**{k: maint[k] for k in ("message", "title", "duration_seconds", "copy_paths") if k in maint},
-                                  "wasm": wasm_ref(find(Wasm, maint.get("wasm") or MAINTENANCE_WASM))}
+                                  "wasm": wasm_ref(page)}
     for key in ("not_before", "bake_window_seconds"):
         if args.get(key) is not None:
             payload[key] = int(args[key])

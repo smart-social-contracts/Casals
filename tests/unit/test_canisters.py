@@ -160,6 +160,9 @@ def test_a_canister_is_registered_once():
     """Registered again under another stand, it would answer to whoever may deploy there."""
     cid = created()
     grant("mallory", "stand:d2", "canister.create", "canister.deploy")
+    out = call("canister_register", "mallory", stand="d2", name="mine", canister_id=cid)["error"]
+    assert out == f"{cid} is already in the orchestra"  # the row is named only to whoever reads its stand
+    grant("mallory", "stand:d1", "canister.tag")
     assert "already in the orchestra as 'api'" in call("canister_register", "mallory", stand="d2", name="mine", canister_id=cid)["error"]
     assert "no stand holds it" in call("canister_register", "mallory", stand="d2", name="me", canister_id="conductor")["error"]
 

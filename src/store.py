@@ -113,6 +113,8 @@ def read(store_id, key):
     while size < got["total_length"]:
         arg = {"key": key, "content_encoding": "identity", "index": len(pieces), "sha256": got["sha256"]}
         pieces.append(bytes(chain.ok((yield svc.get_chunk(arg)))["content"]))
+        if not pieces[-1]:
+            raise ValueError(f"{key}: the store sent an empty chunk {len(pieces) - 1} of {got['total_length']} bytes")
         size += len(pieces[-1])
     return b"".join(pieces)
 

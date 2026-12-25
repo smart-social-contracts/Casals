@@ -98,7 +98,11 @@ def grant(scope, entry):
     narrow = sorted(set(keys06(entry.get("permissions", ""))) & WIDER)
     if narrow and "*" not in g.permissions:
         progress.setdefault("narrow", []).append({"scope": scope, "principal": entry["principal"], "keys": narrow})
-    g.calls = g.calls + [c for c in calls(entry.get("calls")) if c not in g.calls]
+    listed = [c for c in calls(entry.get("calls")) if c not in g.calls]
+    if {"canister.call", "*"} & set(permissions(entry.get("permissions", ""))):
+        g.calls = g.calls + listed
+    elif listed:  # 0.6 ran a call only for an entry that held canister.call; here calls add up across a scope's chain
+        progress.setdefault("narrow", []).append({"scope": scope, "principal": entry["principal"], "calls": listed})
 
 
 def policy(data):
@@ -145,7 +149,8 @@ def sheet_specs():
                 if t == "$multisig":
                     return f"$canister:{MULTISIG}"
                 if t.startswith("$stand.") and member(st, t[7:]):
-                    return f"$canister:{member(st, t[7:])}"
+                    name = member(st, t[7:])  # `$stand.<role>` names only a canister of its own stand: kept where it can be
+                    return t if name == f"{st.get('name')}-{t[7:]}" else f"$canister:{name}"
                 if t.startswith("$principal:") and isinstance((env.get("principals") or {}).get(t[11:]), str):
                     return env["principals"][t[11:]]
                 if t.startswith("$env.") and isinstance(env.get(t[5:]), str):

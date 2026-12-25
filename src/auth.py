@@ -103,7 +103,14 @@ def authorize(principal, spec, args):
         if reader_scopes(principal) is not None:
             raise Unauthorized("needs read access to the whole orchestra")
         return
-    if perm == "controller" or not grants(principal) or not holds(principal, perm, scope_of(spec["at"], args)):
+    if perm == "controller" or not grants(principal):
+        raise Unauthorized(f"needs {perm}")
+    scope = scope_of(spec["at"], args)
+    if not holds(principal, perm, scope):
+        at = spec["at"]
+        at = next((a for a in at if a in args), at[0]) if isinstance(at, tuple) else at
+        if at in ("canister", "stand") and not readable(reader_scopes(principal), scope):
+            raise ValueError(f"unknown {at} '{args[at]}'")  # what the caller reads nothing of is not named to it
         raise Unauthorized(f"needs {perm}")
 
 

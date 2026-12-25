@@ -433,6 +433,11 @@ Declare it on a fresh orchestra so the first canisters are created with the gran
 
 Each signed-in user can save a **Notification email** under Settings → Your settings. The monitor mails operational notices (treasury cannot fund a top-up, consent withdrawn, and later notices of the same kind). `scripts/examples/wire_monitor.py` does the same wiring from a JSON config.
 
+**Who sets the monitor.** Holders of `orchestra.settings` on the whole orchestra choose the monitor (its principal
+and URL), the reserve and the orchestra's policy: they are trusted with what the treasury funds and with where the read
+key goes. When you remove such a holder, check **Settings → Cycle operations** first: the monitor URL and principal
+they left stay, and a rotated read key goes to that URL on the next use. Set the monitor you mean, then rotate the key.
+
 ## Canister logs
 
 A canister's log holds whatever its code prints, so Casals never makes it public. Every canister the

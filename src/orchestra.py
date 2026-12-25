@@ -96,6 +96,8 @@ def orchestra_get(principal, args):
 @op("reader", read=True)
 def orchestra_events(principal, args):
     scopes, total = reader_scopes(principal), Event.max_id()
+    if args.get("before"):  # the idx of the oldest event a reply had: the ones before it
+        total = min(total, int(args["before"]) - 1)
     take = min(int(args.get("take", 100)), EVENTS_MAX)
     evs = Event.load_some(max(1, total - take + 1), take) if total else []
     seen, stands_by_id = {}, {}

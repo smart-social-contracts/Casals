@@ -61,7 +61,7 @@ def retry_later(failed):
     if failed:
         chain.log(f"store Commit: {len(failed)} step(s) of the sweep did not go through, trying again in {RETRY_SECS} s: "
                   f"{failed[0]}")
-        chain.set_timer(RETRY_SECS, sweep)
+        arm(RETRY_SECS)
 
 
 def may_upload(who):
@@ -84,10 +84,23 @@ def expire(now):
     return failed
 
 
+armed = []  # when the sweep timer that is set runs; heap only: the conductor sweeps when it starts
+
+
+def arm(secs):
+    """A sweep in ``secs``, unless one is set to run by then: one timer, however many holds."""
+    now, due = chain.now(), chain.now() + secs
+    if armed and now <= armed[0] <= due:
+        return
+    armed[:] = [due]
+    chain.set_timer(secs, sweep)
+
+
 def sweep():
     """On a timer, and when the conductor starts (after an upgrade too): end the holds that ran out, then revoke Commit
     from anyone else the store lets write except its controllers, such as a grant an earlier conductor kept only in
     memory. Arms itself again for the next hold to run out, and sooner after a revoke the store refused."""
+    armed.clear()  # this is the sweep it was set for, or one that runs before it
     store_id = orchestra().store_id
     if not store_id:
         return
@@ -108,7 +121,7 @@ def sweep():
     retry_later(failed)
     ends = [until for holders in writers().values() for until in holders.values()]
     if ends:
-        chain.set_timer(max(1, min(ends) - chain.now()), sweep)
+        arm(max(1, min(ends) - chain.now()))
 
 
 def check_room(principal):
@@ -135,7 +148,7 @@ def hold(principal, holder):
     held.setdefault(principal, {})[holder] = now + UPLOAD_SECS
     orchestra().store_writers = held  # before the grant, so that a sweep meanwhile counts it
     yield from store.permit(orchestra().store_id, principal, True)
-    chain.set_timer(UPLOAD_SECS, sweep)
+    arm(UPLOAD_SECS)
     return now + UPLOAD_SECS
 
 

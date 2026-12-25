@@ -253,3 +253,23 @@ def test_the_multisig_is_the_one_0_6_recorded_not_a_name_taken_during_the_migrat
     claimed.stand = Stand["Motoko"]
     migrate()
     assert orchestra().multisig_id == ""
+
+
+def test_a_0_6_stands_role_stays_a_token_of_that_stand_where_its_member_has_the_stands_name():
+    sheet = {"sections": [{"name": "Demo", "stands": [{"name": "t1", "canisters": [
+        {"name": "t1-backend", "kind": "backend"},
+        {"name": "t1-frontend", "kind": "frontend", "files": {"/ids.js": "b='$stand.backend'"}}]}]}]}
+    raw("SheetDocument", {"key": "singleton", "sheet_json": json.dumps(sheet), "env": "staging", "deployer": "dep"})
+    specs = migrate06.sheet_specs()[3]
+    assert specs["t1-frontend"][1]["files"] == {"/ids.js": "b='$stand.backend'"}  # never another stand's canister
+
+
+def test_0_6_calls_are_carried_only_for_an_entry_that_held_canister_call():
+    migrate06.progress.clear()
+    migrate06.grant("stand:d1", {"principal": "p1", "permissions": "canister.deploy",
+                                 "calls": [{"canister": "raw-id", "method": "y"}]})
+    migrate06.grant("stand:d1", {"principal": "p2", "permissions": "canister.call",
+                                 "calls": [{"canister": "raw-id", "method": "y"}]})
+    assert Grant["stand:d1|p1"].calls == [] and Grant["stand:d1|p2"].calls == [{"canister_id": "raw-id", "method": "y"}]
+    assert migrate06.progress["narrow"] == [{"scope": "stand:d1", "principal": "p1",
+                                             "calls": [{"canister_id": "raw-id", "method": "y"}]}]

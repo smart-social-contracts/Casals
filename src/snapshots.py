@@ -53,7 +53,7 @@ def canister_snapshots(principal, args):
     reverting to it restores (every member a release snapshotted together)."""
     c = find(Canister, args["canister"])
     if not readable(reader_scopes(principal), f"stand:{c.stand.name}"):
-        raise ValueError(f"no readable canister '{c.name}'")
+        raise ValueError(f"unknown canister '{c.name}'")
     out = {"canister": c.name, "canister_id": c.canister_id, "keep": orchestra().snapshots_keep}
     baton = governing_baton(c)
     if baton is None:

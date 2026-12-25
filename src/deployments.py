@@ -156,7 +156,7 @@ def start(d):
 def deployment_start(principal, args):
     """Queue an upgrade (or, with ``reinstall``, a fresh install) of ``canister`` to ``wasm``; returns its ``id``."""
     c, w = find(Canister, args["canister"]), find(Wasm, args["wasm"])
-    check_deployable(c, principal)
+    check_deployable(c, principal, w)
     locks.check_free(c)
     check_page(c)
     d = Deployment(canister=c.name, canister_id=c.canister_id, wasm=w.key, wasm_hash=w.sha256, previous=c.wasm,

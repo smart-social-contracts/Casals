@@ -446,7 +446,15 @@ def lookup(token, stand, this):
            else Canister[f"{stand.name}-{token[7:]}"] if stand and token.startswith("$stand.") else None)
     if row and token.startswith("$stand.") and (row.stand is None or row.stand.name != stand.name):
         row = None  # a canister of that name on another stand is not this stand's role: the token stays unresolved
+    if row and row.adopted and not row.vouched and row.canister_id not in conductors():
+        row = None  # one somebody registered under that name: nothing is resolved to it until a controller vouches
     return row.canister_id if row and row.canister_id else token
+
+
+def conductors():
+    """The ids of the conductor and of its store, page and multisig, as the orchestra keeps them."""
+    o = orchestra()
+    return {o.vars.get("$self", ""), o.store_id, o.frontend_id, o.multisig_id} - {""}
 
 
 def resolve(value, stand=None, this=""):

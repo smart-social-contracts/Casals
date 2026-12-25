@@ -32,7 +32,7 @@ def test_list_a_conductor_canister():
     assert out["snapshots"][0]["restores"] == [{"canister": "api", "canister_id": cid, "snapshot_id": "snap-2"}]
     assert "unauthorized" in call("canister_snapshots", "bob", canister="api")["error"]
     grant("carl", "stand:d2", "canister.config")
-    assert "no readable canister" in call("canister_snapshots", "carl", canister="api")["error"]
+    assert "unknown canister 'api'" in call("canister_snapshots", "carl", canister="api")["error"]
 
 
 def test_the_setting_is_bounded():

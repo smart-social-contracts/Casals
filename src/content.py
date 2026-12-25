@@ -137,9 +137,11 @@ def sync(c, expected="", content=None, build=""):
 
 def record(name, remaining, error=""):
     status = "failed" if error else "running" if remaining else "done"
-    deploys[name] = {"canister": name, "status": status, "remaining": remaining, "error": error, "at": chain.now()}
+    cid = Canister[name].canister_id if Canister[name] else ""
+    deploys[name] = {"canister": name, "canister_id": cid, "status": status, "remaining": remaining, "error": error,
+                     "at": chain.now()}
     if status != "running":
-        Event(type=f"content_{status}", canister_id=Canister[name].canister_id, payload=deploys[name], ts=chain.now())
+        Event(type=f"content_{status}", canister_id=cid, payload=deploys[name], ts=chain.now())
     return deploys[name]
 
 
@@ -177,6 +179,9 @@ def check_deploy_target(c, principal):
 
     if c.kind != "frontend":
         raise ValueError(f"'{c.name}' is a {c.kind}: content goes onto a frontend")
+    if c.canister_id and c.canister_id == orchestra().store_id:
+        raise ValueError(f"'{c.name}' is the orchestra's store: a bundle deployed onto it would take the place of "
+                         "everything it keeps")
     if chain.is_controller(principal) or own(c):
         return
     if c.canister_id and c.canister_id == orchestra().frontend_id and holds(principal, "canister.deploy", "orchestra"):
@@ -224,6 +229,7 @@ def check_hash(sha):
 @op("reader", read=True)
 def content_status(principal, args):
     scopes = reader_scopes(principal)
-    mine = [d for d in deploys.values() if Canister[d["canister"]] and
-            readable(scopes, f"stand:{Canister[d['canister']].stand.name}")]
+    # A record goes with the canister it was made for, not with another one given its name since.
+    mine = [d for d in deploys.values() if Canister[d["canister"]] and Canister[d["canister"]].canister_id ==
+            d.get("canister_id") and readable(scopes, f"stand:{Canister[d['canister']].stand.name}")]
     return {"deploys": sorted(mine, key=lambda d: -d["at"])}

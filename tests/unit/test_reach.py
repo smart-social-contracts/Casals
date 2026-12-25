@@ -175,8 +175,11 @@ def test_a_canister_registered_by_a_scoped_creator_is_not_its_stand_own():
     assert Canister["theirs"].adopted and not Canister["theirs"].vouched
     out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1",
                config=[{"canister": "$canister:theirs", "method": "set", "arg": "()"}])
-    assert "the config call set goes to x-id" in out["error"]  # an adopted canister, and not the stand's own
+    # A row somebody registered is no name to resolve: the token stays as it is, which names no principal.
+    assert "canister '$canister:theirs' is not a principal in its canonical text" in out["error"]
     out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1", controllers=["$self", "$canister:theirs"])
+    assert "controller '$canister:theirs' is not a principal in its canonical text" in out["error"]
+    out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1", controllers=["$self", "x-id"])
     assert "controller x-id is not the canister, a canister of stand 'd1'" in out["error"]
     assert Canister["x"] is None and not state["canisters"]
 
@@ -197,7 +200,7 @@ def test_a_row_adopted_before_counts_once_a_controller_registers_it_again():
     grant("ann", "stand:d1", "canister.create")
     controllers = ["$self", "$canister:old"]
     out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1", controllers=controllers)
-    assert "controller x-id is not the canister, a canister of stand 'd1'" in out["error"]
+    assert "controller '$canister:old' is not a principal in its canonical text" in out["error"]
     assert "already in the orchestra as 'old'" in call("canister_register", "ann", stand="d1", name="o2",
                                                        canister_id="x-id")["error"]
     assert call("canister_register", stand="d1", name="old", canister_id="x-id") == {
@@ -218,7 +221,9 @@ def test_an_adopted_canister_takes_config_calls_from_a_controller_only():
     for target in ("$canister:ours", "$canister:theirs"):
         out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1",
                    config=[{"canister": target, "method": "add_commander", "arg": "{}", "text": True}])
-        assert "a Baton, a multisig or an adopted canister" in out["error"], target
+        refusal = "a Baton, a multisig or an adopted canister" if target == "$canister:ours" else \
+            "canister '$canister:theirs' is not a principal in its canonical text"
+        assert refusal in out["error"], target
     state["replies"][("o-id", "add_commander")] = '{"ok": true}'
     assert call("canister_create", stand="d1", name="x", wasm="app@1",
                 config=[{"canister": "$canister:ours", "method": "add_commander", "arg": "{}", "text": True}])["ok"]
@@ -253,7 +258,7 @@ def test_no_config_call_of_a_caller_but_a_controller_reaches_a_baton_or_the_mult
         assert "goes to msig, a Baton, a multisig or an adopted canister" in out["error"], who
         out = call("canister_create", who, stand="d1", name="x", wasm=BATON_WASM,
                    config=[{"method": "add_commander", "text": True, "arg": "{}"}])
-        assert "a Baton, a multisig or an adopted canister" in out["error"], who  # nor a new Baton it creates
+        assert "stand 'd1' has its Baton" in out["error"], who  # nor a second Baton, configured or not
         assert "a Baton, a multisig or an adopted canister" in call("canister_set", who, canister="c1", config=TO_BATON)["error"], who
     assert Canister["x"] is None and state["balance"] == before and not state["canisters"]
     assert Canister["c1"].config == []
@@ -320,3 +325,16 @@ def test_no_call_through_the_conductor_reaches_a_baton_or_its_own_canisters_but_
     assert call("call_canister", "ann", canister="c1", method="add_commander", arg="{}")["ok"]
     state["replies"][("b1-id", "add_commander")] = '{"ok": true}'
     assert call("call_canister", canister="d1-baton", method="add_commander", arg="{}")["ok"]  # a controller may
+
+
+def test_a_name_somebody_registered_resolves_to_nothing_until_a_controller_vouches_for_it():
+    from model import orchestra, resolve
+    catalog()
+    grant("ann", "stand:d2", "canister.create")
+    assert call("canister_register", "ann", stand="d2", name="api-ref", canister_id="r-id")["ok"]
+    assert resolve('("$canister:api-ref")', Stand["d1"]) == '("$canister:api-ref")'  # in another stand's install argument
+    assert call("canister_register", stand="d2", name="api-ref", canister_id="r-id")["vouched"]
+    assert resolve('("$canister:api-ref")', Stand["d1"]) == '("r-id")'
+    home = Canister(name="casals-store-row", canister_id="store", adopted=True)  # the conductor's own, from before
+    home.stand = Stand["d2"]
+    assert orchestra().store_id == "store" and resolve("$canister:casals-store-row") == "store"

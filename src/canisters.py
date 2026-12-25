@@ -4,7 +4,7 @@ import limits
 import locks
 import snapshots
 import store
-from auth import Unauthorized, find, holds, orchestra_wide
+from auth import Unauthorized, find, holds, orchestra_wide, reader_scopes, readable
 from content import check_hash, check_page
 import sweeper
 from model import Canister, Event, Stand, Wasm, check_name, clip, each, first, loads, orchestra, rename, resolve
@@ -102,6 +102,11 @@ def check_deposit(amount, controller, what):
     return amount
 
 
+def still(c):
+    """``c`` as it is after an await, or None when it was deleted meanwhile: a deleted row is not written back."""
+    return Canister.load(c._id)
+
+
 def provision(c, controller=False):
     """Create ``c`` on the chain if it is not there yet, then install it. Unless ``controller`` (a controller of the
     conductor asked), the creation is held to the treasury's reserve and to its stand's daily limit."""
@@ -114,12 +119,20 @@ def provision(c, controller=False):
         # Counted before the await, so that two creations in flight on one stand cannot both pass the check.
         c.stand.created = limits.counted(c.stand.created, 1)
         try:
-            c.canister_id = yield from chain.create([chain.self_id()], amount, subnet)
+            cid = yield from chain.create([chain.self_id()], amount, subnet)
         except Exception:
             c.stand.created = limits.counted(c.stand.created, -1)
             raise
+        row = still(c)
+        if row is None:
+            raise ValueError(f"'{c.name}' was deleted while its canister {cid} was created: that canister is the "
+                             "conductor's, with no row; a controller of the conductor registers or deletes it")
+        c = row
+        c.canister_id = cid
     yield from install(c, find(Wasm, c.wasm), "reinstall" if c.wasm_hash else "install")
     yield from chain.update_settings(c.canister_id, viewers=viewers(), log_viewers=log_viewers())
+    if (c := still(c)) is None:
+        return
     c.status = "installed"
 
 
@@ -203,6 +216,7 @@ def check_reach(c, stand, config, controllers):
 
 
 GOVERNANCE = ("orchestration-baton@", "orchestration-multisig@")
+BATON_CODE = GOVERNANCE[0]
 
 
 def governed(row):
@@ -241,14 +255,18 @@ def check_acts(c, principal, what):
                            "anyone else goes through its proposals")
 
 
-def check_deployable(c, principal):
+def check_deployable(c, principal, w=None):
     """Code goes onto a canister the conductor runs. Not onto the conductor itself, and onto a Baton, a multisig or an
-    adopted canister (whose code is its owner's) only for a controller of the conductor."""
+    adopted canister (whose code is its owner's) only for a controller of the conductor; nor does anyone else make a
+    canister one by installing a Baton's or a multisig's code on it."""
     if not c.canister_id:
         raise ValueError(f"'{c.name}' cannot be deployed from here")
     check_acts(c, principal, "install code on")
     if governed(c) and not chain.is_controller(principal):
         raise Unauthorized(f"'{c.name}' is an adopted canister: only a controller of the conductor installs code on it")
+    if w is not None and w.key.startswith(GOVERNANCE) and not chain.is_controller(principal):
+        raise Unauthorized(f"{w.key} is a Baton's or a multisig's code: only a controller of the conductor installs it "
+                           f"on '{c.name}'")
 
 
 def check_config(c, stand, config, controllers, by):
@@ -264,10 +282,14 @@ def hand_off(c, stand=None):
     check_config(c, stand, c.config, c.controllers, c.config_by)
     for call in resolve(c.config, stand, c.canister_id):
         yield from configure(c, call)
+    if (c := still(c)) is None:
+        return
     controllers = stand_controllers(c, stand)
     if controllers:
         c.controllers = controllers
         yield from chain.update_settings(c.canister_id, controllers=controllers)
+        if (c := still(c)) is None:
+            return
     c.status = "ready"
 
 
@@ -335,6 +357,9 @@ def canister_create(principal, args):
     if not controller:
         stand = find(Stand, args["stand"])
         limits.check_holding(stand, len(stand.canisters) + 1)
+        if w.key.startswith(BATON_CODE) and any(c.wasm.startswith(BATON_CODE) for c in stand.canisters):
+            raise Unauthorized(f"stand '{stand.name}' has its Baton: only a controller of the conductor creates "
+                               "another")
     c = new_canister(args, wasm=w.key, kind=w.kind, install_arg=args.get("install_arg"),
                      controllers=args.get("controllers", []), config=args.get("config", []), config_by=principal)
     try:
@@ -366,7 +391,9 @@ def canister_register(principal, args):
         known.vouched = True
         return {"canister_id": cid, "name": known.name, "vouched": True}
     if known:  # or whoever may deploy on one stand could reach another's
-        raise ValueError(f"{cid} is already in the orchestra as '{known.name}'")
+        named = f" as '{known.name}'" if known.stand and readable(reader_scopes(principal), f"stand:{known.stand.name}") \
+            else ""
+        raise ValueError(f"{cid} is already in the orchestra{named}")
     if not controller:
         stand = find(Stand, args["stand"])
         limits.check_holding(stand, len(stand.canisters) + 1)
@@ -385,21 +412,30 @@ def canister_set(principal, args):
                            "conductor sets its install argument")
     if "policy" in args:
         check_policy(args["policy"], principal)
-    if "stand" in args:
-        if not holds(principal, "canister.config", f"stand:{find(Stand, args['stand']).name}"):
+    stand = find(Stand, args["stand"]) if "stand" in args else c.stand
+    if stand is not c.stand and stand.name != c.stand.name:
+        if not holds(principal, "canister.config", f"stand:{stand.name}"):
             raise Unauthorized("needs canister.config on the new stand")
-        if not chain.is_controller(principal) and find(Stand, args["stand"]).name != c.stand.name:
-            limits.check_holding(find(Stand, args["stand"]), len(find(Stand, args["stand"]).canisters) + 1)
-        c.stand = find(Stand, args["stand"])
+        if not chain.is_controller(principal):
+            if c.canister_id and c.canister_id in never_own():
+                raise Unauthorized(f"'{c.name}' is one of the conductor's canisters: only a controller of the "
+                                   "conductor moves it to another stand")
+            limits.check_holding(stand, len(stand.canisters) + 1)
     if "config" in args:
-        check_ids(c, c.stand, args["config"], c.controllers)
-        check_config(c, c.stand, args["config"], c.controllers, principal)
+        check_ids(c, stand, args["config"], c.controllers)
+        check_config(c, stand, args["config"], c.controllers, principal)
+    if "name" in args:
+        unused(args["name"])
+    check_hash(args.get("content_sha256", ""))
+    # Every check above, before anything is written: a refused call changes nothing.
+    if stand is not c.stand:
+        c.stand = stand
+    if "config" in args:
         c.config_by = principal
     if "name" in args:
-        rename(c, unused(args["name"]))
+        rename(c, args["name"])
     if "content" in args and args["content"] != c.content:
         c.content_sha256 = ""  # another bundle: its own hash, or the one its first round ships
-    check_hash(args.get("content_sha256", ""))
     for key in SETTABLE & args.keys():
         setattr(c, key, args[key])
     return {"canister_id": c.canister_id}
@@ -421,7 +457,7 @@ def canister_upgrade(principal, args):
             raise ValueError(f"stand '{args['stand']}' has no canister the conductor upgrades")
     mode = install_mode(w, args)
     for c in targets:
-        check_deployable(c, principal)
+        check_deployable(c, principal, w)
         check_page(c)
         locks.check_free(c)
     held = []
@@ -475,7 +511,8 @@ def canister_controllers(principal, args):
         raise ValueError("controllers must keep the conductor or the multisig (or pass force)")
     locks.check_free(c)
     yield from chain.update_settings(c.canister_id, controllers=wanted)
-    c.controllers = wanted
+    if (row := still(c)) is not None:
+        row.controllers = wanted
     return {"canister_id": c.canister_id}
 
 
@@ -484,7 +521,8 @@ def canister_start(principal, args):
     c = find(Canister, args["canister"])
     check_acts(c, principal, "start")
     yield from chain.lifecycle(c.canister_id, "start_canister")
-    c.status = "ready"
+    if (row := still(c)) is not None:
+        row.status = "ready"
     return {"canister_id": c.canister_id}
 
 
@@ -493,7 +531,8 @@ def canister_stop(principal, args):
     c = find(Canister, args["canister"])
     check_acts(c, principal, "stop")
     yield from chain.lifecycle(c.canister_id, "stop_canister")
-    c.status = "stopped"
+    if (row := still(c)) is not None:
+        row.status = "stopped"
     return {"canister_id": c.canister_id}
 
 
@@ -502,7 +541,9 @@ def canister_snapshot(principal, args):
     c = find(Canister, args["canister"])
     check_acts(c, principal, "snapshot")
     locks.check_free(c)  # pruning could delete the snapshot a deployment goes back to
-    snap = yield from chain.snapshot(c.canister_id, "take")
+    name, snap = c.name, (yield from chain.snapshot(c.canister_id, "take"))
+    if (c := still(c)) is None:
+        raise ValueError(f"'{name}' was deleted while it was snapshotted: its snapshot {snap} stays on the canister")
     c.snapshot = snap
     snapshots.taken(c, snap, "taken from Casals")
     yield from snapshots.keep_newest(c)
