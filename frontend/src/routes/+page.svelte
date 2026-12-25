@@ -61,6 +61,7 @@
   import { canActOnCanister, canActOnStand } from '$lib/commanderPermissions';
   import { conductorRefusal, type ConductorAct, type RefusalContext } from '$lib/conductorRefusals';
   import { payloadShortening, readablePayload } from '$lib/eventPayload';
+  import { aliasLabel } from '$lib/aliasRows';
   import { createOrchestrationLogPoll } from '$lib/orchestrationLogPoll';
   import {
     flattenTreeRows,
@@ -197,7 +198,7 @@
   }
   /** A friendly alias for the canister id when one is set and differs from its name. */
   function canisterAlias(c: CanisterRow): string {
-    const alias = tree?.orchestra.aliases[c.canister_id];
+    const alias = aliasLabel(tree?.orchestra.aliases, c.canister_id);
     return alias && alias !== c.name ? alias : '';
   }
 
