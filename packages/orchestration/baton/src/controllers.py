@@ -38,6 +38,8 @@ def _field(obj, name, default=None):
 # An expiry is armed as a timer, whose delay must fit a u64: a far one would trap every upgrade.
 MAX_GRANT_NS = 365 * 86_400 * 1_000_000_000
 
+ANONYMOUS_PRINCIPAL = "2vxsx-fae"  # whoever signs nothing: as a controller it would let anyone control the canister
+
 
 def controller_grants_enabled(config_store) -> bool:
     """The ``controller_grants`` config, off unless the top commander turned it on: a
@@ -61,6 +63,8 @@ def validate_grant_payload(payload: dict, managed: set[str], self_id: str, top_c
     revoke = payload.get("revoke", False)
     if not isinstance(revoke, bool):
         raise ValueError("revoke must be true or false")
+    if not revoke and principal == ANONYMOUS_PRINCIPAL:  # a grant stored before this check can still be revoked
+        raise ValueError("the anonymous principal cannot be made a controller")
     if revoke and principal == top_commander:
         raise ValueError("the top commander's controllership is not revocable")
     expires_at = payload.get("expires_at")
