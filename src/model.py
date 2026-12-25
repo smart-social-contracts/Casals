@@ -85,6 +85,7 @@ class Stand(Entity):
     limits = Json({})
     created = Json({})  # {day, count}: the canisters created on it that day (src/limits.py)
     asked_by = String(default="")  # who last asked for members; its build is held to the limits unless a controller
+    asked_template = String(default="")  # the template as it was then (template_hash): a later one is not what was asked
     canisters = OneToMany("Canister", "stand")
 
     def __init__(self, **kw):

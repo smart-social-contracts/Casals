@@ -1,8 +1,11 @@
+import hashlib
+import json
+
 import chain
 import limits
 import progress
 from auth import KEYS, Unauthorized, check_delegation, find
-from canisters import check_deposit, deposit_for, destroy, hand_off, provision, require_control
+from canisters import check_deposit, check_policy, deposit_for, destroy, hand_off, provision, require_control
 from content import sync
 from grants import rescope, upsert
 from locks import check_free
@@ -64,8 +67,15 @@ def unbuilt():
     return [s.name for s in matching(Stand, "state", "pending") if s.section.template]
 
 
+def template_hash(section):
+    return hashlib.sha256(json.dumps(section.template or {}, sort_keys=True).encode()).hexdigest()
+
+
 def by_controller(stand):
-    return bool(stand.asked_by) and chain.is_controller(stand.asked_by)
+    """Whether a controller of the conductor asked for the build, of the template as it is: a template written since
+    is built under the limits, as any other caller's request is."""
+    return bool(stand.asked_by) and chain.is_controller(stand.asked_by) and \
+        stand.asked_template == template_hash(stand.section)
 
 
 @step("stand", build_failed, unbuilt)
@@ -73,6 +83,8 @@ def build(name):
     stand = find(Stand, name)
     for spec in members(stand) if stand.section.template else []:
         template_row(stand, spec)
+    if not by_controller(stand):  # what the template has added since the request is held to the limits too
+        limits.check_holding(stand, len(stand.canisters))
     for c in stand.canisters:
         if c.status == "created":
             installed = sum(m.status != "created" for m in stand.canisters)
@@ -136,6 +148,8 @@ def edit(row, args, scope, principal):
     own_limits = limits.clean(args["limits"]) if "limits" in args else None
     if "template" in args and isinstance(row, Section):
         check_commanders(args["template"], principal, f"{scope}:{row.name}")
+    if "policy" in args:
+        check_policy(args["policy"], principal)
     if "name" in args:
         check_name(args["name"], f"{scope} name")
         if type(row)[args["name"]]:
@@ -221,7 +235,7 @@ def grow(stand, members, principal, rebuild=False):
     if stand.section.template and (rebuild or wanted != stand.members or stand.build_error):
         if not chain.is_controller(principal):
             check_growth(stand, wanted)
-        stand.members, stand.asked_by = wanted, principal
+        stand.members, stand.asked_by, stand.asked_template = wanted, principal, template_hash(stand.section)
         set_build(stand)
         schedule("stand", stand.name)
 

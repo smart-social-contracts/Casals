@@ -1,3 +1,4 @@
+import json
 import op
 import rounds
 from fake_chain import run_timers, run_watchdogs, state
@@ -272,3 +273,19 @@ def test_a_template_from_before_its_writer_was_kept_gives_its_commanders_once_a_
     call("stand_create", section="Tenants", name="t1")
     run_timers()
     assert Stand["t1"].built_at and Grant[f"stand:t1|{Canister['t1-backend'].canister_id}"].permissions == ["stand.create"]
+
+
+def test_a_template_written_during_a_controllers_build_is_built_under_the_limits():
+    tenants()
+    orchestra().reserve = state["balance"] - 10**12  # 1 TC above the reserve: less than one deposit
+    call("stand_create", section="Tenants", name="t1")  # a controller's request may take the default deposit
+    grant("ed", "section:Tenants", "section.edit", "stand.create")
+    grown = json.loads(json.dumps(TEMPLATE))
+    grown["canisters"].append({"name": "{stand}-extra", "wasm": "app@1"})
+    assert call("section_set", "ed", section="Tenants", template=grown)["ok"]
+    run_timers()
+    assert "would leave the treasury under its reserve" in Stand["t1"].build_error
+    assert call("section_set", section="Tenants", template=grown)["ok"]
+    call("stand_create", section="Tenants", name="t1")  # asked again for the template as it is now
+    run_timers()
+    assert Stand["t1"].built_at and Canister["t1-extra"].status == "ready"

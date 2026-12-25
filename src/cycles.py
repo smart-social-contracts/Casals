@@ -41,11 +41,14 @@ def row(c):
 
 
 def topup_size(c):
-    return policy(c)["topup"] or TOPUP_UNIT
+    """What one of a canister's daily top-ups is, in cycles: the orchestra's own top-up amount (its policy, which
+    only orchestra.settings sets), or 1 TC. Not the canister's, stand's or section's policy, which their commanders
+    set: the daily limit counts cycles, not top-ups of a size the caller chose."""
+    return orchestra().policy.get("topup") or TOPUP_UNIT
 
 
 def check_topup(c, principal, amount):
-    """How many of the canister's top-ups for the day ``amount`` uses: its size in the canister's own top-up, rounded
+    """How many of the canister's top-ups for the day ``amount`` uses: its size in top-ups of ``topup_size``, rounded
     up, so that a large amount is not one top-up. Past the daily limit it is refused, unless a controller of the
     conductor asks; the first refusal of a day goes into the events, where the Activity page shows it."""
     most, used, size = limits.of_stand(c.stand)["canister_topups_per_day"], limits.count_today(c.topups), topup_size(c)

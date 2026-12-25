@@ -239,8 +239,8 @@ def test_a_stand_top_up_moves_nothing_when_one_canister_is_at_its_limit():
     assert call("cycles_top_up", "mon", canister="api2")["topped_up"][0]["topped_up"] == 5 * 10**11
 
 
-def test_a_top_up_counts_by_its_size_in_the_canisters_own_top_up():
-    cid = low_canister()  # its policy tops up 0.5 TC; the default limit is 8 a day
+def test_a_top_up_counts_by_its_size_in_the_orchestras_top_up():
+    cid = low_canister()  # the orchestra's policy tops up 0.5 TC; the default limit is 8 a day
     grant("ann", "stand:d1", "cycles.top_up")
     assert call("cycles_top_up", "ann", canister="api", amount=8 * 5 * 10**11)["ok"]
     assert limits.count_today(Canister["api"].topups) == 8
@@ -256,6 +256,32 @@ def test_a_top_up_counts_by_its_size_in_the_canisters_own_top_up():
     state["canisters"][cid]["cycles"] = 0
     assert call("cycles_top_up", "mon", canister="api")["topped_up"][0]["topped_up"] == 5 * 10**11
     assert limits.count_today(Canister["api"].topups) == 3
+
+
+def test_a_policy_its_commanders_set_does_not_make_a_large_top_up_one():
+    cid = low_canister()  # the orchestra tops up 0.5 TC
+    grant("ann", "stand:d1", "cycles.top_up", "canister.config", "stand.edit")
+    assert call("canister_set", "ann", canister="api", policy={"min": 10**14, "topup": 50 * 10**12})["ok"]
+    assert call("stand_set", "ann", stand="d1", policy={"topup": 50 * 10**12})["ok"]
+    before = state["balance"]
+    out = call("cycles_top_up", "ann", canister="api", amount=50 * 10**12)
+    assert "'api' may get 8 top-ups of 0.5 TC a day" in out["error"] and "this one counts as 100" in out["error"]
+    state["canisters"][cid]["cycles"] = 0
+    assert "counts as 100" in call("cycles_top_up", "mon", canister="api")["error"]  # the monitor's refill too
+    assert state["balance"] == before
+
+
+def test_a_policy_is_cycles_and_its_creation_deposit_is_at_most_the_orchestras():
+    low_canister()
+    grant("ann", "stand:d1", "canister.config", "stand.edit")
+    for bad in ({"min": -1}, {"topup": "5"}, {"floor": 1}, {"min": True}, ["min"]):
+        assert "a policy is an object of min, topup, create" in call("canister_set", "ann", canister="api",
+                                                                     policy=bad)["error"], bad
+        assert "a policy is an object" in call("stand_set", "ann", stand="d1", policy=bad)["error"], bad
+    out = call("stand_set", "ann", stand="d1", policy={"create": 3 * 10**12})
+    assert "a policy's creation deposit is at most the orchestra's, 2 TC" in out["error"]
+    assert call("stand_set", "ann", stand="d1", policy={"create": 2 * 10**12})["ok"]
+    assert call("stand_set", stand="d1", policy={"create": 30 * 10**12})["ok"]  # a controller of the conductor may
 
 
 def test_without_a_top_up_amount_a_top_up_counts_in_tera_cycles():

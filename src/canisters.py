@@ -76,6 +76,17 @@ def deposit_for(policy, stand):
     return CREATE_CYCLES
 
 
+def check_policy(policy, principal):
+    """A cycle policy written by ``principal``: its shape (limits.clean_policy), and, unless a controller of the
+    conductor writes it, a creation deposit no larger than the orchestra's own (CREATE_CYCLES where it names none)."""
+    limits.clean_policy(policy)
+    most = orchestra().policy.get("create") or CREATE_CYCLES
+    if policy.get("create", 0) > most and not chain.is_controller(principal):
+        raise Unauthorized(f"a policy's creation deposit is at most the orchestra's, {tc(most)}, unless a controller of "
+                           "the conductor sets it")
+    return policy
+
+
 def tc(cycles):
     return f"{cycles / 1e12:g} TC"
 
@@ -344,6 +355,8 @@ def canister_set(principal, args):
     if "install_arg" in args and (governed(c) or governance(c)) and not chain.is_controller(principal):
         raise Unauthorized(f"'{c.name}' is a Baton, a multisig or an adopted canister: only a controller of the "
                            "conductor sets its install argument")
+    if "policy" in args:
+        check_policy(args["policy"], principal)
     if "stand" in args:
         if not holds(principal, "canister.config", f"stand:{find(Stand, args['stand']).name}"):
             raise Unauthorized("needs canister.config on the new stand")

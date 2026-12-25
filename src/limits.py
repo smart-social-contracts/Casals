@@ -65,6 +65,17 @@ def check_holding(stand, holding):
                          "A controller of the conductor can raise it with stand_set {stand, limits}")
 
 
+POLICY_KEYS = ("min", "topup", "create")
+
+
+def clean_policy(policy):
+    """A cycle policy as the conductor reads it: some of min, topup and create, each a whole number of cycles."""
+    if not isinstance(policy, dict) or set(policy) - set(POLICY_KEYS) or not all(
+            isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in policy.values()):
+        raise ValueError(f"a policy is an object of {', '.join(POLICY_KEYS)}, each a whole number of cycles")
+    return policy
+
+
 def check_creations(stand, adding):
     """Refuse a request that would create more canisters on ``stand`` today than its limit allows."""
     most, made = of_stand(stand)["stand_creations_per_day"], count_today(stand.created)
