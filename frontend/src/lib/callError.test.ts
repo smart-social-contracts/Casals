@@ -36,3 +36,9 @@ test('any other error is shown as it is', () => {
   assert.equal(readCallError('rolled back: api: module hash none, expected ab').reason, 'api: module hash none, expected ab');
   assert.equal(readCallError('').reason, 'Operation failed');
 });
+
+test('a canister or stand the caller cannot see is said so, without saying whether it exists', () => {
+  assert.equal(readCallError("unknown canister 'app-vault'").reason, "Casals has no canister 'app-vault' that you can see.");
+  assert.equal(readCallError("unknown stand 'tenant'").reason, "Casals has no stand 'tenant' that you can see.");
+  assert.equal(readCallError("unknown wasm 'realm-backend'").reason, "unknown wasm 'realm-backend'");
+});

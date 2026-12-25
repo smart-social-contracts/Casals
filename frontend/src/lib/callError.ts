@@ -26,5 +26,12 @@ export function readCallError(message: string): CallError {
       detail,
     };
   }
-  return { reason: (TRAP.exec(said)?.[1] ?? said).trim(), rolledBack, detail };
+  const reason = (TRAP.exec(said)?.[1] ?? said).trim();
+  // The conductor answers "unknown canister/stand '<name>'" for one the caller reads nothing of, as for one that does
+  // not exist: said so, without saying which.
+  const unknown = UNKNOWN.exec(reason);
+  if (unknown) return { reason: `Casals has no ${unknown[1]} '${unknown[2]}' that you can see.`, rolledBack, detail };
+  return { reason, rolledBack, detail };
 }
+
+const UNKNOWN = /^unknown (canister|stand) '([^']*)'$/;
