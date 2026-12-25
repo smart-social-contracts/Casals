@@ -142,8 +142,9 @@ def test_templates_also_names_the_adopted_canisters_no_controller_vouched_for(mo
     out = upgrade.run_upgrade(ic, "casals.json", "staging", wasms=[], contents=[], stands=[], sections=[],
                               project_root=".", templates=True, save_templates=["Realms"])
     assert [r for r in out["rows"] if r["result"] == "not vouched"] == [
-        {"canister": "old", "result": "not vouched", "detail": "gets no top-ups until a controller registers it again: "
-         "casals -e staging --conductor be register r1 old o-id frontend"}]
+        {"canister": "old", "result": "not vouched", "detail": "gets no top-ups, and no template's $canister:<name> "
+         "resolves to it, until a controller registers it again: casals -e staging --conductor be register r1 old o-id "
+         "frontend"}]
     assert out["ok"]
 
 

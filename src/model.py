@@ -615,6 +615,47 @@ def lookup(token, stand, this):
     return row.canister_id if row and row.canister_id else token
 
 
+def unresolved(value):
+    """The ``$canister:<name>`` and ``$stand.<role>`` tokens left in ``value`` once it is resolved (resolve), in order."""
+    out = []
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        for v in value:
+            out += [t for t in unresolved(v) if t not in out]
+        return out
+    if not isinstance(value, str):
+        return out
+    i = 0
+    while (j := value.find("$", i)) >= 0:
+        k = j + 1
+        while k < len(value) and (value[k].isalnum() or value[k] in "_.:-"):
+            k += 1
+        token, i = value[j:k], k
+        if token.startswith(("$canister:", "$stand.")) and token not in out:
+            out.append(token)
+    return out
+
+
+def why_unresolved(token, stand):
+    """Why ``token`` names no canister id, as a sentence a build stops with."""
+    if token.startswith("$canister:"):
+        row = Canister[token[10:]]
+    else:
+        row = Canister[f"{stand.name}-{token[7:]}"] if stand else None
+        if row is not None and (row.stand is None or row.stand.name != stand.name):
+            row = None
+    if row is None:
+        return f"{token} names no canister of the orchestra" if token.startswith("$canister:") else \
+            f"{token} names no member of stand '{stand.name if stand else ''}'"
+    if not row.canister_id:
+        return f"{token} has no canister yet (a member is installed only after those its install argument names)"
+    if row.adopted and not row.vouched:
+        return (f"{token} is registered but no controller has vouched for it: casals register "
+                f"{row.stand.name if row.stand else '<stand>'} {row.name} {row.canister_id} {row.kind}")
+    return f"{token} is not resolved"
+
+
 def conductors():
     """The ids of the conductor and of its store, page and multisig, as the orchestra keeps them."""
     o = orchestra()

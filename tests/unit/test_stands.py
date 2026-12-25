@@ -315,3 +315,39 @@ def test_a_round_whose_stand_is_gone_still_lets_the_others_run():
     Stand["t1"].delete()  # gone while its build waits: its failure has no row to write to
     run_timers()
     assert not rounds.running and Stand["t2"].built_at
+
+
+def installer_template(arg):
+    return {"canisters": [{"name": "{stand}-backend", "wasm": "app@1", "install_arg": arg}]}
+
+
+def test_a_build_stops_on_an_install_argument_naming_a_canister_no_controller_vouched_for():
+    catalog()
+    grant("ann", "stand:d2", "canister.create")
+    assert call("canister_register", "ann", stand="d2", name="inst", canister_id="inst-id")["ok"]  # not vouched
+    assert call("section_create", name="Realms", template=installer_template('("$canister:inst")'))["ok"]
+    assert call("stand_create", section="Realms", name="r1")["ok"]
+    run_timers()
+    error = Stand["r1"].build_error
+    assert "r1-backend: its install argument names $canister:inst is registered but no controller has vouched for it: " \
+           "casals register d2 inst inst-id backend" in error, error
+    created = Canister["r1-backend"].canister_id
+    assert state["canisters"][created]["arg"] is None  # nothing was installed with the text
+    assert call("canister_register", stand="d2", name="inst", canister_id="inst-id")["vouched"]
+    assert call("stand_create", section="Realms", name="r1")["ok"]  # a failed build is retried
+    run_timers()
+    assert not Stand["r1"].build_error and state["canisters"][Canister["r1-backend"].canister_id]["arg"] == '("inst-id")'
+
+
+def test_a_build_names_a_token_that_names_nothing_and_keeps_other_dollar_text():
+    catalog()
+    assert call("section_create", name="Realms", template=installer_template('("$canister:nowhere")'))["ok"]
+    assert call("stand_create", section="Realms", name="r1")["ok"]
+    run_timers()
+    assert "its install argument names $canister:nowhere names no canister of the orchestra" in Stand["r1"].build_error
+    assert call("section_create", name="Plain", template=installer_template('(record { price = "$5"; who = "$self" })'))["ok"]
+    orchestra().vars = {"$self": "conductor"}
+    assert call("stand_create", section="Plain", name="p1")["ok"]
+    run_timers()
+    assert not Stand["p1"].build_error
+    assert state["canisters"][Canister["p1-backend"].canister_id]["arg"] == '(record { price = "$5"; who = "conductor" })'

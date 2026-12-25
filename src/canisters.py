@@ -8,7 +8,7 @@ from auth import Unauthorized, find, holds, orchestra_wide, reader_scopes, reada
 from content import check_files, check_hash, check_page
 import sweeper
 from model import (GOVERNANCE, Canister, Event, Stand, Wasm, check_kind, check_name, clip, each, first, governor_kind,
-                   keep_governor, keep_row, kept_governor, loads, orchestra, rename, resolve)
+                   keep_governor, keep_row, kept_governor, loads, orchestra, rename, resolve, unresolved, why_unresolved)
 from op import op
 
 CREATE_CYCLES = 2_000_000_000_000  # the default deposit; a policy's "create" overrides it (create_deposit)
@@ -19,6 +19,9 @@ def install(c, w, mode, installed=None):
     """`installed` is called once the code is in, before it is checked."""
     wasm = yield from store.read(orchestra().store_id, w.path)
     arg = resolve(c.install_arg, c.stand, c.canister_id) or ("(null)" if c.kind == "frontend" else "()")
+    left = unresolved(arg)
+    if left:  # installed as it is, the text would be the canister's init argument
+        raise ValueError(f"{c.name}: its install argument names {why_unresolved(left[0], c.stand)}")
     # Kept before the install: from then on a Baton's or a multisig's code may run there, whatever the row says.
     keep_governor(c.canister_id, governor_kind(w.key), c.stand._id if c.stand else "")
     yield from chain.install(c.canister_id, wasm, w.sha256, arg, mode)

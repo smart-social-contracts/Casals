@@ -185,7 +185,8 @@ def unvouched(view: dict, env: str, backend_id: str) -> list[dict]:
             again = command_line("casals", "-e", env, "--conductor", backend_id, "register", c.get("stand", ""), c["name"],
                                  c["canister_id"], c.get("kind") or "backend")
             rows.append({"canister": shown(c["name"]), "result": "not vouched",
-                         "detail": f"gets no top-ups until a controller registers it again: {again}"})
+                         "detail": f"gets no top-ups, and no template's $canister:<name> resolves to it, until a "
+                                   f"controller registers it again: {again}"})
     return rows
 
 
