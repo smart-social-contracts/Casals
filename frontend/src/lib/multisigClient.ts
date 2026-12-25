@@ -8,6 +8,7 @@ import { DEPLOY_CONTENT_METHOD, deployBundleArgJson } from './contentDeploy';
 import { actionSummary, isRestrictedRead } from './multisigProposalView';
 import { icHost, isLocalHost } from './ic-host';
 import { CANDID_EMPTY_ARG } from './wasmStorePath';
+import { collectPages, LIST_WANT, listWithFallback, PAGE_COUNT } from './committeePaging';
 
 const multisigIdlFactory = ({ IDL: I }: { IDL: typeof IDL }) => {
   const Capability = I.Text;
@@ -104,6 +105,7 @@ const multisigIdlFactory = ({ IDL: I }: { IDL: typeof IDL }) => {
   return I.Service({
     list_signers: I.Func([], [I.Record({ signers: I.Vec(I.Principal), threshold: I.Nat })], ['query']),
     list_proposals: I.Func([], [I.Vec(Proposal)], ['query']),
+    list_proposals_page: I.Func([I.Opt(I.Nat), I.Nat], [I.Record({ proposals: I.Vec(Proposal), next: I.Opt(I.Nat) })], ['query']),
     get_proposal: I.Func([I.Nat], [I.Opt(Proposal)], ['query']),
     list_events: I.Func([], [I.Vec(AuditEvent)], ['query']),
     default_proposal_expiry_secs: I.Func([], [I.Nat], ['query']),
@@ -201,6 +203,7 @@ type MultisigResult = { ok: null } | { err: string };
 interface MultisigService {
   list_signers: () => Promise<{ signers: PrincipalLike[]; threshold: bigint }>;
   list_proposals: () => Promise<RawProposal[]>;
+  list_proposals_page: (before: [] | [bigint], count: bigint) => Promise<{ proposals: RawProposal[]; next: [] | [bigint] }>;
   get_proposal: (id: bigint) => Promise<[] | [RawProposal]>;
   list_events: () => Promise<{ at: bigint; kind: string; detail: string }[]>;
   default_proposal_expiry_secs: () => Promise<bigint>;
@@ -232,9 +235,19 @@ export async function multisigDefaultExpirySecs(canisterId: string): Promise<num
   return Number(secs);
 }
 
+/**
+ * The newest proposals, page by page: a page ends early when its proposals are large, so the list follows `next` until
+ * it has the newest LIST_WANT. A committee from before the paged call gives them in one `list_proposals`.
+ */
 export async function multisigListProposals(canisterId: string): Promise<MultisigProposal[]> {
   const a = await multisigActor(canisterId);
-  const raw = await a.list_proposals();
+  const raw = await listWithFallback(
+    () => collectPages(async (before) => {
+      const page = await a.list_proposals_page(before === null ? [] : [before], BigInt(PAGE_COUNT));
+      return { items: page.proposals, next: page.next.length ? page.next[0] : null };
+    }, LIST_WANT),
+    () => a.list_proposals(),
+  );
   return raw.map(mapProposal).sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 }
 

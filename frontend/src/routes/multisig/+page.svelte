@@ -16,6 +16,7 @@
   import { identity, isAuthenticated, principal, loginInternetIdentity } from '$lib/auth';
   import { toasts } from '$lib/stores/toast';
   import MultisigProposeForm from '$lib/components/MultisigProposeForm.svelte';
+  import { leftOutOfListing } from '$lib/committeePaging';
   import GovernanceMapCard from '$lib/components/GovernanceMapCard.svelte';
   import GovernanceReferenceList from '$lib/components/GovernanceReferenceList.svelte';
   import { describeMultisigSignerStatus, MULTISIG_PROPOSAL_REFERENCE } from '$lib/governanceUx';
@@ -33,6 +34,8 @@
   let busyProposal = $state<string | null>(null);
 
   const pending = $derived(proposals.filter((p) => p.status === 'pending'));
+  /** The caller's own pending, unexpired proposals: the committee takes at most 20 at a time from one signer. */
+  const openByMe = $derived(pending.filter((p) => p.proposed_by === $principal && p.expires_at > BigInt(Date.now()) * 1_000_000n).length);
   const history = $derived(proposals.filter((p) => p.status !== 'pending'));
   const isSigner = $derived($isAuthenticated && signers.includes($principal));
   const signerStatus = $derived(describeMultisigSignerStatus($principal, signers, threshold));
@@ -241,6 +244,7 @@
             <MultisigProposeForm
               {canisterId}
               compact
+              openProposalsByMe={openByMe}
               onsuccess={async (proposalId) => {
                 toasts.success('Proposal submitted');
                 await goto(proposalPagePath(proposalId, committeeQuery));
@@ -262,8 +266,13 @@
                     <p class="text-xs text-primary-400 mt-0.5">
                       #{p.id.toString()} · {p.approvals.length}/{threshold} · expires {fmtNs(p.expires_at)}
                     </p>
+                    {#if leftOutOfListing(p.result)}
+                      <p class="text-xs text-amber-800 mt-1">Too large for the list: its module, arguments and texts are not shown here. Open it to read it whole before deciding.</p>
+                    {/if}
                   </a>
-                  {#if isSigner}
+                  {#if isSigner && leftOutOfListing(p.result)}
+                    <a class="btn-ghost btn-sm shrink-0" href={proposalPagePath(p.id, committeeQuery)}>Open to review</a>
+                  {:else if isSigner}
                     <div class="flex gap-2 shrink-0">
                       <button
                         class="btn-primary btn-sm"
