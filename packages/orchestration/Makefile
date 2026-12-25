@@ -22,25 +22,16 @@ test: test-unit
 
 # Run each package from its own directory (avoids pytest module-name clashes:
 # both baton/ and multisig/ ship a tests/test_unit.py).
+# Every unit and integration test file, by pattern, so that none is left out of `make` and CI: test_unit.py and
+# test_<name>_unit.py, test_integration.py and test_<name>_integration.py. The integration tests need a local
+# replica; the committee's test_pocketic.py needs moc and a PocketIC server (it skips without them).
 test-unit:
-	cd $(BATON_DIR) && $(PYTEST) \
-		tests/test_unit.py \
-		tests/test_action_index_unit.py \
-		tests/test_policy_unit.py \
-		tests/test_approval_policy_unit.py \
-		tests/test_smoke_unit.py \
-		tests/test_assets_unit.py \
-		tests/test_registry_unit.py \
-		tests/test_release_unit.py \
-		tests/test_controllers_unit.py \
-		tests/test_rollback_unit.py \
-		tests/test_action_id_unit.py \
-		$(PYTEST_FLAGS)
-	cd $(MULTISIG_DIR) && $(PYTEST) tests/test_unit.py $(PYTEST_FLAGS)
+	cd $(BATON_DIR) && $(PYTEST) tests/test_*unit.py $(PYTEST_FLAGS)
+	cd $(MULTISIG_DIR) && $(PYTEST) tests/test_*unit.py $(PYTEST_FLAGS)
 
 test-integration:
-	cd $(BATON_DIR) && $(PYTEST) tests/test_integration.py $(PYTEST_FLAGS)
-	cd $(MULTISIG_DIR) && $(PYTEST) tests/test_integration.py $(PYTEST_FLAGS)
+	cd $(BATON_DIR) && $(PYTEST) tests/test_*integration.py $(PYTEST_FLAGS)
+	cd $(MULTISIG_DIR) && $(PYTEST) tests/test_*integration.py $(PYTEST_FLAGS)
 
 clean:
 	rm -rf $(BATON_DIR)/.basilisk $(BATON_DIR)/.icp $(MULTISIG_DIR)/.icp
