@@ -153,3 +153,55 @@ def test_the_realm_installer_builds_a_realm_within_its_stand():
     quarter = Canister["valencia-quarter-1"]
     assert quarter.status == "ready" and state["canisters"][quarter.canister_id]["controllers"] == [
         ids["valencia-baton"], "msig-id", quarter.canister_id, backend]
+
+
+def test_no_stand_holds_a_system_canister_or_one_of_the_conductor():
+    catalog()
+    orchestra().frontend_id = "page"
+    grant("ann", "stand:d1", "canister.create")
+    for cid in ("aaaaa-aa", "ryjl3-tyaaa-aaaaa-aaaba-cai", "rkp4c-7iaaa-aaaaa-aaaca-cai", "um5iw-rqaaa-aaaaq-qaaba-cai",
+                "conductor", "store", "page", "msig"):
+        for who in ("ann", None):  # a controller of the conductor cannot either
+            args = dict(stand="d1", name="m", canister_id=cid)
+            out = call("canister_register", who, **args) if who else call("canister_register", **args)
+            assert "no stand holds it" in out["error"], (cid, who)
+    assert Canister["m"] is None
+
+
+def test_a_canister_registered_by_a_scoped_creator_is_not_its_stand_own():
+    catalog()
+    grant("ann", "stand:d1", "canister.create")
+    assert call("canister_register", "ann", stand="d1", name="theirs", canister_id="x-id")["ok"]
+    assert Canister["theirs"].adopted and not Canister["theirs"].vouched
+    out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1",
+               config=[{"canister": "$canister:theirs", "method": "set", "arg": "()"}])
+    assert "the config call set goes to x-id, not to a canister of stand 'd1'" in out["error"]
+    out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1", controllers=["$self", "$canister:theirs"])
+    assert "controller x-id is not the canister, a canister of stand 'd1'" in out["error"]
+    assert Canister["x"] is None and not state["canisters"]
+
+
+def test_a_canister_a_controller_adopts_is_its_stand_own():
+    catalog()
+    grant("ann", "stand:d1", "canister.create")
+    assert call("canister_register", stand="d1", name="ours", canister_id="x-id")["ok"]
+    assert Canister["ours"].vouched
+    state["replies"][("x-id", "set")] = "()"
+    out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1",
+               config=[{"canister": "$canister:ours", "method": "set", "arg": "()"}], controllers=["$self", "$canister:ours"])
+    assert out["ok"]
+
+
+def test_a_row_adopted_before_counts_once_a_controller_registers_it_again():
+    catalog()
+    old = Canister(name="old", canister_id="x-id", adopted=True, status="ready")  # as an earlier conductor kept it
+    old.stand = Stand["d1"]
+    grant("ann", "stand:d1", "canister.create")
+    config = [{"canister": "$canister:old", "method": "set", "arg": "()"}]
+    assert "goes to x-id" in call("canister_create", "ann", stand="d1", name="x", wasm="app@1", config=config)["error"]
+    assert "already in the orchestra as 'old'" in call("canister_register", "ann", stand="d1", name="o2",
+                                                       canister_id="x-id")["error"]
+    assert call("canister_register", stand="d1", name="old", canister_id="x-id") == {
+        "ok": True, "canister_id": "x-id", "name": "old", "vouched": True}
+    state["replies"][("x-id", "set")] = "()"
+    assert call("canister_create", "ann", stand="d1", name="x", wasm="app@1", config=config)["ok"]

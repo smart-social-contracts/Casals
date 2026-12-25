@@ -147,19 +147,36 @@ def check_ids(c, stand, config, controllers):
             chain.canonical(p, f"{c.name}: controller")
 
 
+# The management canister, the ICP ledger, the cycles minting canister and the cycles ledger (as chain.py names them).
+SYSTEM = frozenset({"aaaaa-aa", "ryjl3-tyaaa-aaaaa-aaaba-cai", "rkp4c-7iaaa-aaaaa-aaaca-cai", "um5iw-rqaaa-aaaaq-qaaba-cai"})
+
+
+def never_own():
+    """The canisters no stand holds, whoever registered them: the management canister, the ledgers and the cycles
+    minting canister, the conductor, its store and its page, and the orchestra's multisig."""
+    o = orchestra()
+    return SYSTEM | ({chain.self_id(), o.store_id, o.frontend_id, resolve(o.multisig_id)} - {""})
+
+
+def own(row):
+    """Whether ``row``'s canister is its stand's own: one the conductor created, or one a controller of the conductor
+    adopted. A row somebody else registered proves nothing about the canister it names."""
+    return bool(row.canister_id) and (not row.adopted or row.vouched) and row.canister_id not in never_own()
+
+
 def check_reach(c, stand, config, controllers):
-    """Config calls go to the canister or another canister of its stand, and its controllers are those, the conductor
-    or the orchestra's multisig. The conductor runs the calls as itself, so without this whoever may create on one
-    stand would act on every canister the conductor controls."""
+    """Config calls go to the canister or another canister of its stand's own, and its controllers are those, the
+    conductor or the orchestra's multisig. The conductor runs the calls as itself, so without this whoever may create on
+    one stand would act on every canister the conductor controls."""
     this = c.canister_id or "$this"  # before the canister exists
-    own = {this} | {m.canister_id for m in stand.canisters if m.canister_id}
+    own_ids = {this} | {m.canister_id for m in stand.canisters if own(m)}
     for call in resolve(config or [], stand, this):
         target = call.get("canister") or this
-        if target not in own:
+        if target not in own_ids:
             raise Unauthorized(f"{c.name}: the config call {call.get('method')} goes to {target}, not to a canister of "
                                f"stand '{stand.name}'; only a controller of the conductor or an orchestra-wide * grant "
                                "reaches other canisters")
-    keep = own | {chain.self_id(), resolve(orchestra().multisig_id)}
+    keep = own_ids | {chain.self_id(), resolve(orchestra().multisig_id)}
     for p in resolve(controllers or [], stand, this):
         if p not in keep:
             raise Unauthorized(f"{c.name}: controller {p} is not the canister, a canister of stand '{stand.name}', the "
@@ -244,12 +261,21 @@ def canister_create(principal, args):
 
 @op("canister.create", at="stand")
 def canister_register(principal, args):
-    chain.canonical(args["canister_id"], "canister_id")  # so that one canister has one text to be found by
-    known = first(Canister, "canister_id", args["canister_id"])
-    if known or args["canister_id"] == chain.self_id():  # or whoever may deploy on one stand could reach another's
-        raise ValueError(f"{args['canister_id']} is already in the orchestra" + (f" as '{known.name}'" if known else ""))
-    c = new_canister(args, canister_id=args["canister_id"], kind=args.get("kind", "backend"),
-                     adopted=True, status="ready")
+    """Adopt an existing canister into a stand. It counts as the stand's own (its config calls, controllers, top-ups)
+    only when a controller of the conductor adopts it; a controller who registers a row already adopted vouches for it."""
+    cid = args["canister_id"]
+    chain.canonical(cid, "canister_id")  # so that one canister has one text to be found by
+    if cid in never_own():
+        raise ValueError(f"{cid} is a system canister or one of the conductor's own, and no stand holds it")
+    controller = chain.is_controller(principal)
+    known = first(Canister, "canister_id", cid)
+    if known and known.adopted and controller:
+        known.vouched = True
+        return {"canister_id": cid, "name": known.name, "vouched": True}
+    if known:  # or whoever may deploy on one stand could reach another's
+        raise ValueError(f"{cid} is already in the orchestra as '{known.name}'")
+    c = new_canister(args, canister_id=cid, kind=args.get("kind", "backend"), adopted=True, vouched=controller,
+                     status="ready")
     return {"canister_id": c.canister_id}
 
 

@@ -74,6 +74,8 @@ def orchestra_up(principal, args):
     for cls, key, fields, parent in items(args):
         if cls[key] is None:
             row = cls(**{cls.__alias__: key}, **fields)
+            if cls is Canister and row.adopted:
+                row.vouched = True  # the sheet's controller adopts it
             if cls is Section:
                 row.template_by = principal
             if cls is Canister:

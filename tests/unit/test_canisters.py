@@ -161,7 +161,7 @@ def test_a_canister_is_registered_once():
     cid = created()
     grant("mallory", "stand:d2", "canister.create", "canister.deploy")
     assert "already in the orchestra as 'api'" in call("canister_register", "mallory", stand="d2", name="mine", canister_id=cid)["error"]
-    assert "already in the orchestra" in call("canister_register", "mallory", stand="d2", name="me", canister_id="conductor")["error"]
+    assert "no stand holds it" in call("canister_register", "mallory", stand="d2", name="me", canister_id="conductor")["error"]
 
 
 def test_a_stand_policy_cannot_spend_the_reserve():

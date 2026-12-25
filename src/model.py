@@ -110,6 +110,9 @@ class Canister(Entity):
     wasm_hash = String(default="")
     status = String(default="created")
     adopted = Boolean(default=False)
+    # Adopted by a controller of the conductor (canister_register, a sheet's orchestra_up): only then does an adopted row
+    # count as its stand's own (canisters.own). A row from before this field, or registered by anyone else, does not.
+    vouched = Boolean(default=False)
     public = Boolean(default=False)
     install_arg = Json(None)
     content = String(default="")
