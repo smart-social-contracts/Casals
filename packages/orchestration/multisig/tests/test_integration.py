@@ -24,6 +24,11 @@ from conftest import (
 )
 
 
+# What icp prints when the committee's inspect_message turns an ingress call away: it takes propose, approve and
+# reject from its signers, configure and set_public_read from its controllers, and nothing else from anyone else.
+INGRESS_REFUSED = "canister_inspect_message explicitly refused message"
+
+
 def _candid_int(record_text, field: str) -> int:
     """Read an int field out of raw candid record text (opt records stay unparsed)."""
     m = re.search(rf"\b{field}\s*=\s*([\d_]+)\s*:\s*int", str(record_text))
@@ -45,7 +50,7 @@ def multisig_env(replica):
 
 class TestMultisigThreshold:
     def test_single_signer_propose_executes(self, multisig_env):
-        orch = "2vxsx-fae"
+        orch = ensure_identity("orch-msig-commander")
         proposal_id = parse_nat_output(call(
             multisig_env["multisig_id"],
             "propose",
@@ -56,7 +61,7 @@ class TestMultisigThreshold:
         assert orch in [c["principal"] for c in commanders], f"proposal={prop!r}, commanders={commanders}"
 
     def test_custom_proposal_expiry(self, multisig_env):
-        orch = "2vxsx-fae"
+        orch = ensure_identity("orch-msig-commander-expiry")
         proposal_id = parse_nat_output(call(
             multisig_env["multisig_id"],
             "propose",
@@ -68,7 +73,7 @@ class TestMultisigThreshold:
 
     def test_non_signer_cannot_propose(self, multisig_env):
         ensure_identity("orch-unprivileged-msig")
-        with pytest.raises(RuntimeError, match="assertion failed|reject"):
+        with pytest.raises(RuntimeError, match=INGRESS_REFUSED):
             call(
                 multisig_env["multisig_id"],
                 "propose",
@@ -102,23 +107,18 @@ class TestMultisigPolicy:
 class TestMultisigApplySheet:
     """Requires local replica — not run when port 8000 is owned elsewhere."""
 
-    def test_apply_sheet_proposal_records_result(self, multisig_env):
-        plan_hash = "deadbeef"
-        casals_id = "2vxsx-fae"  # placeholder; wire mock Casals when available
-        proposal_id = parse_nat_output(call(
-            multisig_env["multisig_id"],
-            "propose",
-            f'(variant {{ ApplySheet = record {{ casals_backend = principal "{casals_id}"; '
-            f'plan_hash = "{plan_hash}"; confirm_destructive = false; max_items = 5 : nat }} }}, null)',
-        ))
-        # Raw Candid text: `call()` extracts the first..last quoted span, which
-        # on a multi-field record is not the record.
-        prop = icp([
-            "canister", "call", multisig_env["multisig_id"], "get_proposal",
-            f"({proposal_id} : nat)", "-n", "local",
-        ]).stdout
-        assert "executed" in prop or "failed" in prop, prop
-        assert "result" in prop, prop
+    def test_apply_sheet_is_no_longer_taken(self, multisig_env):
+        # The variant stays so that stored proposals load; propose refuses a new one and files nothing.
+        ms = multisig_env["multisig_id"]
+        before = _newest_proposal(ms)
+        with pytest.raises(RuntimeError, match="ApplySheet is no longer supported"):
+            call(
+                ms,
+                "propose",
+                f'(variant {{ ApplySheet = record {{ casals_backend = principal "{multisig_env["baton_id"]}"; '
+                f'plan_hash = "deadbeef"; confirm_destructive = false; max_items = 5 : nat }} }}, null)',
+            )
+        assert _newest_proposal(ms) == before
 
 
 class TestMultisigCallCanister:
@@ -199,6 +199,14 @@ def _status(multisig_id: str, proposal_id: int, identity=None) -> str:
     return m.group(1)
 
 
+def _newest_proposal(multisig_id: str):
+    """The newest proposal's id, None if there is none."""
+    out = icp(["canister", "call", multisig_id, "list_proposals_page", "(null, 1 : nat)", "--query",
+               "-n", "local"]).stdout
+    ids = re.findall(r"\bid = ([\d_]+)", out)
+    return int(ids[0].replace("_", "")) if ids else None
+
+
 def _propose(multisig_id: str, action: str, identity=None) -> int:
     return parse_nat_output(call(multisig_id, "propose", f"({action}, null)", identity=identity))
 
@@ -228,12 +236,17 @@ def _controllers(canister_id: str) -> set[str]:
 
 class TestMultisigHardening:
     def test_configure_needs_a_controller(self, replica):
+        # An outsider's ingress call is turned away before configure runs. configure checks its caller again for
+        # calls from canisters, which are not inspected; no test covers that yet.
         cid = create_detached()
         icp(["canister", "install", cid, "--wasm", build_multisig(), "--mode", "install", "-n", "local", "-y"])
         outsider = ensure_identity("orch-msig-outsider")
-        res = call(cid, "configure", f'(vec {{ principal "{outsider}" }} : vec principal, 1 : nat, 604800 : nat)',
-                   identity="orch-msig-outsider")
-        assert "only a controller" in str(res), res
+        with pytest.raises(RuntimeError, match=INGRESS_REFUSED):
+            call(cid, "configure", f'(vec {{ principal "{outsider}" }} : vec principal, 1 : nat, 604800 : nat)',
+                 identity="orch-msig-outsider")
+        me = identity_principal()
+        res = call(cid, "configure", f'(vec {{ principal "{me}" }} : vec principal, 1 : nat, 604800 : nat)')
+        assert "ok" in str(res) and "err" not in str(res), res  # the outsider configured nothing
 
     def test_duplicate_signers_are_refused(self, replica):
         cid = create_detached()
@@ -278,8 +291,12 @@ class TestMultisigHardening:
         ensure_identity("orch-msig-outsider")
         with pytest.raises(RuntimeError, match="unauthorized"):
             icp(["canister", "call", ms, "list_proposals", "()", "--query", "--identity", "orch-msig-outsider", "-n", "local"])
-        refused = call(ms, "set_public_read", "true", identity="orch-msig-outsider")
-        assert refused.get("ok") is False, refused
+        # set_public_read checks its caller again for calls from canisters, which are not inspected; no test covers
+        # that yet.
+        with pytest.raises(RuntimeError, match=INGRESS_REFUSED):
+            call(ms, "set_public_read", "true", identity="orch-msig-outsider")
+        with pytest.raises(RuntimeError, match="unauthorized"):
+            icp(["canister", "call", ms, "list_proposals", "()", "--query", "--identity", "orch-msig-outsider", "-n", "local"])
         assert call(ms, "set_public_read", "true").get("ok") is True
         try:
             out = icp(["canister", "call", ms, "list_proposals", "()", "--query", "--identity", "orch-msig-outsider", "-n", "local"]).stdout
