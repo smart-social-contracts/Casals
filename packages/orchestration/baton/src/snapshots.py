@@ -11,7 +11,8 @@ from typing import Any
 
 from basilisk import Async, Principal
 
-from config import DEFAULT_SNAPSHOTS_KEEP, MAX_SNAPSHOTS_KEEP
+from config import DEFAULT_SNAPSHOTS_KEEP, LABEL_MAX, MAX_SNAPSHOTS_KEEP
+from models import proposal_text
 
 
 def _unwrap(res):
@@ -96,6 +97,7 @@ def validate_restore_payload(payload: dict, managed: set[str]) -> list[str]:
         seen.append(cid)
     if payload.get("snapshots_keep") is not None:
         parse_snapshots_keep(payload["snapshots_keep"])
+    proposal_text(payload.get("label"), "label", LABEL_MAX)
     return seen
 
 

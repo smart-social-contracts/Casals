@@ -179,6 +179,17 @@ class TestPayloadValidation:
         payload["targets"][0]["upgrade_args_hex"] = arg
         validate_payload_targets(payload, ["aaaaa-a00"])
 
+    @pytest.mark.parametrize("field,value,match", [
+        ("registry_path", "app/backend-2.0.0.wasm" + " " * 1200, "no spaces"),
+        ("registry_path", "a/" * 300, "at most 512"),
+        ("registry_namespace", " tests", "no spaces"),
+    ])
+    def test_a_targets_registry_names_are_bounded_text(self, field, value, match):
+        payload = _sample_payload(1)
+        payload["targets"][0][field] = value
+        with pytest.raises(ValueError, match=match):
+            validate_payload_targets(payload, ["aaaaa-a00"])
+
     def test_a_smoke_test_on_a_double_underscore_method_is_refused(self):
         payload = _sample_payload(1)
         payload["targets"][0]["smoke_test"] = {"method": "__shell__", "arg": "print(1)"}

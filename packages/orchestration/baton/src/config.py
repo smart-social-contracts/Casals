@@ -17,6 +17,10 @@ DEFAULT_INSTALL_CYCLES_BUFFER = 500_000_000_000  # 500B
 DEFAULT_SNAPSHOTS_KEEP = 2
 MAX_SNAPSHOTS_KEEP = 9
 
+# The most characters a proposal's label (a release's, a snapshot restore's) and a registry path may have.
+LABEL_MAX = 200
+REGISTRY_PATH_MAX = 512
+
 # Days a proposal may wait to be approved and started. An older PENDING or
 # APPROVED action becomes EXPIRED instead of running; 0 turns expiry off.
 DEFAULT_ACTION_EXPIRY_DAYS = 30

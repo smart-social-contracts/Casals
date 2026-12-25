@@ -322,6 +322,13 @@ class TestValidation:
         with pytest.raises(ValueError, match="maintenance"):
             validate_release_payload(payload(maintenance=None), {BE, FE, BE2})
 
+    @pytest.mark.parametrize("label,match", [("r" * 201, "at most 200"), ("r" + " " * 1000, "no spaces")])
+    def test_a_release_label_is_bounded_text(self, label, match):
+        p = payload()
+        p["release"]["label"] = label
+        with pytest.raises(ValueError, match=match):
+            validate_release_payload(p, {BE, FE, BE2})
+
     def test_a_member_smoke_test_on_a_double_underscore_method_is_refused(self):
         p = payload()
         p["members"][0]["checks"] = {"smoke_test": {"method": "__shell__", "arg": "print(1)"}}

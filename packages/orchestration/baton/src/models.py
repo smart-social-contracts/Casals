@@ -170,6 +170,22 @@ def action_summary(record: dict[str, Any]) -> dict[str, Any]:
 SUMMARY_MAX_BYTES = 64_000
 
 
+def proposal_text(value, where: str, most: int, required: bool = False) -> str:
+    """A free-text field of a proposal: text of at most ``most`` characters with no spaces around it; "" when it may
+    be left out and is."""
+    if value is None or value == "":
+        if required:
+            raise ValueError(f"{where} is required")
+        return ""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{where} must be text" + (" and is required" if required else ""))
+    if value != value.strip():
+        raise ValueError(f"{where} must have no spaces around it")
+    if len(value) > most:
+        raise ValueError(f"{where} is at most {most} characters")
+    return value
+
+
 def encode_summary(record: dict[str, Any]) -> str | None:
     """The record's summary as stored in the index, or None when it would not fit its slot
     (a very long problems list, say): listing then decodes the full record instead."""

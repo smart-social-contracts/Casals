@@ -306,3 +306,35 @@ def test_an_install_argument_stored_before_it_was_checked_fails_the_step_and_eve
     assert {c["module"] for c in ic.canisters.values()} == {OLD}
     assert {c["status"] for c in ic.canisters.values()} == {"running"}
     assert any("upgrade_args_hex" in e["detail"] for e in record["phase_log"])
+
+
+class SizedMap(Map):
+    """A stable map that refuses a value larger than it holds, as StableBTreeMap does."""
+
+    def __init__(self, most):
+        super().__init__()
+        self.most = most
+
+    def insert(self, k, v):
+        assert len(v.encode()) <= self.most, f"{len(v.encode())} bytes do not fit {self.most}"
+        super().insert(k, v)
+
+
+@pytest.mark.parametrize("label", ["realm@0.7.0" + " " * 1200, "é" * 900, "x" * 5000],
+                         ids=["padded", "accented", "long"])
+def test_a_snapshots_origin_fits_its_slot_whatever_label_an_action_was_filed_with(monkeypatch, label):
+    origins = SizedMap(main.SNAPSHOT_ORIGIN_MAX)
+    monkeypatch.setattr(main, "_snapshot_origins", origins)
+    record = {"action_id": "7" * 40, "action_type": "stand_release", "release_label": label, "payload": {}}
+    main._remember_snapshots(record, {A: "00ff" * 8, B: "01ff" * 8})
+    assert len(origins.d) == 2
+    stored = [main.json.loads(v) for v in origins.d.values()]
+    assert all(o["label"].startswith("before realm@0.7.0" if label.startswith("realm") else "before ") for o in stored)
+
+
+def test_a_short_label_is_kept_as_it_is(monkeypatch):
+    origins = SizedMap(main.SNAPSHOT_ORIGIN_MAX)
+    monkeypatch.setattr(main, "_snapshot_origins", origins)
+    main._remember_snapshots({"action_id": "7", "action_type": "stand_release", "release_label": "realm@0.7.0",
+                              "payload": {}}, {A: "00ff"})
+    assert main.json.loads(origins.d["00ff"])["label"] == "before realm@0.7.0"

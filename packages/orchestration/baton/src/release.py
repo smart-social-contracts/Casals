@@ -51,7 +51,9 @@ from basilisk import (
 )
 from basilisk.canisters.management import management_canister
 
+from config import LABEL_MAX
 from models import (
+    proposal_text,
     STATUS_FINALIZING,
     STATUS_MAINTENANCE,
     STATUS_PRE_FLIGHT,
@@ -327,6 +329,7 @@ def validate_release_payload(payload: dict[str, Any], managed: set) -> list[str]
     release = payload.get("release")
     if not isinstance(release, dict) or not str(release.get("label") or "").strip():
         raise ValueError("release.label is required")
+    proposal_text(release.get("label"), "release.label", LABEL_MAX, required=True)
     members = payload.get("members")
     if not isinstance(members, list) or not members:
         raise ValueError("members must be a non-empty list")

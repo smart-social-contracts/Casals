@@ -6,8 +6,9 @@ from typing import Any, Callable
 from basilisk import Async, CallResult, Principal, Service, ic, service_query, text
 from basilisk.canisters.management import management_canister
 
-from config import DEFAULT_INSTALL_CYCLES_BUFFER
+from config import DEFAULT_INSTALL_CYCLES_BUFFER, REGISTRY_PATH_MAX
 from models import (
+    proposal_text,
     ACTION_TYPE_CONTROLLER_GRANT,
     STATUS_APPROVED,
     STATUS_NEEDS_ATTENTION,
@@ -64,6 +65,8 @@ def validate_payload_targets(payload: dict[str, Any], affected: list[str]) -> No
             raise ValueError("each target requires registry_namespace")
         if not (target.get("registry_path") or "").strip():
             raise ValueError("each target requires registry_path")
+        proposal_text(target.get("registry_path"), "registry_path", REGISTRY_PATH_MAX, required=True)
+        proposal_text(target.get("registry_namespace"), "registry_namespace", REGISTRY_PATH_MAX, required=True)
         smoke = target.get("smoke_test")
         if smoke is not None:
             validate_smoke_test(smoke)

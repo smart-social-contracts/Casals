@@ -601,14 +601,33 @@ def _snapshot_label(record: dict) -> str:
     return f"before upgrading to {', '.join(names)}" if names else "before an upgrade"
 
 
+SNAPSHOT_ORIGIN_MAX = 1024  # the size of an entry of _snapshot_origins
+
+
+def snapshot_origin(cid: str, action_id: str, action_type: str, label: str) -> str:
+    """The entry of _snapshot_origins for a snapshot: its label is cut so that the entry fits, also for an action
+    whose texts were not bounded when it was filed."""
+    def entry(text):
+        return json.dumps({"canister_id": cid, "action_id": action_id, "action_type": action_type, "label": text})
+
+    if len(entry(label).encode()) <= SNAPSHOT_ORIGIN_MAX:
+        return entry(label)
+    kept, longest = 0, len(label)  # the longest start of the label that fits, with "…" after it
+    while kept < longest:
+        middle = (kept + longest + 1) // 2
+        if len(entry(label[:middle] + "…").encode()) <= SNAPSHOT_ORIGIN_MAX:
+            kept = middle
+        else:
+            longest = middle - 1
+    return entry(label[:kept] + "…")
+
+
 def _remember_snapshots(record: dict, refs: dict | None) -> None:
     label = _snapshot_label(record)
     for cid, snap in (refs or {}).items():
         if snap:
-            _snapshot_origins.insert(snap, json.dumps({
-                "canister_id": cid, "action_id": record["action_id"],
-                "action_type": record.get("action_type") or ACTION_TYPE_MANAGED_UPGRADE, "label": label,
-            }))
+            _snapshot_origins.insert(snap, snapshot_origin(
+                cid, record["action_id"], record.get("action_type") or ACTION_TYPE_MANAGED_UPGRADE, label))
 
 
 def _forget_snapshots(ids) -> None:
