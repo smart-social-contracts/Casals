@@ -222,9 +222,12 @@ jobs:
 
       - name: Pinned tools
         run: |
+          # The Baton's ic-basilisk is the one scripts/basilisk_template.py pins with its template, so that the two
+          # cannot drift.
+          BATON_BASILISK="$(python3 -c "import sys; sys.path.insert(0, 'scripts'); import basilisk_template as t; print(t.pin('baton')[0])")"
           python3 -m venv .venv-baton
           .venv-baton/bin/pip install -q pip==26.1.1
-          .venv-baton/bin/pip install -q ic-basilisk==0.15.1 ic-basilisk-toolkit==0.5.3 \
+          .venv-baton/bin/pip install -q "ic-basilisk==$BATON_BASILISK" ic-basilisk-toolkit==0.5.3 \
             ic-python-db==0.12.0 ic-python-logging==0.3.4
           npm install -g ic-mops@3.4.2
           export PATH="$(npm config get prefix)/bin:$PATH"

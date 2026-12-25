@@ -5,6 +5,8 @@ import gzip
 import importlib.util
 import pathlib
 import re
+import subprocess
+import sys
 
 import pytest
 
@@ -102,7 +104,11 @@ def test_a_release_ships_the_baton_and_committee_of_its_source_checked_against_i
     assert {"build", "orchestration"} <= set(doc["jobs"]["release"]["needs"])
     runs = "".join(s.get("run") or "" for s in doc["jobs"]["orchestration"]["steps"])
     assert "scripts/build_orchestration.py --check" in runs
-    assert re.findall(r"ic-basilisk==([\d.]+)", runs) == [build.template_pins().pin("baton")[0]]
+    taken = re.findall(r'BATON_BASILISK="\$\(python3 -c "([^"]+)"\)"', runs)
+    assert len(taken) == 1 and '"ic-basilisk==$BATON_BASILISK"' in runs
+    assert not re.findall(r"ic-basilisk==\d", runs)  # named in scripts/basilisk_template.py only
+    printed = subprocess.run([sys.executable, "-c", taken[0]], cwd=ROOT, capture_output=True, text=True, check=True)
+    assert printed.stdout.strip() == build.template_pins().pin("baton")[0]
     assert "ic-mops@" in runs and "mops toolchain bin moc" in runs
     build_runs = "".join(s.get("run") or "" for s in doc["jobs"]["build"]["steps"])
     assert "scripts/build_orchestration.py --version baton" in build_runs
