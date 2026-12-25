@@ -2,7 +2,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
   import { get } from 'svelte/store';
-  import { candidUiUrl } from '$lib/api';
+  import { backendCanisterId, candidUiUrl } from '$lib/api';
   import { resolveMultisigCanisterId } from '$lib/resolveMultisigId';
   import {
     multisigLoadSnapshot,
@@ -258,7 +258,7 @@
               <li class="rounded-lg border border-[var(--color-border-primary)] bg-white p-3 space-y-2">
                 <div class="flex flex-wrap items-start justify-between gap-2">
                   <a href={proposalPagePath(p.id, committeeQuery)} class="min-w-0 group">
-                    <p class="text-sm font-medium text-primary-800 group-hover:underline">{actionSummary(p.action)}</p>
+                    <p class="text-sm font-medium text-primary-800 group-hover:underline">{actionSummary(p.action, { conductorId: backendCanisterId() })}</p>
                     <p class="text-xs text-primary-400 mt-0.5">
                       #{p.id.toString()} · {p.approvals.length}/{threshold} · expires {fmtNs(p.expires_at)}
                     </p>
@@ -300,7 +300,7 @@
                 <div class="flex flex-wrap items-center gap-2 text-sm">
                   <span class="text-xs font-mono text-primary-400">#{p.id.toString()}</span>
                   <span class="text-xs px-1.5 py-0.5 rounded {proposalStatusClass(p.status)}">{p.status}</span>
-                  <span class="text-primary-700 truncate min-w-0 flex-1">{actionSummary(p.action)}</span>
+                  <span class="text-primary-700 truncate min-w-0 flex-1">{actionSummary(p.action, { conductorId: backendCanisterId() })}</span>
                   <span class="text-xs text-primary-400 shrink-0">{fmtNs(p.created_at)}</span>
                 </div>
                 {#if p.status === 'failed'}

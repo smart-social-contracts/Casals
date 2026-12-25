@@ -48,24 +48,3 @@ export function deployBundleArgJson(args: DeployBundleArgs): string {
   if (h) out.bundle_sha256 = h;
   return JSON.stringify(out);
 }
-
-/** Recognise a `CallCanister` payload as a frontend-bundle deploy; null otherwise. */
-export function parseDeployBundleCall(payload: { method?: string; arg_json?: string } | null | undefined): DeployBundleArgs | null {
-  if (!payload || payload.method !== DEPLOY_CONTENT_METHOD) return null;
-  try {
-    const a = JSON.parse(payload.arg_json ?? '{}') as Record<string, unknown>;
-    const canister = typeof a.canister === 'string' ? a.canister : '';
-    const namespace = typeof a.namespace === 'string' ? a.namespace : '';
-    if (!canister) return null;
-    return { canister, namespace, ...(typeof a.bundle_sha256 === 'string' ? { bundle_sha256: a.bundle_sha256 } : {}) };
-  } catch {
-    return null;
-  }
-}
-
-/** One-line summary for proposal lists and confirmations. */
-export function describeDeployBundle(a: DeployBundleArgs): string {
-  const ns = a.namespace ? ` from ${a.namespace}` : '';
-  const h = a.bundle_sha256 ? ` (bundle ${a.bundle_sha256.slice(0, 12)}…)` : '';
-  return `Deploy frontend bundle → ${a.canister}${ns}${h}`;
-}
