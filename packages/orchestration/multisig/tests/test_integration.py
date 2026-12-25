@@ -186,7 +186,7 @@ class TestMultisigUpgradeSafety:
         assert icp(["canister", "call", ms, "list_events", "()", "--query", "-n", "local"]).stdout == events
         newest, nxt = page("list_events_page", "(null, 1 : nat)")
         assert newest.count("kind =") == 1 and nxt == logged - 1, newest
-        assert "1.8.0" in icp(["canister", "call", ms, "version", "()", "--query", "-n", "local"]).stdout
+        assert "1.9.0" in icp(["canister", "call", ms, "version", "()", "--query", "-n", "local"]).stdout
 
 
 def _status(multisig_id: str, proposal_id: int, identity=None) -> str:

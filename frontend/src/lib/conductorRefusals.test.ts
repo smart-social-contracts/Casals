@@ -58,7 +58,7 @@ describe('what the conductor refuses a caller who is not its controller', () => 
   });
 
   it('only a controller of the conductor installs a Baton\'s or a multisig\'s code', () => {
-    assert.match(deployRefusal('orchestration-baton@2.4.1', app, ctx) ?? '', /a Baton's or a multisig's code: only a controller/);
+    assert.match(deployRefusal('orchestration-baton@2.5.0', app, ctx) ?? '', /a Baton's or a multisig's code: only a controller/);
     assert.equal(deployRefusal('app@2', app, ctx), null);
     assert.equal(deployRefusal('orchestration-multisig@1', app, { ...ctx, isController: true }), null);
     assert.match(deployRefusal('app@2', baton, ctx) ?? '', /is a Baton or a multisig/);

@@ -1,6 +1,7 @@
 # Multisig
 
-Minimal n-of-m multisig canister (version 1.8.0). An IC controller of every
+Minimal n-of-m multisig canister (version 1.9.0, `CODE_VERSION` in `src/main.mo`; a build is
+`seed/templates/orchestration-multisig@<CODE_VERSION>.wasm.gz`, made by `scripts/build_orchestration.py`). An IC controller of every
 Baton in the orchestra; Casals is the Batons' top commander.
 
 The canister takes no install argument. A controller calls

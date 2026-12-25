@@ -531,7 +531,7 @@ class TestMultisigV150Source:
         assert "executeCallCanister" in main
         assert "IC.call" in main
         assert "result : ?Text" in types
-        assert 'transient let CODE_VERSION : Text = "1.8.0"' in main  # persistent actor: a plain let is stable (frozen)
+        assert 'transient let CODE_VERSION : Text = "1.9.0"' in main  # persistent actor: a plain let is stable (frozen)
         assert "ApplySheet" in did
         assert "CallCanister" in did
         assert "result : opt text" in did

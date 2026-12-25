@@ -36,7 +36,7 @@ persistent actor Self {
   // constants that follow. Drop them with a migration in a later major.
   private let VERSION : Text = "1.6.0"; // frozen legacy stable — do not read
   private let MAX_APPLY_ITERATIONS : Nat = 50; // frozen legacy stable — do not read
-  private transient let CODE_VERSION : Text = "1.8.0";
+  private transient let CODE_VERSION : Text = "1.9.0";
   private transient let APPLY_ITERATION_CAP : Nat = 50;
   /// What ``list_proposals`` / ``list_events`` return; the ``*_page`` reads go further back.
   private transient let LIST_LATEST : Nat = 100;

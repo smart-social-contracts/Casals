@@ -1,9 +1,11 @@
 # Baton orchestrator
 
 Application-agnostic managed-canister upgrade orchestrator (Basilisk / Python),
-version 2.4.1 (`BATON_VERSION` in `src/config.py`; `get_config` reports it). The
-newest built one is `seed/templates/orchestration-baton@2.2.0.wasm.gz`; the
-next build is 2.4.1.
+version 2.5.0 (`BATON_VERSION` in `src/config.py`; `get_config` reports it, and
+the conductor files a Baton under `orchestration-baton@<that version>`). A build
+is `seed/templates/orchestration-baton@<BATON_VERSION>.wasm.gz`, made by
+`scripts/build_orchestration.py` on pinned tools; a change to the source takes a
+new version, never an old name.
 
 See [issue #9](https://github.com/smart-social-contracts/Casals/issues/9).
 
