@@ -156,18 +156,49 @@ def decode_record(raw: str) -> dict[str, Any]:
 SUMMARY_DROPPED = ("payload", "release_state", "provision")
 
 
+# Size of a summary's slot in the baton's index (bytes), and what a summary that would not fit keeps of each text and
+# list: always the fields that name the action (SUMMARY_KEPT).
+SUMMARY_MAX_BYTES = 64_000
+SUMMARY_TEXT_MAX = 2_000
+SUMMARY_LIST_MAX = 50
+SUMMARY_KEPT = ("action_id", "action_type", "status", "proposed_by", "proposed_at", "release_label",
+                "affected_canisters", "phase_count")
+
+
+def _cut(value: Any) -> Any:
+    if isinstance(value, str) and len(value) > SUMMARY_TEXT_MAX:
+        return value[:SUMMARY_TEXT_MAX] + "…"
+    if isinstance(value, list):
+        return [_cut(v) for v in value[:SUMMARY_LIST_MAX]]
+    if isinstance(value, dict):
+        return {k: _cut(v) for k, v in list(value.items())[:SUMMARY_LIST_MAX]}
+    return value
+
+
+def _fits(summary: dict[str, Any]) -> bool:
+    return len(encode_record(summary).encode()) <= SUMMARY_MAX_BYTES
+
+
 def action_summary(record: dict[str, Any]) -> dict[str, Any]:
     """``record`` without its payload and release state, and with only its last
-    phase entry (``phase_count`` says how many there were)."""
+    phase entry (``phase_count`` says how many there were). It always fits its
+    slot: one that would not has its long texts and lists cut, and at worst keeps
+    only the fields that name the action; ``summary_cut`` then says so, and
+    get_action returns the action in full."""
     log = record.get("phase_log") or []
     out = {k: v for k, v in record.items() if k not in SUMMARY_DROPPED}
     out["phase_log"] = log[-1:]
     out["phase_count"] = len(log)
-    return out
-
-
-# Size of a summary's slot in the baton's index (bytes).
-SUMMARY_MAX_BYTES = 64_000
+    if _fits(out):
+        return out
+    cut = {**_cut(out), "summary_cut": True}
+    if _fits(cut):
+        return cut
+    named = {k: _cut(out[k]) for k in SUMMARY_KEPT if k in out}
+    named["summary_cut"] = True
+    while not _fits(named) and len(named.get("affected_canisters") or []) > 1:
+        named["affected_canisters"] = named["affected_canisters"][:len(named["affected_canisters"]) // 2]
+    return named
 
 
 def proposal_text(value, where: str, most: int, required: bool = False) -> str:
@@ -186,11 +217,9 @@ def proposal_text(value, where: str, most: int, required: bool = False) -> str:
     return value
 
 
-def encode_summary(record: dict[str, Any]) -> str | None:
-    """The record's summary as stored in the index, or None when it would not fit its slot
-    (a very long problems list, say): listing then decodes the full record instead."""
-    raw = encode_record(action_summary(record))
-    return raw if len(raw.encode()) <= SUMMARY_MAX_BYTES else None
+def encode_summary(record: dict[str, Any]) -> str:
+    """The record's summary as stored in the index: it always fits its slot (action_summary)."""
+    return encode_record(action_summary(record))
 
 
 def is_terminal(status: str) -> bool:

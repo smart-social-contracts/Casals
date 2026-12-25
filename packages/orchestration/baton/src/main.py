@@ -237,11 +237,7 @@ def _save_action(record: dict) -> None:
 
 
 def _store_summary(record: dict) -> None:
-    summary = encode_summary(record)
-    if summary is None:
-        _summary.remove(record["action_id"])
-    else:
-        _summary.insert(record["action_id"], summary)
+    _summary.insert(record["action_id"], encode_summary(record))  # it always fits its slot
 
 
 def _load_action(action_id: str) -> dict | None:

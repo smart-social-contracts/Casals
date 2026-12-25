@@ -375,3 +375,15 @@ def test_the_config_takes_a_bake_window_of_at_most_30_days(monkeypatch):
     assert config.get("bake_window_seconds") is None
     main.set_config(main.json.dumps({"bake_window_seconds": 3600}))
     assert config.get("bake_window_seconds") == "3600"
+
+
+def test_a_listing_of_actions_filed_before_the_bounds_holds_only_summaries_that_fit(monkeypatch):
+    actions, summaries = Map(), Map()
+    for i in range(10):  # as a baton before the bounds kept them: no summary row, a 240 KB label
+        record = action(STATUS_UPGRADING, action_id=f"a{i}", release_label="r" * 240_000)
+        actions.insert(f"a{i}", main.json.dumps(record))
+    monkeypatch.setattr(main, "_actions", actions)
+    monkeypatch.setattr(main, "_summary", summaries)
+    listed = main._summaries([f"a{i}" for i in range(10)])
+    assert [s["action_id"] for s in listed] == [f"a{i}" for i in range(10)]
+    assert all(len(main.json.dumps(s).encode()) <= main.SUMMARY_MAX_BYTES and s["summary_cut"] for s in listed)

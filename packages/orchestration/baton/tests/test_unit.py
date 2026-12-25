@@ -127,11 +127,25 @@ class TestModels:
         rec["provision"] = {"assets": ["x"] * 100}
         assert "provision" not in action_summary(rec)
 
-    def test_summary_too_big_for_its_slot_is_not_stored(self):
+    def test_a_summary_too_big_for_its_slot_is_cut_to_fit_and_says_so(self):
         rec = _sample_action()
-        assert decode_record(encode_summary(rec))["action_id"] == rec["action_id"]
+        assert "summary_cut" not in decode_record(encode_summary(rec))
         rec["problems"] = ["x" * 1000] * (SUMMARY_MAX_BYTES // 1000 + 1)
-        assert encode_summary(rec) is None
+        cut = decode_record(encode_summary(rec))
+        assert len(encode_summary(rec).encode()) <= SUMMARY_MAX_BYTES and cut["summary_cut"] is True
+        assert (cut["action_id"], cut["status"]) == (rec["action_id"], rec["status"]) and len(cut["problems"]) == 50
+
+    @pytest.mark.parametrize("field,value", [
+        ("release_label", "r" * 240_000),
+        ("problems", ["p" * 70_000]),
+        ("approvals", [f"principal-{i}" for i in range(20_000)]),
+    ])
+    def test_a_summary_always_fits_its_slot_whatever_an_action_was_filed_with(self, field, value):
+        rec = _sample_action()
+        rec[field] = value
+        raw = encode_summary(rec)
+        assert len(raw.encode()) <= SUMMARY_MAX_BYTES
+        assert decode_record(raw)["action_id"] == rec["action_id"] and decode_record(raw)["summary_cut"] is True
 
 
 class TestPayloadValidation:
