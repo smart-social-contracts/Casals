@@ -126,3 +126,22 @@ def test_templates_are_saved_again_only_by_a_controller(monkeypatch):
         upgrade.run_upgrade(ic, "casals.json", "test", wasms=[], contents=[], stands=[], sections=[],
                             project_root=".", templates=True)
     assert not any(a[1] == "section_set" for op, a, _ in ic.calls if op == "call_update")
+
+
+def test_templates_also_names_the_adopted_canisters_no_controller_vouched_for(monkeypatch):
+    ic = conductor(controllers=["op"])
+    v = view(canister_id="be", store_id="st", frontend_id="page", multisig_id="ms")
+    v["canisters"] += [
+        {"name": "old", "canister_id": "o-id", "stand": "r1", "section": "Realms", "kind": "frontend", "adopted": True,
+         "vouched": False},
+        {"name": "ours", "canister_id": "u-id", "stand": "r1", "section": "Realms", "adopted": True, "vouched": True},
+        {"name": "casals-store", "canister_id": "st", "stand": "conductor", "section": "Casals", "adopted": True}]
+    ic.queries[("be", "orchestra_get")] = v
+    ic.updates[("be", "section_set")] = {"ok": True}
+    stubbed(monkeypatch, ic)
+    out = upgrade.run_upgrade(ic, "casals.json", "staging", wasms=[], contents=[], stands=[], sections=[],
+                              project_root=".", templates=True)
+    assert [r for r in out["rows"] if r["result"] == "not vouched"] == [
+        {"canister": "old", "result": "not vouched", "detail": "gets no top-ups until a controller registers it again: "
+         "casals -e staging --conductor be register r1 old o-id frontend"}]
+    assert out["ok"]

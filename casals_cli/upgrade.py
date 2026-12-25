@@ -123,6 +123,20 @@ def resave_templates(ic, backend_id: str, view: dict, sections: list[str]) -> li
     return rows
 
 
+def unvouched(view: dict, env: str, backend_id: str) -> list[dict]:
+    """The canisters adopted by a conductor that did not keep who adopted them, or by someone not a controller: no
+    stand's own until a controller registers them again, so the treasury and the monitor send them no cycles. The
+    conductor's own canisters are left out: no stand holds them."""
+    infra = {view.get(k) for k in ("canister_id", "store_id", "frontend_id", "multisig_id")} - {None, ""}
+    rows = []
+    for c in sorted(view.get("canisters") or [], key=lambda c: (c.get("stand", ""), c["name"])):
+        if c.get("adopted") and not c.get("vouched") and c.get("canister_id") not in infra:
+            rows.append({"canister": c["name"], "result": "not vouched",
+                         "detail": f"gets no top-ups until a controller registers it again: casals -e {env} --conductor "
+                                   f"{backend_id} register {c['stand']} {c['name']} {c['canister_id']} {c.get('kind') or 'backend'}"})
+    return rows
+
+
 def run_upgrade(ic, sheet_path: str, env: str, *, wasms: list[str], contents: list[str],
                 stands: list[str], sections: list[str], conductor_override: str | None = None,
                 project_root: str, yes: bool = False, meter=None, templates: bool = False) -> dict:
@@ -168,7 +182,7 @@ def run_upgrade(ic, sheet_path: str, env: str, *, wasms: list[str], contents: li
         if deployer not in (ic.read_controllers(backend_id) or []):
             raise RuntimeError(f"--templates: {deployer} is not a controller of the conductor {backend_id}, so the "
                                "templates it saves would configure no Baton: run it as a controller")
-        rows = resave_templates(ic, backend_id, view, sections)
+        rows = resave_templates(ic, backend_id, view, sections) + unvouched(view, env, backend_id)
         for row in rows:
             _progress(f"  {row['result']:9} {row['canister']}: {row['detail']}")
         failed = [r for r in rows if r["result"] == "failed"]
