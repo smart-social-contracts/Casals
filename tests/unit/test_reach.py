@@ -70,7 +70,7 @@ def test_config_set_later_stays_on_the_stand():
 
 def test_a_template_from_a_scoped_editor_keeps_its_calls_on_the_stand():
     tenants()
-    grant("ed", "section:Tenants", "section.edit")
+    grant("ed", "section:Tenants", "section.edit", "stand.create")  # what the template's commanders give
     template = json.loads(json.dumps(Section["Tenants"].template))
     template["canisters"][0]["config"] = [{"canister": "$canister:c2", "method": "set", "arg": "()"}]
     assert call("section_set", "ed", section="Tenants", template=template)["ok"]

@@ -1,7 +1,7 @@
 import chain
 import limits
 import progress
-from auth import Unauthorized, find
+from auth import KEYS, Unauthorized, check_delegation, find
 from canisters import check_deposit, deposit_for, destroy, hand_off, provision, require_control
 from content import sync
 from grants import rescope, upsert
@@ -86,12 +86,32 @@ def build(name):
     for done, c in enumerate(unhanded):
         progress.note(name, "hand_off", c.name, done, len(unhanded))
         yield from hand_off(c, stand)
+    check_commanders(stand.section.template, stand.section.template_by, f"stand:{stand.name}", stand)
     for g in (stand.section.template or {}).get("commanders", []):
         upsert(f"stand:{stand.name}", resolve(g["principal"], stand)).permissions = g["permissions"]
     set_build(stand, chain.now())
     progress.clear(name)
     Event(type="stand_built", payload={"stand": name}, ts=chain.now())
     return True
+
+
+def check_commanders(template, writer, scope, stand=None):
+    """The commanders of a stand template are grants its writer gives on every stand the template builds: unless a
+    controller of the conductor wrote it, each holds known keys, no more than the writer holds on ``scope``, and is not
+    the writer's own grant. With ``stand``, its principals as the build resolves them there."""
+    if writer and chain.is_controller(writer):
+        return
+    for g in (template or {}).get("commanders") or []:
+        perms = g.get("permissions") if isinstance(g, dict) else None
+        if not isinstance(perms, list) or not all(isinstance(p, str) for p in perms):
+            raise ValueError("a template commander's permissions are a list of keys")
+        unknown = set(perms) - KEYS - {"*"}
+        if unknown:
+            raise ValueError(f"a template commander holds unknown permissions: {', '.join(sorted(unknown))}")
+        if not writer:
+            raise Unauthorized("the template's commanders were written before the conductor kept who wrote a template: "
+                               "a controller of the conductor saves it again (section_set)")
+        check_delegation(writer, scope, resolve(g.get("principal"), stand) if stand else g.get("principal"), perms)
 
 
 def check_stand(stand):
@@ -114,6 +134,8 @@ def edit(row, args, scope, principal):
     if "limits" in args and not chain.is_controller(principal):
         raise Unauthorized("only a controller of the conductor sets limits")
     own_limits = limits.clean(args["limits"]) if "limits" in args else None
+    if "template" in args and isinstance(row, Section):
+        check_commanders(args["template"], principal, f"{scope}:{row.name}")
     if "name" in args:
         check_name(args["name"], f"{scope} name")
         if type(row)[args["name"]]:

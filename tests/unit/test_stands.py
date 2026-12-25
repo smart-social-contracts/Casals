@@ -235,3 +235,40 @@ def test_a_numbered_member_is_numbered_with_digits():
     assert call("stand_grow", stand="t1", members=["t1-worker-12"])["ok"]
     run_timers()
     assert Canister["t1-worker-12"].status == "ready" and Stand["t1"].built_at
+
+
+def with_commanders(*commanders):
+    return {**TEMPLATE, "commanders": list(commanders)}
+
+
+def test_a_template_gives_no_more_than_its_writer_holds():
+    tenants()
+    grant("ed", "section:Tenants", "section.edit", "stand.create", "canister.deploy")
+    for commanders, error in (
+            ([{"principal": "eve", "permissions": ["*"]}], "a grant cannot exceed your own"),
+            ([{"principal": "eve", "permissions": ["canister.delete"]}], "a grant cannot exceed your own"),
+            ([{"principal": "eve", "permissions": ["root"]}], "unknown permissions: root"),
+            ([{"principal": "eve", "permissions": "stand.create"}], "a list of keys"),
+            ([{"principal": "ed", "permissions": ["stand.create"]}], "cannot edit your own grant")):
+        out = call("section_set", "ed", section="Tenants", template=with_commanders(*commanders))
+        assert error in out["error"], commanders
+        assert Section["Tenants"].template == TEMPLATE and Section["Tenants"].template_by != "ed"
+    mine = with_commanders({"principal": "$stand.backend", "permissions": ["stand.create"]},
+                           {"principal": "eve", "permissions": ["canister.deploy"]})
+    assert call("section_set", "ed", section="Tenants", template=mine)["ok"]
+    Grant["section:Tenants|ed"].permissions = ["section.edit", "stand.create"]  # ed's own grant narrows later
+    call("stand_create", section="Tenants", name="t1")
+    run_timers()
+    assert "a grant cannot exceed your own" in Stand["t1"].build_error and Grant["stand:t1|eve"] is None
+
+
+def test_a_template_from_before_its_writer_was_kept_gives_its_commanders_once_a_controller_saves_it():
+    tenants()
+    Section["Tenants"].template_by = ""  # as a conductor from before template_by left it
+    call("stand_create", section="Tenants", name="t1")
+    run_timers()
+    assert "written before the conductor kept who wrote a template" in Stand["t1"].build_error
+    assert call("section_set", section="Tenants", template=TEMPLATE)["ok"]
+    call("stand_create", section="Tenants", name="t1")
+    run_timers()
+    assert Stand["t1"].built_at and Grant[f"stand:t1|{Canister['t1-backend'].canister_id}"].permissions == ["stand.create"]
