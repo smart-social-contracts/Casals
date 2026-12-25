@@ -305,3 +305,18 @@ def test_a_whole_stand_upgrade_leaves_out_its_baton_and_the_conductor():
     out = call("canister_upgrade", stand="d1", wasm="app@2")
     assert out["upgraded"] == ["api"], out
     assert "'me' is the conductor's own canister: it does not stop itself" in call("canister_stop", canister="me")["error"]
+
+
+def test_no_call_through_the_conductor_reaches_a_baton_or_its_own_canisters_but_a_controller():
+    baton_stand()
+    Canister(name="me", canister_id="conductor", status="ready").stand = Stand["d1"]
+    calls = [{"canister_id": cid, "method": "add_commander"} for cid in ("b1-id", "conductor", "c1-id")]
+    grant("ann", "stand:d1", "canister.call", "canister.browse", calls=calls)
+    for name in ("d1-baton", "me"):
+        out = call("call_canister", "ann", canister=name, method="add_commander", arg="{}")
+        assert "is a Baton, a multisig or one of the conductor's own canisters" in out["error"], name
+        assert "is a Baton, a multisig" in call("canister_browse", "ann", canister=name)["error"], name
+    state["replies"][("c1-id", "add_commander")] = '{"ok": true}'
+    assert call("call_canister", "ann", canister="c1", method="add_commander", arg="{}")["ok"]
+    state["replies"][("b1-id", "add_commander")] = '{"ok": true}'
+    assert call("call_canister", canister="d1-baton", method="add_commander", arg="{}")["ok"]  # a controller may

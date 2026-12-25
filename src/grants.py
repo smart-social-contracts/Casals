@@ -121,11 +121,24 @@ def grant_claim(principal, args):
     return {"claimed": scopes}
 
 
+def check_callable(c, principal):
+    """The conductor calls a canister as itself only for a controller of the conductor when it is a Baton, a multisig,
+    a system canister or one of the conductor's own: anyone else reaches a Baton or a multisig through its proposals."""
+    from canisters import governance, never_own  # here: canisters imports snapshots, which imports batons, which imports this
+
+    if chain.is_controller(principal):
+        return
+    if governance(c) or c.canister_id in never_own():
+        raise Unauthorized(f"'{c.name}' is a Baton, a multisig or one of the conductor's own canisters: only a "
+                           "controller of the conductor calls it through the conductor")
+
+
 @op("canister.call", at="canister")
 def call_canister(principal, args):
     c, method = find(Canister, args["canister"]), args["method"]
     if method.startswith("__"):
         raise Unauthorized("__ methods cannot be called here")
+    check_callable(c, principal)
     wanted = {"canister_id": c.canister_id, "method": method}
     if not chain.is_controller(principal) and wanted not in held_calls(principal, f"stand:{c.stand.name}"):
         raise Unauthorized(f"no grant to call {method} on {c.name}")
@@ -136,5 +149,6 @@ def call_canister(principal, args):
 @op("canister.browse", at="canister")
 def canister_browse(principal, args):
     c = find(Canister, args["canister"])
+    check_callable(c, principal)
     reply = yield from chain.call_text(c.canister_id, "__browse__", json.dumps(args.get("query", {"action": "schema"})))
     return {"canister_id": c.canister_id, "result": json.loads(reply)}
