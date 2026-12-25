@@ -107,6 +107,7 @@ from models import (
     is_terminal,
     new_action_record,
     new_commander,
+    kept_problems,
     phase_entry,
     record_bytes,
 )
@@ -158,6 +159,7 @@ from pipeline import (
     phase_verify_gen,
     restart_canisters_gen,
     revert_upgraded_gen,
+    refuse_not_before,
     rollback_outcome_gen,
     unsnapshotted,
     validate_payload_targets,
@@ -802,7 +804,7 @@ def _execute_controller_grant_gen(action_id: str, record: dict) -> Async[text]:
 
     problems = yield from apply_grant_gen(management_canister, _grants, record["payload"], action_id, log)
     _arm_grant_timer()
-    record["problems"] = problems
+    record["problems"] = kept_problems(problems)
     record["status"] = STATUS_NEEDS_ATTENTION if problems else STATUS_COMPLETE
     _save_action(record)
     if problems:
@@ -1189,6 +1191,7 @@ def propose_asset_provision(args: text) -> Async[text]:
         payload = params["payload"]
         validate_targets_in_managed(affected, _managed)
         validate_asset_payload(payload, affected)
+        refuse_not_before(payload, "an asset provision")
         effective_approval_policy({"payload": payload}, _config)
         action_id = _new_action_id(params)
         yield from pin_manifests_gen(_config, payload)
@@ -1282,6 +1285,7 @@ def propose_snapshot_restore(args: text) -> Async[text]:
         params = json.loads(args)
         payload = params["payload"]
         affected = validate_restore_payload(payload, set(_managed.keys()))
+        refuse_not_before(payload, "a snapshot restore")
         effective_approval_policy({"payload": payload}, _config)
         action_id = _new_action_id(params)
         for t in payload["targets"]:
@@ -1328,6 +1332,7 @@ def propose_controller_grant(args: text) -> text:
         payload = params["payload"]
         affected = validate_grant_payload(
             payload, set(_managed.keys()), ic.id().to_str(), _config.get("top_commander"), _now())
+        refuse_not_before(payload, "a controller grant")
         if payload.get("revoke"):
             ungranted = not_revocable(_grants, payload)
             if ungranted:
@@ -1435,7 +1440,7 @@ def _abort_release_gen(aid: str, record: dict, caller: str) -> Async[text]:
         record["status"] = STATUS_ABORTED
     else:
         problems = yield from rollback_gen(record)
-        rel["problems"] = problems
+        rel["problems"] = kept_problems(problems)
         record["status"] = STATUS_NEEDS_ATTENTION if problems else STATUS_ROLLED_BACK
     record["aborted_by"] = caller
     append_phase_log(record, phase_entry("ABORT", _now(), "ok", f"aborted by {caller}"))

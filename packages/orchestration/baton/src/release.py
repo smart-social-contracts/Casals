@@ -56,6 +56,7 @@ from models import (
     PHASE_DETAIL_MAX,
     cut_text,
     encode_record,
+    kept_problems,
     proposal_text,
     record_bytes,
     STATUS_FINALIZING,
@@ -1150,7 +1151,7 @@ def release_step_gen(config, record: dict) -> Async[str]:
             rel["outcome"] = "needs_attention"
         else:
             problems = yield from rollback_gen(record)
-            rel["problems"] = problems
+            rel["problems"] = kept_problems(problems)
             rel["outcome"] = "needs_attention" if problems else "rolled_back"
         return "failed"
     if not finished:

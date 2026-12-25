@@ -75,7 +75,7 @@ def validate_payload_targets(payload: dict[str, Any], affected: list[str]) -> No
     if payload.get("snapshots_keep") is not None:
         parse_snapshots_keep(payload["snapshots_keep"])
     validate_payload_bake_window(payload)
-    validate_not_before(payload)
+    refuse_not_before(payload, "a managed upgrade")
     validate_payload_approval_policy(payload)
 
 
@@ -91,6 +91,12 @@ def validate_payload_bake_window(payload: dict[str, Any]) -> None:
         raise ValueError("bake_window_seconds must be non-negative")
     if secs > MAX_BAKE_WINDOW_SECONDS:
         raise ValueError(f"bake_window_seconds is at most {MAX_BAKE_WINDOW_SECONDS} (30 days)")
+
+
+def refuse_not_before(payload: dict[str, Any], kind: str) -> None:
+    """Only a stand release waits for ``not_before``; any other action starts once approved, so it takes none."""
+    if payload.get("not_before") is not None:
+        raise ValueError(f"not_before is for stand releases only: {kind} starts once it is approved")
 
 
 def validate_not_before(payload: dict[str, Any], now_ns: int | None = None) -> None:

@@ -664,3 +664,21 @@ def test_the_types_pinned_are_those_the_store_lists_for_the_manifest_files():
                {"path": "other.js", "content_type": "text/javascript"}]
     assert content_types_from_listing({"a.js": "x", "b.bin": "y", "gone.css": "z"}, listing) == {
         "a.js": "text/javascript", "b.bin": "application/octet-stream"}
+
+
+def test_a_release_error_quoting_a_long_reply_takes_a_bounded_part_of_the_record(world):
+    record = record_for(payload())
+    world.fail.add(("install", BE))
+    world.fail_msg = "\U0001F600" * 10_000
+    orig = world.check
+
+    def check(op, cid):
+        try:
+            orig(op, cid)
+        except RuntimeError:
+            raise RuntimeError(world.fail_msg) from None
+
+    world.check = check
+    assert run(record) == "failed"
+    assert len(json.dumps(record["release_error"])) - 2 <= 1000
+    assert all(len(json.dumps(p)) - 2 <= 500 for p in record["release_state"].get("problems") or [])

@@ -545,3 +545,72 @@ def test_with_public_read_on_a_caller_the_baton_does_not_name_is_answered_from_a
     caller[0] = "commander"
     drive(None, main.list_snapshots(""))
     assert len(asked) == 6  # one the baton names is always answered from the IC
+
+
+def _largest_filed(record):
+    """``record`` with a payload note that brings it to the most a proposal may file (300 KB, see config)."""
+    record["payload"]["notes"] = ""
+    record["payload"]["notes"] = "x" * (300_000 - len(encode_record(record).encode()))
+    return record
+
+
+@pytest.mark.parametrize("char", ["\U0001F600", "\x01", '"', "\\", "é"])
+def test_a_log_quoting_any_text_stays_within_the_slot_and_the_room_a_release_keeps(char):
+    from models import action_summary, append_phase_log, phase_entry
+
+    record = _largest_filed(action(STATUS_VERIFYING, payload={"targets": []}))
+    assert len(encode_record(record).encode()) == 300_000
+    for i in range(1000):
+        append_phase_log(record, phase_entry("VERIFY", i, "failed", char * 10_000))
+    size = len(encode_record(record).encode())
+    assert size <= 500_000 - 50_000, size  # what a release step leaves for its rollback stays free
+    for entry in record["phase_log"]:
+        assert len(json.dumps(entry["detail"])) - 2 <= 500
+    assert action_summary(record)["phase_count"] == 1000
+
+
+def test_a_cut_text_never_splits_a_character_and_ends_with_the_mark():
+    from models import cut_text
+
+    for text in ("a" * 600, "\U0001F600" * 100, "\x01" * 200, '"' * 400, "ab\ud83d\ude00" * 100):
+        cut = cut_text(text, 500)
+        assert len(json.dumps(cut)) - 2 <= 500 and cut.endswith("…") and text.startswith(cut[:-1])
+        assert not 0xD800 <= ord(cut[-2]) <= 0xDBFF
+    assert cut_text("short", 500) == "short"
+
+
+def test_an_action_keeps_at_most_twenty_problems_each_within_its_bytes():
+    from models import kept_problems
+
+    kept = kept_problems([f"member {i}: " + "\U0001F600" * 5000 for i in range(1000)])
+    assert len(kept) == 21 and kept[-1] == "and 980 more"
+    assert all(len(json.dumps(p)) - 2 <= 500 for p in kept)
+    assert kept_problems(["one", "two"]) == ["one", "two"]
+
+
+@pytest.mark.parametrize("method", ["propose_managed_upgrade", "propose_asset_provision", "propose_snapshot_restore",
+                                    "propose_controller_grant"])
+def test_only_a_stand_release_takes_not_before(ic, monkeypatch, method):
+    monkeypatch.setattr(main, "require_capability", lambda *a, **k: None)
+    monkeypatch.setattr(main, "_caller", lambda: "proposer")
+    monkeypatch.setattr(main, "ic", types.SimpleNamespace(time=lambda: 1_700_000_000 * 10**9,
+                                                          id=lambda: types.SimpleNamespace(to_str=lambda: "baton")))
+    managed = Map()
+    for cid in (A, B):
+        managed.insert(cid, "{}")
+    monkeypatch.setattr(main, "_managed", managed)
+    main._config.insert("controller_grants", "1")
+    soon = 1_700_000_000 * 10**9 + 3600 * 10**9
+    payload = {
+        "propose_managed_upgrade": action("PENDING")["payload"],
+        "propose_asset_provision": {"targets": [{"canister_id": A, "bundle_namespace": "site", "manifest": {"a": "ab" * 32}}]},
+        "propose_snapshot_restore": {"targets": [{"canister_id": A, "snapshot_id": "01"}]},
+        "propose_controller_grant": {"targets": [A], "principal": "aaaaa-aa"},
+    }[method]
+    args = {"payload": {**payload, "not_before": soon}}
+    if method in ("propose_managed_upgrade", "propose_asset_provision"):
+        args["affected_canisters"] = [A, B] if method == "propose_managed_upgrade" else [A]
+    reply = getattr(main, method)(json.dumps(args))
+    reply = json.loads(drive(ic, reply) if hasattr(reply, "send") else reply)
+    assert not reply["ok"] and "not_before is for stand releases only" in reply["error"], reply
+    assert main._actions.d == {}

@@ -232,15 +232,54 @@ def is_non_terminal(status: str) -> bool:
 
 
 # An action's log keeps at most PHASE_LOG_MAX entries: its first PHASE_LOG_HEAD, one that counts those left out after
-# them, and the newest. An entry's detail has at most PHASE_DETAIL_MAX characters (a reply quoted in it is cut).
+# them, and the newest. An entry's detail takes at most PHASE_DETAIL_MAX bytes of the record's JSON (a reply quoted in
+# it is cut); so does each of the at most PROBLEMS_MAX problems an action keeps.
 PHASE_LOG_MAX = 200
 PHASE_LOG_HEAD = 20
 PHASE_DETAIL_MAX = 500
 PHASE_LOG_CUT = "LOG_CUT"
+PROBLEMS_MAX = 20
+_CUT_MARK_BYTES = 6  # "…" as encode_record writes it: \u2026
+
+
+def _json_bytes(c: str) -> int:
+    """The bytes ``c`` takes in encode_record's JSON, which escapes every character outside space..tilde."""
+    if c in '"\\\b\f\n\r\t':
+        return 2
+    o = ord(c)
+    if 0x20 <= o <= 0x7E:
+        return 1
+    return 12 if o > 0xFFFF else 6  # an astral character is written as a surrogate pair
 
 
 def cut_text(text: str, most: int) -> str:
-    return text if len(text) <= most else text[:most - 1] + "…"
+    """``text`` cut so that it takes at most ``most`` bytes in the record's JSON, where one character may take up to
+    12; a cut text ends with "…". No character is split, nor a surrogate pair."""
+    used = 0
+    for c in text:
+        used += _json_bytes(c)
+        if used > most:
+            break
+    else:
+        return text
+    keep, used = 0, 0
+    for c in text:
+        cost = _json_bytes(c)
+        if used + cost > most - _CUT_MARK_BYTES:
+            break
+        used, keep = used + cost, keep + 1
+    if keep and 0xD800 <= ord(text[keep - 1]) <= 0xDBFF:  # a lone high surrogate the text carried as two characters
+        keep -= 1
+    return text[:keep] + "…"
+
+
+def kept_problems(problems: list) -> list:
+    """What an action stores of ``problems``: each cut to PHASE_DETAIL_MAX bytes, at most PROBLEMS_MAX of them, and a
+    last entry that counts the rest."""
+    kept = [cut_text(str(p), PHASE_DETAIL_MAX) for p in problems[:PROBLEMS_MAX]]
+    if len(problems) > PROBLEMS_MAX:
+        kept.append(f"and {len(problems) - PROBLEMS_MAX} more")
+    return kept
 
 
 def phase_entry(phase: str, entered_at: int, result: str, detail: str = "") -> dict[str, Any]:
