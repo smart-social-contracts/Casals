@@ -357,6 +357,20 @@ describe('asset provision', () => {
   });
 });
 
+describe('content types pinned with a bundle', () => {
+  it('are shown next to the files, in a release bundle and an asset target, not as unknown fields', () => {
+    const rel = structuredClone(releasePayload) as typeof releasePayload & { members: Array<{ bundle?: Record<string, unknown> }> };
+    rel.members[1].bundle!.content_types = { 'index.html': 'text/html' };
+    const a = structuredClone(assetPayload) as { targets: Array<Record<string, unknown>> };
+    a.targets[0].content_types = { 'index.html': 'text/html' };
+    for (const [kind, payload, path] of [['stand_release', rel, 'members[1].bundle.content_types'], ['managed_asset_provision', a, 'targets[0].content_types']] as const) {
+      const v = batonActionView({ action_type: kind, payload }, ctx);
+      assert.deepEqual(v.unknown, []);
+      assert.match(rowAt(v, path)[0].value, /index\.html {2}text\/html/);
+    }
+  });
+});
+
 describe('snapshot restore', () => {
   it('is a restore, with the snapshot, its time, size and label', () => {
     const v = batonActionView({ action_type: 'snapshot_restore', payload: structuredClone(restorePayload) }, ctx);

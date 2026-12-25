@@ -328,6 +328,15 @@ function manifestRows(at: Walk, value: unknown, note: string): ApprovalRow[] {
   return [row(at, 'Files', `${lines.length} file${lines.length === 1 ? '' : 's'}\n${lines.join('\n')}`, { long: true, note })];
 }
 
+function contentTypesRows(at: Walk, value: unknown): ApprovalRow[] {
+  const rec = asRecord(value);
+  if (value === null) return [row(at, 'Content types', 'the store\'s')];
+  if (!rec) return [rawRow(at, value, 'content_types should be a {path: content type} object')];
+  const lines = Object.entries(rec).map(([p, t]) => `${shownText(p)}  ${typeof t === 'string' ? shownText(t) : rawText(t, at)}`);
+  return [row(at, 'Content types', `${lines.length} file${lines.length === 1 ? '' : 's'}\n${lines.join('\n')}`,
+    { long: true, note: 'Each file is served with this type, pinned when the proposal was filed.' })];
+}
+
 function principalsRows(at: Walk, label: string, value: unknown, note: string): ApprovalRow[] {
   if (!Array.isArray(value)) return [rawRow(at, value, `${label} should be a list`)];
   if (!value.length) return [row(at, label, 'none')];
@@ -340,6 +349,7 @@ function assetTargetSpec(ctx: BatonViewContext): Spec {
     bundle_namespace: textField('Bundle'),
     manifest: (value, at) => manifestRows(at, value,
       'Only these files are written, each pinned to its sha256. Files already on the canister that are not listed stay as they are.'),
+    content_types: (value, at) => contentTypesRows(at, value),
     extra_files: (value, at) => extraFilesRows(at, value, 'after the bundle'),
     grant_commit: (value, at) => principalsRows(at, 'Grant Commit to', value,
       'These principals get Commit permission on the asset canister: they can change its files later, without a proposal.'),
@@ -414,6 +424,7 @@ function propsRows(at: Walk, value: unknown): ApprovalRow[] {
 export const BUNDLE_SPEC: Spec = {
   namespace: textField('Bundle'),
   manifest: (value, at) => manifestRows(at, value, 'The Baton ships exactly these files, each pinned to its sha256, and the frontend check expects them served.'),
+  content_types: (value, at) => contentTypesRows(at, value),
   props: (value, at) => propsRows(at, value),
   extra_files: (value, at) => extraFilesRows(at, value, 'with the bundle'),
 };
