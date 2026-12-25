@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Build the Casals catalog templates (hello-world for Basilisk / Rust / Motoko)
+# Build the Casals catalog templates (hello-world for Basilisk / Rust; Motoko: see below)
 # and write gzipped WASMs into seed/templates/. These artifacts are committed so
 # the (opt-in) mainnet seeding step needs no Rust / Motoko toolchains — only the
 # people refreshing the catalog do.
@@ -14,7 +14,7 @@
 # Toolchains required to RUN this script:
 #   - Basilisk  : pip install -r requirements.txt
 #   - Rust      : rustup target add wasm32-unknown-unknown
-#   - Motoko    : npm i -g ic-mops   (moc is fetched by `mops toolchain use moc`)
+#   (the Motoko hello-world: scripts/build_orchestration.py, on pinned tools)
 #
 # Usage:  scripts/build_templates.sh
 set -euo pipefail
@@ -79,14 +79,7 @@ fi
 embed_candid "$RUST_WASM" "$REPO_ROOT/templates/hello-world-rust/hello_world_rust.did"
 emit "hello-world-rust@${RUST_VERSION:-1.0.0}" "$RUST_WASM"
 
-MOTOKO_VERSION="$(sed -n 's/^ *let version *= *"\([^"]*\)".*/\1/p' "$REPO_ROOT/templates/hello-world-motoko/src/main.mo" | head -1)"
-echo "==> Motoko hello-world (v${MOTOKO_VERSION:-?})"
-( cd "$REPO_ROOT/templates/hello-world-motoko" && \
-  mops toolchain use moc 1.9.0 >/dev/null 2>&1 || true && \
-  icp build >/dev/null )
-MOTOKO_WASM="$REPO_ROOT/templates/hello-world-motoko/.icp/cache/artifacts/hello_world_motoko"
-# moc is run with --omit-metadata candid:service by the icp recipe; add it back.
-embed_candid "$MOTOKO_WASM" "$REPO_ROOT/templates/hello-world-motoko/hello_world_motoko.did"
-emit "hello-world-motoko@${MOTOKO_VERSION:-1.0.0}" "$MOTOKO_WASM"
+# The Motoko hello-world is built on pinned tools, with the Baton and the committee, and checked by the release:
+# scripts/build_orchestration.py --only hello-world-motoko.
 
 echo "Done. Artifacts in seed/templates/"

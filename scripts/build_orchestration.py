@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Build the Baton and the committee (multisig) from this checkout, on pinned tools only, into
-seed/templates/orchestration-baton@<BATON_VERSION>.wasm.gz and seed/templates/orchestration-multisig@<CODE_VERSION>.wasm.gz.
+"""Build the Baton, the committee (multisig) and the Motoko hello-world from this checkout, on pinned tools only, into
+seed/templates/orchestration-baton@<BATON_VERSION>.wasm.gz, seed/templates/orchestration-multisig@<CODE_VERSION>.wasm.gz
+and seed/templates/hello-world-motoko@<its `let version`>.wasm.gz.
 
     python3 scripts/build_orchestration.py              # build; refuse to write new code under an existing name
     python3 scripts/build_orchestration.py --check      # build, and compare with the committed artifacts
-    python3 scripts/build_orchestration.py --version baton|multisig   # the version the source names
+    python3 scripts/build_orchestration.py --version baton|multisig|hello-world-motoko   # the version the source names
+    python3 scripts/build_orchestration.py --out /dev/shm/x   # a test build: anywhere but seed/templates
 
 The Baton: ic-basilisk 0.15.1 (this Python's, checked) on that release's CPython template, pinned by sha256 in
-scripts/basilisk_template.py, with PYTHONHASHSEED=0. The committee: moc 1.9.0 and the Motoko core package 2.5.0
-(mops.toml), each checked against the sha256 pinned here. Each is built in a fresh folder outside the checkout, and the
+scripts/basilisk_template.py, with PYTHONHASHSEED=0. To move it to another ic-basilisk (0.15.2 for the final build),
+change two values there, BATON_BASILISK_VERSION and BATON_TEMPLATE_SHA256 (that release's template digest), and
+nothing else; the venv that runs this script then needs that ic-basilisk. The committee and the hello-world: moc 1.9.0
+and the Motoko core package 2.5.0 (their mops.toml), each checked against the sha256 pinned here. Each is built in a fresh folder outside the checkout, and the
 candid:service metadata is written here, not by another tool. The same commit gives the same bytes: an artifact's
 module sha256 is what the build prints and what --check compares.
 
@@ -34,6 +38,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BATON_DIR = ROOT / "packages" / "orchestration" / "baton"
 MULTISIG_DIR = ROOT / "packages" / "orchestration" / "multisig"
+HELLO_MOTOKO_DIR = ROOT / "templates" / "hello-world-motoko"
 OUT_DIR = ROOT / "seed" / "templates"
 
 MOC_VERSION = "1.9.0"
@@ -63,6 +68,13 @@ def multisig_version() -> str:
     found = re.search(r'let CODE_VERSION : Text = "([^"]+)"', (MULTISIG_DIR / "src" / "main.mo").read_text())
     if not found:
         raise SystemExit("packages/orchestration/multisig/src/main.mo names no CODE_VERSION")
+    return found.group(1)
+
+
+def hello_motoko_version() -> str:
+    found = re.search(r'^ *let version = "([^"]+)";', (HELLO_MOTOKO_DIR / "src" / "main.mo").read_text(), re.M)
+    if not found:
+        raise SystemExit("templates/hello-world-motoko/src/main.mo names no `let version`")
     return found.group(1)
 
 
@@ -171,8 +183,18 @@ def build_multisig(work: Path) -> bytes:
     return with_candid((work / "multisig.wasm").read_bytes(), (MULTISIG_DIR / "multisig.did").read_text())
 
 
+def build_hello_motoko(work: Path) -> bytes:
+    """As the committee: relative paths only, the core package copied in."""
+    moc, core = moc_and_core()
+    shutil.copytree(HELLO_MOTOKO_DIR / "src", work / "src")
+    shutil.copytree(core, work / "core")
+    run([moc, "--package", "core", "core", "--omit-metadata", "candid:service", "-o", "hello.wasm", "src/main.mo"], work)
+    return with_candid((work / "hello.wasm").read_bytes(), (HELLO_MOTOKO_DIR / "hello_world_motoko.did").read_text())
+
+
 BUILDS = {"baton": ("orchestration-baton", baton_version, build_baton),
-          "multisig": ("orchestration-multisig", multisig_version, build_multisig)}
+          "multisig": ("orchestration-multisig", multisig_version, build_multisig),
+          "hello-world-motoko": ("hello-world-motoko", hello_motoko_version, build_hello_motoko)}
 
 
 def main(argv=None) -> int:

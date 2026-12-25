@@ -106,3 +106,12 @@ def test_a_release_ships_the_baton_and_committee_of_its_source_checked_against_i
     assert "ic-mops@" in runs and "mops toolchain bin moc" in runs
     build_runs = "".join(s.get("run") or "" for s in doc["jobs"]["build"]["steps"])
     assert "scripts/build_orchestration.py --version baton" in build_runs
+
+
+def test_the_motoko_hello_world_is_built_here_only_named_by_its_source():
+    assert build.hello_motoko_version() == re.search(r'let version = "(.+)";', (
+        ROOT / "templates/hello-world-motoko/src/main.mo").read_text()).group(1)
+    assert 'core = "2.5.0"' in (ROOT / "templates/hello-world-motoko/mops.toml").read_text()
+    assert 'moc = "1.9.0"' in (ROOT / "templates/hello-world-motoko/mops.toml").read_text()
+    assert "hello-world-motoko@" not in (ROOT / "scripts/build_templates.sh").read_text().replace(
+        "hello-world-motoko.wasm.gz", "")  # no second, unpinned builder of the same names
