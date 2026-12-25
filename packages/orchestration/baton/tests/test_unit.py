@@ -454,7 +454,8 @@ class TestReaders:
 
     def test_reader_refusal_admits_readers(self):
         body = TestBatonSourceShape.SRC_MAIN.split("def _reader_refusal(", 1)[1].split("\ndef ", 1)[0]
-        assert "config_readers(_config)" in body
+        named = TestBatonSourceShape.SRC_MAIN.split("def _named_reader(", 1)[1].split("\ndef ", 1)[0]
+        assert "_named_reader()" in body and "config_readers(_config)" in named
 
 
 class TestConcurrencyGuard:

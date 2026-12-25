@@ -310,16 +310,25 @@ def _reader_refusal() -> text | None:
     """With public_read off (the default) the baton's state — commanders,
     managed canisters, config, actions — is readable only by its commanders,
     the top commander, the ``readers`` it names and the baton's controllers."""
-    if _public_read():
-        return None
-    caller = _caller()
-    if caller == (_config.get("top_commander") or "") or _commanders.contains_key(caller):
-        return None
-    if caller in config_readers(_config):
-        return None
-    if ic.is_controller(ic.caller()):
+    if _public_read() or _named_reader():
         return None
     return _err("unauthorized: this baton is readable by its commanders and controllers only")
+
+
+def _named_reader() -> bool:
+    """The caller reads the baton as one it names: its top commander, a commander, a reader, or a controller."""
+    caller = _caller()
+    if caller == (_config.get("top_commander") or "") or _commanders.contains_key(caller):
+        return True
+    if caller in config_readers(_config):
+        return True
+    return bool(ic.is_controller(ic.caller()))
+
+
+# What list_snapshots answers callers who may read only because public_read is on: each canister's listing is asked
+# of the IC at most once a minute for all of them (in main memory: an upgrade starts it afresh).
+PUBLIC_SNAPSHOTS_TTL_NS = 60 * 1_000_000_000
+_public_snapshots: dict[str, tuple] = {}  # canister id -> (listed at ns, snapshots or None, error)
 
 
 def _persist_config_defaults() -> None:
@@ -1364,17 +1373,24 @@ def list_snapshots(args: text) -> Async[text]:
     wanted = str(params.get("canister_id") or "").strip()
     if wanted and not _managed.contains_key(wanted):
         return _err(f"canister not managed: {wanted}")
+    named = _named_reader()
     out, errors = {}, {}
     for cid in [wanted] if wanted else sorted(_managed.keys()):
-        try:
-            snaps = yield from list_snapshots_gen(management_canister, cid)
-        except Exception as exc:
-            errors[cid] = str(exc)
-            continue
-        for s in snaps:
-            raw = _snapshot_origins.get(s["id"])
-            s["origin"] = json.loads(raw) if raw else None
-        out[cid] = snaps
+        listed = None if named else _public_snapshots.get(cid)
+        if listed is None or _now() - listed[0] >= PUBLIC_SNAPSHOTS_TTL_NS:
+            try:
+                snaps, problem = (yield from list_snapshots_gen(management_canister, cid)), ""
+                for s in snaps:
+                    raw = _snapshot_origins.get(s["id"])
+                    s["origin"] = json.loads(raw) if raw else None
+            except Exception as exc:
+                snaps, problem = None, str(exc)
+            listed = (_now(), snaps, problem)
+            _public_snapshots[cid] = listed
+        if listed[1] is None:
+            errors[cid] = listed[2]
+        else:
+            out[cid] = listed[1]
     return _ok(snapshots=out, errors=errors)
 
 

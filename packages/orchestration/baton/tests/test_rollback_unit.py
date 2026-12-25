@@ -56,6 +56,9 @@ class Map:
     def items(self):
         return sorted(self.d.items())
 
+    def keys(self):
+        return sorted(self.d)
+
     def range(self, start, end=None, limit=1000):
         return [(k, v) for k, v in sorted(self.d.items()) if k >= start and (end is None or k < end)][:limit]
 
@@ -508,3 +511,37 @@ def test_a_caller_who_is_no_delegate_gets_the_same_answer_whether_a_commander_po
         monkeypatch.setattr(main, "_config", config)
         answers.append(main.add_commander_via_policy(json.dumps({"principal": "x", "capabilities": []})))
     assert answers[0] == answers[1] and "not in commander policy" in answers[0]
+
+
+def test_with_public_read_on_a_caller_the_baton_does_not_name_is_answered_from_a_listing_at_most_a_minute_old(
+        monkeypatch):
+    now = [1_700_000_000 * 10**9]
+    caller = ["stranger"]
+    monkeypatch.setattr(main, "ic", types.SimpleNamespace(time=lambda: now[0], caller=lambda: caller[0],
+                                                          is_controller=lambda p: False))
+    monkeypatch.setattr(main, "_caller", lambda: caller[0])
+    commanders, config, managed = Map(), Map(), Map()
+    commanders.insert("commander", "{}")
+    config.insert("public_read", "1")
+    for cid in (A, B):
+        managed.insert(cid, "{}")
+    for name, value in (("_commanders", commanders), ("_config", config), ("_managed", managed),
+                        ("_snapshot_origins", Map()), ("_public_snapshots", {})):
+        monkeypatch.setattr(main, name, value, raising=False)
+    asked = []
+
+    def listing(mgmt, cid):
+        asked.append(cid)
+        return [{"id": "01", "taken_at": 1, "size": 0}]
+        yield  # noqa: unreachable — a generator like the real one
+
+    monkeypatch.setattr(main, "list_snapshots_gen", listing)
+    for _ in range(50):
+        assert json.loads(drive(None, main.list_snapshots("")))["snapshots"][A][0]["id"] == "01"
+    assert sorted(asked) == sorted([A, B])  # one listing of each canister for all fifty calls
+    now[0] += 60 * 10**9
+    drive(None, main.list_snapshots(""))
+    assert len(asked) == 4  # a minute on, the IC is asked again
+    caller[0] = "commander"
+    drive(None, main.list_snapshots(""))
+    assert len(asked) == 6  # one the baton names is always answered from the IC
