@@ -1,8 +1,8 @@
-# A released 0.7.1 or 0.8 conductor upgraded to this branch keeps its rows and runs this branch's rules
+# A released 0.7.1 or 0.7.2 conductor, or the 0.8.1-rc4 one built from its tag, upgraded to this branch keeps its rows and runs this branch's rules
 # (tests/migration/from_0_8.py), and keeps the ids of the Batons and the multisig its rows and records name
-# (tests/migration/kept_governors_0_8.py); the released 0.8.1-rc4 page's calls answer on it as before, and again after the
-# way back to 0.8.1-rc4 (tests/migration/page_0_8.py). Each release's conductor is checked against the module
-# hash its release lists.
+# (tests/migration/kept_governors_0_8.py); the 0.8.1-rc4 page's calls answer on it as before, and again after the way
+# back to 0.8.1-rc4 (tests/migration/page_0_8.py). Each published release's conductor is checked against the module
+# hash its signed checksums list; 0.8.1-rc4's release is a draft, so its conductor is built from its tag.
 name: Upgrade from the releases
 
 on:
@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0  # the v0.8.1-rc4 tag, built below
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
@@ -37,17 +39,29 @@ jobs:
           echo "c5ba1ae43fe59281bc68cde0d45442452ecb1d04aefdf3f320c94d6f08612db3  /tmp/pocket-ic.gz" | sha256sum -c -
           gunzip /tmp/pocket-ic.gz && chmod +x /tmp/pocket-ic
 
+      # The published releases' conductors, each the module its signed checksums.txt lists: v0.7.1 (production runs it)
+      # and v0.7.2, the latest published.
       - name: The released conductors, as their releases list them
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.8.1-rc4 -R "$GITHUB_REPOSITORY" -D /tmp/rc4 -p casals-backend-v0.8.1-rc4.wasm.gz
           gh release download v0.7.1 -R "$GITHUB_REPOSITORY" -D /tmp/v071 -p casals_backend.wasm.gz
-          gunzip /tmp/rc4/casals-backend-v0.8.1-rc4.wasm.gz /tmp/v071/casals_backend.wasm.gz
+          gh release download v0.7.2 -R "$GITHUB_REPOSITORY" -D /tmp/v072 -p casals_backend.wasm.gz
+          gunzip /tmp/v071/casals_backend.wasm.gz /tmp/v072/casals_backend.wasm.gz
           sha256sum -c - << 'SUMS'
-          c49f9b4b791558815a160f275ca6b293818308b433c8c9734dcaa15f85a42ca0  /tmp/rc4/casals-backend-v0.8.1-rc4.wasm
           497f13f45d24427e7f9f7d22bc8b819c825a3a73623b5edc0b0001ea0380ca35  /tmp/v071/casals_backend.wasm
+          b4b05a067a15c1a204911fe7a78bf69e19b378cdbfa86c7033f76190571216f8  /tmp/v072/casals_backend.wasm
           SUMS
+
+      # v0.8.1-rc4's release is an unsigned draft, which this job's read-only token does not see: the conductor its tag
+      # builds, as its release did (basilisk 0.14.2), without the release's /version stamps. Staging ran rc4.
+      - name: The v0.8.1-rc4 conductor, built from its tag
+        run: |
+          mkdir -p /tmp/rc4src /tmp/rc4
+          git archive v0.8.1-rc4 | tar -x -C /tmp/rc4src
+          (cd /tmp/rc4src && PATH="/tmp/venv-new/bin:$PATH" make build-backend)
+          cp /tmp/rc4src/.basilisk/casals_backend/casals_backend.wasm /tmp/rc4/casals-backend-v0.8.1-rc4.wasm
+          sha256sum /tmp/rc4/casals-backend-v0.8.1-rc4.wasm
 
       - name: Build this branch
         run: PATH="/tmp/venv-new/bin:$PATH" make build-backend
@@ -56,7 +70,7 @@ jobs:
         env:
           POCKET_IC_BIN: /tmp/pocket-ic
         run: |
-          for old in /tmp/rc4/casals-backend-v0.8.1-rc4.wasm /tmp/v071/casals_backend.wasm; do
+          for old in /tmp/rc4/casals-backend-v0.8.1-rc4.wasm /tmp/v071/casals_backend.wasm /tmp/v072/casals_backend.wasm; do
             python3 tests/migration/from_0_8.py --old "$old" --new .basilisk/casals_backend/casals_backend.wasm
           done
 
