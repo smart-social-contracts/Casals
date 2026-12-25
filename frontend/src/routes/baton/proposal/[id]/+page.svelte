@@ -77,7 +77,7 @@
   const blurb = $derived(approvalView?.blurb ?? '');
   const bakeWindow = $derived(action ? batonBakeWindowSeconds(action) : null);
   const approvals = $derived(action ? actionApprovals(action) : []);
-  const progress = $derived(action && config ? batonApprovalProgressView(action, config) : null);
+  const progress = $derived(action && config ? batonApprovalProgressView(action, config, commanders) : null);
   const eligible = $derived(config ? batonEligibleApprovers(config, commanders, progress ? {
     threshold: progress.threshold,
     eligible: progress.eligible,
@@ -388,8 +388,12 @@
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="space-y-1">
             <h2 class="text-sm font-medium text-primary-900">
-              {progress.approvalCount} of {progress.threshold} approval{progress.threshold === 1 ? '' : 's'}
+              Approval weight {progress.approvalWeight} of {progress.threshold}
+              <span class="font-normal text-primary-500">· {progress.approvalCount} approval{progress.approvalCount === 1 ? '' : 's'}</span>
             </h2>
+            <p class="text-xs text-primary-500">
+              {progress.overridden ? 'This proposal\'s own policy' : `The Baton's ${progress.policyKind} policy`}: each approval counts its commander's weight{progress.required.length ? `; ${progress.missingRequired.length ? `still needs ${progress.missingRequired.join(', ')}` : 'every required approver approved'}` : ''}.
+            </p>
             {#if approvalView?.warnings.length}
               <p class="text-xs text-amber-800">Read the {approvalView.warnings.length} point{approvalView.warnings.length === 1 ? '' : 's'} flagged below before you approve.</p>
             {/if}

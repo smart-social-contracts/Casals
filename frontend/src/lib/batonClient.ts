@@ -58,6 +58,9 @@ export interface BatonConfig {
   /** The casals-store store Baton pulls WASMs from. */
   wasm_store_canister_id?: string;
   upgrade_approval_policy?: BatonUpgradeApprovalPolicy;
+  /** The policy a controller grant needs; two weighed approvals unless configured. */
+  controller_grant_approval_policy?: BatonUpgradeApprovalPolicy;
+  controller_grants?: boolean;
   version?: string;
   /** Days before a pending action expires; 0 turns expiry off. */
   action_expiry_days?: number;
@@ -69,6 +72,8 @@ export interface BatonConfig {
 export interface BatonCommander {
   principal: string;
   capabilities?: string[];
+  /** What the commander's approval counts towards a threshold; records from before weights weigh 1. */
+  weight?: number;
 }
 
 export interface BatonPhaseLogEntry {
