@@ -121,6 +121,18 @@ Rules that span keys:
   `build_error`. `canister_create` and `canister_set` hold their `config` and
   `controllers` to the same rule for any other caller, before anything is
   created.
+- A canister counts as its stand's own only when the conductor created it or a
+  controller of the conductor adopted it (the sheet's adopted canisters, or
+  `canister_register` by a controller, which also vouches for a row registered
+  before): one another grant holder registered is no target of config calls and
+  no controller. No stand holds the management canister, the ICP or cycles
+  ledger, the cycles minting canister, the conductor, its store, its page or the
+  multisig; `canister_register` refuses them.
+- No `config` call goes to a Baton, a multisig or an adopted canister (whose
+  code the conductor does not know) unless whoever wrote it is a controller of
+  the conductor: they act on their own proposals and approvals. A template last
+  saved by a section editor who is not a controller therefore no longer
+  configures its stands' Batons; a controller saves it again (`section_set`).
 
 ## `sections[]` and `stands[]`
 

@@ -175,7 +175,7 @@ def test_a_canister_registered_by_a_scoped_creator_is_not_its_stand_own():
     assert Canister["theirs"].adopted and not Canister["theirs"].vouched
     out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1",
                config=[{"canister": "$canister:theirs", "method": "set", "arg": "()"}])
-    assert "the config call set goes to x-id, not to a canister of stand 'd1'" in out["error"]
+    assert "the config call set goes to x-id" in out["error"]  # an adopted canister, and not the stand's own
     out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1", controllers=["$self", "$canister:theirs"])
     assert "controller x-id is not the canister, a canister of stand 'd1'" in out["error"]
     assert Canister["x"] is None and not state["canisters"]
@@ -186,10 +186,8 @@ def test_a_canister_a_controller_adopts_is_its_stand_own():
     grant("ann", "stand:d1", "canister.create")
     assert call("canister_register", stand="d1", name="ours", canister_id="x-id")["ok"]
     assert Canister["ours"].vouched
-    state["replies"][("x-id", "set")] = "()"
-    out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1",
-               config=[{"canister": "$canister:ours", "method": "set", "arg": "()"}], controllers=["$self", "$canister:ours"])
-    assert out["ok"]
+    out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1", controllers=["$self", "$canister:ours"])
+    assert out["ok"] and state["canisters"][out["canister_id"]]["controllers"] == ["conductor", "x-id", "msig"]
 
 
 def test_a_row_adopted_before_counts_once_a_controller_registers_it_again():
@@ -197,14 +195,33 @@ def test_a_row_adopted_before_counts_once_a_controller_registers_it_again():
     old = Canister(name="old", canister_id="x-id", adopted=True, status="ready")  # as an earlier conductor kept it
     old.stand = Stand["d1"]
     grant("ann", "stand:d1", "canister.create")
-    config = [{"canister": "$canister:old", "method": "set", "arg": "()"}]
-    assert "goes to x-id" in call("canister_create", "ann", stand="d1", name="x", wasm="app@1", config=config)["error"]
+    controllers = ["$self", "$canister:old"]
+    out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1", controllers=controllers)
+    assert "controller x-id is not the canister, a canister of stand 'd1'" in out["error"]
     assert "already in the orchestra as 'old'" in call("canister_register", "ann", stand="d1", name="o2",
                                                        canister_id="x-id")["error"]
     assert call("canister_register", stand="d1", name="old", canister_id="x-id") == {
         "ok": True, "canister_id": "x-id", "name": "old", "vouched": True}
-    state["replies"][("x-id", "set")] = "()"
-    assert call("canister_create", "ann", stand="d1", name="x", wasm="app@1", config=config)["ok"]
+    assert call("canister_create", "ann", stand="d1", name="x", wasm="app@1", controllers=controllers)["ok"]
+
+
+def test_an_adopted_canister_takes_config_calls_from_a_controller_only():
+    """The conductor does not know what runs on an adopted canister (a Baton or a multisig adopted by hand, say)."""
+    catalog()
+    grant("ann", "stand:d1", "canister.create", "canister.config")
+    assert call("canister_register", "ann", stand="d1", name="theirs", canister_id="t-id")["ok"]
+    assert call("canister_register", stand="d1", name="ours", canister_id="o-id")["ok"]  # vouched
+    # Its own config: the row a stand's creator registered is no more its own than another row is.
+    out = call("canister_set", "ann", canister="theirs", config=[{"method": "set", "arg": "()"}])
+    assert "the config call set goes to t-id, a Baton, a multisig or an adopted canister" in out["error"]
+    assert Canister["theirs"].config == []
+    for target in ("$canister:ours", "$canister:theirs"):
+        out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1",
+                   config=[{"canister": target, "method": "add_commander", "arg": "{}", "text": True}])
+        assert "a Baton, a multisig or an adopted canister" in out["error"], target
+    state["replies"][("o-id", "add_commander")] = '{"ok": true}'
+    assert call("canister_create", stand="d1", name="x", wasm="app@1",
+                config=[{"canister": "$canister:ours", "method": "add_commander", "arg": "{}", "text": True}])["ok"]
 
 
 BATON_WASM = "orchestration-baton@2.2.0"
@@ -230,14 +247,14 @@ def test_no_config_call_of_a_caller_but_a_controller_reaches_a_baton_or_the_mult
     before = state["balance"]
     for who in ("ann", "ops"):
         out = call("canister_create", who, stand="d1", name="x", wasm="app@1", config=TO_BATON)
-        assert "the config call add_commander goes to b1-id, a Baton or a multisig" in out["error"], who
+        assert "the config call add_commander goes to b1-id, a Baton, a multisig or an adopted canister" in out["error"], who
         out = call("canister_create", who, stand="d1", name="x", wasm="app@1",
                    config=[{"canister": "msig", "method": "configure", "arg": "()"}])
-        assert "goes to msig, a Baton or a multisig" in out["error"], who
+        assert "goes to msig, a Baton, a multisig or an adopted canister" in out["error"], who
         out = call("canister_create", who, stand="d1", name="x", wasm=BATON_WASM,
                    config=[{"method": "add_commander", "text": True, "arg": "{}"}])
-        assert "a Baton or a multisig" in out["error"], who  # nor a new Baton it creates
-        assert "a Baton or a multisig" in call("canister_set", who, canister="c1", config=TO_BATON)["error"], who
+        assert "a Baton, a multisig or an adopted canister" in out["error"], who  # nor a new Baton it creates
+        assert "a Baton, a multisig or an adopted canister" in call("canister_set", who, canister="c1", config=TO_BATON)["error"], who
     assert Canister["x"] is None and state["balance"] == before and not state["canisters"]
     assert Canister["c1"].config == []
     state["replies"][("b1-id", "add_commander")] = '{"ok": true}'
@@ -257,7 +274,7 @@ def test_a_template_a_section_editor_writes_does_not_configure_a_baton():
     call("stand_create", section="s1", name="t1")
     run_timers()
     assert "t1-backend: the config call add_commander goes to" in Stand["t1"].build_error
-    assert "a Baton or a multisig" in Stand["t1"].build_error
+    assert "a Baton, a multisig or an adopted canister" in Stand["t1"].build_error
     assert call("section_set", section="s1", template=template)["ok"]  # a controller's template
     call("stand_create", section="s1", name="t2")
     run_timers()

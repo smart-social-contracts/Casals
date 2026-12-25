@@ -326,6 +326,12 @@ be (`src/ids.py`). That holds for `canister_register`, grants and their `calls`,
 `config` and `controllers`, subnets, the monitor and the log viewer, the sheet's
 adopted canisters, and everything the conductor writes into a call.
 
+A canister registered with `canister_register` is its stand's own (a target of config calls, a controller of new
+canisters) only when a controller of the conductor registered it; a controller registering a row again vouches for it.
+No stand holds the management canister, the ledgers, the cycles minting canister or the conductor's own canisters, and
+an adopted canister, like a Baton or a multisig, takes config calls from a controller of the conductor only
+(docs/SHEET.md, stand templates).
+
 ### Stands created at runtime
 
 Products mint stands from a section's `stand_template` with `create_stand`

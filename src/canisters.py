@@ -169,7 +169,8 @@ def check_reach(c, stand, config, controllers):
     conductor or the orchestra's multisig. The conductor runs the calls as itself, so without this whoever may create on
     one stand would act on every canister the conductor controls."""
     this = c.canister_id or "$this"  # before the canister exists
-    own_ids = {this} | {m.canister_id for m in stand.canisters if own(m)}
+    # The canister itself counts as the stand's own only as any other row does: one somebody registered does not.
+    own_ids = ({this} if not c.adopted or own(c) else set()) | {m.canister_id for m in stand.canisters if own(m)}
     for call in resolve(config or [], stand, this):
         target = call.get("canister") or this
         if target not in own_ids:
@@ -187,18 +188,25 @@ def check_reach(c, stand, config, controllers):
 GOVERNANCE = ("orchestration-baton@", "orchestration-multisig@")
 
 
+def governed(row):
+    """A Baton or a multisig by its wasm, or an adopted canister with none: the conductor does not know what runs there."""
+    return row.wasm.startswith(GOVERNANCE) or (row.adopted and not row.wasm)
+
+
 def check_governance(c, stand, config):
     """No config call goes to a Baton or a multisig: they govern other canisters, and whoever is not a controller of the
     conductor reaches them through their proposals and approvals only. The conductor is a Baton's top commander, so a
-    config call it makes there would set the Baton's commanders and policies without the approvals."""
+    config call it makes there would set the Baton's commanders and policies without the approvals. An adopted canister
+    whose wasm the conductor does not know counts as one."""
     this = c.canister_id or "$this"
     multisig = resolve(orchestra().multisig_id)
     for call in resolve(config or [], stand, this):
         target = call.get("canister") or this
         row = c if target == this else first(Canister, "canister_id", target)
-        if target == multisig or (row is not None and row.wasm.startswith(GOVERNANCE)):
-            raise Unauthorized(f"{c.name}: the config call {call.get('method')} goes to {target}, a Baton or a multisig, "
-                               "which acts on its proposals and approvals; only a controller of the conductor configures it")
+        if target == multisig or (row is not None and governed(row)):
+            raise Unauthorized(f"{c.name}: the config call {call.get('method')} goes to {target}, a Baton, a multisig or "
+                               "an adopted canister, which acts on its own proposals and approvals; only a controller of "
+                               "the conductor configures it")
 
 
 def check_config(c, stand, config, controllers, by):
