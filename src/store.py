@@ -117,16 +117,21 @@ def read(store_id, key):
     return b"".join(pieces)
 
 
-MAX_LISTED = 20_000  # keys a listing follows: a canister that answers full pages without end is not followed
+MAX_LISTED = 20_000  # keys a listing of a canister the conductor does not run follows: one that never ends is not followed
 
 
 def files(canister_id, prefix=""):
+    """Every key of an asset canister, then those under ``prefix``. The orchestra's own store, which keeps the bundles
+    of every version shipped, is listed to its end; any other canister to MAX_LISTED keys."""
+    from model import orchestra  # here: model's modules import this one
+
+    most = None if canister_id == orchestra().store_id else MAX_LISTED
     entries, page = [], None
     while page is None or len(page) == 100:  # the asset canister lists 100 keys a page
-        if len(entries) >= MAX_LISTED:
-            raise ValueError(f"{canister_id} lists more than {MAX_LISTED} files")
         page = chain.ok((yield Assets(Principal.from_str(canister_id)).list({"start": len(entries), "length": None})))
         entries += page
+        if most is not None and len(entries) > most:
+            raise ValueError(f"{canister_id} lists more than {most} files")
     return {e["key"]: {"sha256": bytes(enc["sha256"]).hex(), "type": e["content_type"]}
             for e in entries if e["key"].startswith(prefix)
             for enc in e["encodings"] if enc["content_encoding"] == "identity" and enc["sha256"]}
