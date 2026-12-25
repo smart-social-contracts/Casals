@@ -120,6 +120,35 @@ def live_bindings(ic, sheet_name: str, env: str, conductor_override: str | None 
     return backend, ids
 
 
+def other_orchestras(ic, sheet_name: str, env: str) -> dict[str, str]:
+    """canister id → "<sheet> <env>" for every other orchestra bound on this machine on ``ic``'s network: its
+    conductor's canisters from its bindings file and, when its conductor answers, the canisters it lists."""
+    out: dict[str, str] = {}
+    folder = bindings_dir()
+    for fn in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if not fn.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(folder, fn), encoding="utf-8") as f:
+                other = Bindings.from_dict(json.load(f))
+        except (OSError, ValueError, AttributeError):
+            continue
+        if not other.sheet_name or (other.sheet_name, other.env) == (sheet_name, env):
+            continue
+        if other.network_url and other.network_url.rstrip("/") != ic.network_url.rstrip("/"):
+            continue
+        label = f"{other.sheet_name} {other.env}"
+        ids = [*other.conductor.values(), other.casals_backend_id]
+        try:
+            res = query_all(ic, other.casals_backend_id, "orchestra_get") if other.casals_backend_id else None
+        except Exception:  # noqa: BLE001 - a conductor that does not answer still owns its bindings' canisters
+            res = None
+        if isinstance(res, dict) and res.get("ok"):
+            ids += [c.get("canister_id") for c in res.get("canisters") or []]
+        out.update({cid: label for cid in ids if cid})
+    return out
+
+
 ORCHESTRA_REF = "$orchestra:"
 
 
@@ -158,7 +187,8 @@ def resolve_orchestra_refs(ic, sheet: dict, env: str) -> dict:
             return [walk(v) for v in value]
         return value
 
-    resolved = walk(envs[env])
+    # An adopted canister's id in `bindings` is written as an id: validation refuses a reference there.
+    resolved = {k: (v if k == "bindings" else walk(v)) for k, v in envs[env].items()}
     if resolved == envs[env]:
         return sheet
     return {**sheet, "environments": {**envs, env: resolved}}

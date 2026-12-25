@@ -45,7 +45,7 @@ placeholder can read (`$env.website_host`, `$env.flags.x`).
 | `monitor` | `{"principal": …, "url": …}`: the off-chain cycle monitor. `url` is the service base, without `/v1/…`; the conductor stores `<url>/v1/<its id>`. On `ic` the default is the hosted service, `https://service.ic-casals.tech`; `false` runs without a monitor. |
 | `log_viewer` | The one principal besides a canister's controllers that may read its logs, on every canister the conductor creates. Default none: controllers only. Logs are never public; see [OPERATIONS.md](OPERATIONS.md#canister-logs). |
 | `cycles` | `{"budget_tc": …}`: what `casals up` refills the conductor treasury to (see `cycles` below). |
-| `bindings` | Canister name → id, for `adopted` canisters only. |
+| `bindings` | Canister name → id, for `adopted` canisters only, each written as its id (no `$orchestra:` or other reference). `casals up` lists each adopted canister it will add the conductor to as a controller, with its controllers now, and asks first (`--adopt` answers yes; `--yes` does not). It refuses a canister of another orchestra bound on this machine. |
 | `dns` | `{"provider": "none" \| "manual" \| "cloudflare", "zone", "token_env", "ttl"}`. `token_env` applies to `cloudflare` only. Read by product CLIs; `casals up` reports domains as unverifiable. |
 
 On any network other than `local`, a `sha256:` slot whose checksum belongs to a
@@ -296,7 +296,7 @@ one, a controller changes them with `orchestra_set`, `section_set` or
 | `$canister:<name>` | Another canister's id. |
 | `$stand.<role>` | The id of this stand's member playing `<role>` (`$stand.backend`, `$stand.baton`). |
 | `$env.<key>` | A value from the environment block; dotted paths read nested objects. |
-| `$orchestra:<sheet>/<canister>` | Under `environments.<env>` only: a canister of another orchestra in the same environment, read by the CLI from that orchestra's bindings. |
+| `$orchestra:<sheet>/<canister>` | Under `environments.<env>` only, and not in its `bindings`: a canister of another orchestra in the same environment, read by the CLI from that orchestra's bindings. |
 
 A placeholder that names nothing (an unknown alias, canister, role or
 environment key) is a validation error.

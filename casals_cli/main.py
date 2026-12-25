@@ -76,6 +76,9 @@ def _build_parser() -> argparse.ArgumentParser:
     up_p = sub.add_parser("up", help="build (or resume building) an orchestra from casals.json")
     up_p.add_argument("sheet", help="orchestra name in casals.json, or a path to a sheet file")
     up_p.add_argument("--yes", "-y", action="store_true", help="reserved; `up` never asks")
+    up_p.add_argument("--adopt", action="store_true",
+                      help="add the conductor as a controller of the adopted canisters `up` lists, without asking "
+                           "(--yes does not answer this)")
     up_p.add_argument("--dry-run", action="store_true", help="list what `up` would create; change nothing")
     up_p.add_argument("--bootstrap", action="store_true",
                       help="mainnet: allow creating a brand-new conductor when no bindings exist")
@@ -266,7 +269,8 @@ def main(argv: list[str] | None = None) -> None:
             sheet_path, sheet = resolve_sheet(args.sheet)
             args.sheet_name = str(sheet.get("name") or args.sheet)
             result = up.run_up(ic, sheet_path, args.env, dry_run=args.dry_run, conductor_override=args.conductor,
-                               project_root=root, bootstrap=args.bootstrap, verbose=args.verbose, sheet=sheet)
+                               project_root=root, bootstrap=args.bootstrap, verbose=args.verbose, sheet=sheet,
+                               adopt=args.adopt)
             emit_json(result)
         elif cmd == "upgrade" and args.release:
             release.cmd_upgrade_release(ic, args, root)

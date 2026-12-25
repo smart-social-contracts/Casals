@@ -1165,6 +1165,8 @@ def _validate_environments(sheet: dict, env_targets: list[str], errors: list[str
             found = find_canister(sheet, cname)
             if not found or not isinstance(cid, str) or not cid.strip():
                 errors.append(f"{path}.bindings.{cname}: unknown canister or empty id")
+            elif cid.strip().startswith("$"):
+                errors.append(f"{path}.bindings.{cname}: an adopted canister is named by its id, not by {cid.strip()!r}")
             elif (found[2].get("mode") or "managed") != "adopted":
                 errors.append(f"{path}.bindings.{cname}: only adopted canisters take a declared id")
 
