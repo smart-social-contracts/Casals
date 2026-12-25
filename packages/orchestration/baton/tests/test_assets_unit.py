@@ -67,8 +67,23 @@ class TestAssetPayloadValidation:
             "content_type": "application/javascript",
             "content_b64": "aGk=",
         }]
-        payload["targets"][0]["grant_commit"] = ["bbbbb-bb"]
+        payload["targets"][0]["grant_commit"] = ["ryjl3-tyaaa-aaaaa-aaaba-cai"]
         validate_asset_payload(payload, ["aaaaa-a00"])
+
+    @pytest.mark.parametrize("entry, why", [
+        ("bbbbb-bb", "not a principal in its canonical text"),
+        ("RYJL3-TYAAA-AAAAA-AAABA-CAI", "did you mean ryjl3-tyaaa-aaaaa-aaaba-cai"),
+        (" ryjl3-tyaaa-aaaaa-aaaba-cai", "not a principal in its canonical text"),
+        ("", "not a principal in its canonical text"),
+        (7, "not a principal in its canonical text"),
+        ("2vxsx-fae", "anonymous principal"),
+    ])
+    def test_a_grant_commit_entry_is_a_principal_in_canonical_text_when_proposed(self, entry, why):
+        """At execution the entry goes into a call: one that is not a principal is refused when it is proposed."""
+        payload = _payload(1)
+        payload["targets"][0]["grant_commit"] = [entry]
+        with pytest.raises(ValueError, match=why):
+            validate_asset_payload(payload, ["aaaaa-a00"])
 
     def test_approval_policy_validated(self):
         payload = _payload(1)

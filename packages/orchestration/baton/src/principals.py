@@ -1,0 +1,66 @@
+"""The text of a principal, computed from its bytes: base32 of a CRC-32 of the bytes followed by the bytes, lower case,
+in groups of five joined by dashes. Each principal has exactly one such text (the conductor's src/ids.py, the same rule).
+
+basilisk's ``Principal.from_str`` does not check its text everywhere, and a call whose arguments hold a text that is not
+a principal fails when it is encoded; a payload's principals are checked here when it is proposed, not when it runs."""
+
+ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
+MAX_BYTES = 29
+
+
+def crc32(data: bytes) -> int:
+    crc = 0xFFFFFFFF
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ (0xEDB88320 if crc & 1 else 0)
+    return crc ^ 0xFFFFFFFF
+
+
+def text_of(raw: bytes) -> str:
+    """The canonical text of the principal whose bytes are ``raw``."""
+    bits, held, out = 0, 0, []
+    for byte in crc32(raw).to_bytes(4, "big") + raw:
+        bits, held = (bits << 8) | byte, held + 8
+        while held >= 5:
+            held -= 5
+            out.append(ALPHABET[(bits >> held) & 31])
+        bits &= (1 << held) - 1
+    if held:
+        out.append(ALPHABET[(bits << (5 - held)) & 31])
+    text = "".join(out)
+    return "-".join(text[i:i + 5] for i in range(0, len(text), 5))
+
+
+def raw_of(text: str) -> bytes:
+    """The bytes of the principal ``text`` names, if its checksum holds; it need not be canonical."""
+    bits, held, out = 0, 0, bytearray()
+    for ch in text.replace("-", "").lower():
+        value = ALPHABET.find(ch)
+        if value < 0:
+            raise ValueError(f"{ch!r} is not a base32 digit")
+        bits, held = (bits << 5) | value, held + 5
+        if held >= 8:
+            held -= 8
+            out.append((bits >> held) & 0xFF)
+            bits &= (1 << held) - 1
+    if not 4 <= len(out) <= 4 + MAX_BYTES:
+        raise ValueError("wrong length")
+    raw = bytes(out[4:])
+    if crc32(raw).to_bytes(4, "big") != bytes(out[:4]):
+        raise ValueError("wrong checksum")
+    return raw
+
+
+def canonical_principal(text, what: str = "principal") -> str:
+    """``text`` if it is a principal in its one canonical text, else a ValueError that says which text it should be."""
+    raw = None
+    if isinstance(text, str):
+        try:
+            raw = raw_of(text)
+        except ValueError:
+            pass
+    if raw is None or text_of(raw) != text:
+        hint = f" (did you mean {text_of(raw)}?)" if raw is not None else ""
+        raise ValueError(f"{what} {text!r} is not a principal in its canonical text{hint}")
+    return text

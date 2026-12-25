@@ -19,7 +19,9 @@ from typing import Any
 
 from basilisk import Async, Opt, Principal, Record, Service, Variant, blob, ic, service_update, text, void
 
+from auth import refuse_anonymous
 from models import append_phase_log, phase_entry
+from principals import canonical_principal
 from registry import list_registry_files_gen, pull_registry_file_hashed_gen
 
 # Per-execute work budget: files uploaded per execute_action call. Files are
@@ -84,8 +86,9 @@ def validate_asset_payload(payload: dict[str, Any], affected: list[str]) -> None
             if f.get("content_b64") is None:
                 raise ValueError("extra_files entries require content_b64")
         for p in target.get("grant_commit") or []:
-            if not str(p).strip():
-                raise ValueError("grant_commit entries must be principals")
+            # Checked here, so that a wrong one is refused when the action is proposed, not half-way through it.
+            canonical_principal(p, "grant_commit entry")
+            refuse_anonymous(p, "given Commit on an asset canister")
         if target.get("manifest") is not None:
             validate_manifest(target["manifest"])
     from pipeline import validate_payload_approval_policy
