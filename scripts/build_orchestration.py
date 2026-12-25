@@ -8,10 +8,10 @@ and seed/templates/hello-world-motoko@<its `let version`>.wasm.gz.
     python3 scripts/build_orchestration.py --version baton|multisig|hello-world-motoko   # the version the source names
     python3 scripts/build_orchestration.py --out /dev/shm/x   # a test build: anywhere but seed/templates
 
-The Baton: ic-basilisk 0.15.1 (this Python's, checked) on that release's CPython template, pinned by sha256 in
-scripts/basilisk_template.py, with PYTHONHASHSEED=0. To move it to another ic-basilisk (0.15.2 for the final build),
-change two values there, BATON_BASILISK_VERSION and BATON_TEMPLATE_SHA256 (that release's template digest), and
-nothing else; the venv that runs this script then needs that ic-basilisk. The committee and the hello-world: moc 1.9.0
+The Baton: ic-basilisk 0.15.2 (this Python's, checked) on that release's CPython template, pinned by sha256 in
+scripts/basilisk_template.py, with PYTHONHASHSEED=0. To move it to another ic-basilisk, change two values there,
+BATON_BASILISK_VERSION and BATON_TEMPLATE_SHA256 (that release's template digest), and nothing else; the venv that
+runs this script then needs that ic-basilisk. The committee and the hello-world: moc 1.9.0
 and the Motoko core package 2.5.0 (their mops.toml), each checked against the sha256 pinned here. Each is built in a fresh folder outside the checkout, and the
 candid:service metadata is written here, not by another tool. The same commit gives the same bytes: an artifact's
 module sha256 is what the build prints and what --check compares.

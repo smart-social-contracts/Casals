@@ -9,7 +9,12 @@ on PocketIC, with actions it filed before, and check that they read back the sam
    status, payload, canisters, proposer and time (get_action), and the listing names both, newest first.
 3. Use it: the open action is rejected, and a new one is filed.
 4. Upgrade it again and, as the very first call after that, file an action without an action_id: the Baton makes the
-   id with no randomness, which a canister does not have in its first messages after an upgrade.
+   id with no randomness, which a canister does not have in its first messages after an upgrade (basilisk 0.15.2
+   raises until its generator is seeded). Approved, the action's first rounds run too.
+5. The same right after an install of this branch's build on a canister of its own: its first call takes a canister
+   to manage, its second files an action without an action_id, and the action's first rounds run once approved.
+   (On PocketIC the generator is seeded before an install call returns, so only step 4 meets the window: there a
+   Baton that made ids with uuid4 is refused, and this one is not.)
 
 Plain test principals only. Exits 1 and names each failed check when anything differs.
 """
@@ -64,6 +69,21 @@ def upgrade_of(target, path):
         "canister_id": target, "registry_namespace": "wasm", "registry_path": path, "wasm_hash": "ab" * 32}]}}
 
 
+def first_rounds(baton, filed, when):
+    """Approve ``filed`` (as a commander of weight 1) and let its first rounds run: none needs random bytes."""
+    aid = str(filed.get("action_id"))
+    check(f"the action filed {when} has an id", bool(filed.get("action_id")), True)
+    check(f"the top commander votes {when}", baton.text("add_commander", json.dumps({
+        "principal": CONTROLLER, "capabilities": ["propose:managed_upgrade", "submit_approval:managed_upgrade"]})).get("ok"), True)
+    check(f"the action filed {when} is approved", baton.text("submit_approval", aid).get("ok"), True)
+    for _ in range(5):
+        baton.wait()
+    action = baton.text("get_action", aid, query=True)
+    check(f"its first rounds {when} ran, and none asked for random bytes",
+          (action.get("status") not in ("PENDING", "APPROVED", None), "random" in json.dumps(action).lower()),
+          (True, False))
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--old", required=True)
@@ -104,6 +124,16 @@ def main():
         check("upgrade again", baton.install(a.new, "upgrade"), "")
         fresh = baton.text("propose_managed_upgrade", json.dumps(upgrade_of(target, "app@5")))
         check("the first call after an upgrade files an action with no action_id given", fresh.get("ok") or fresh.get("error"), True)
+        first_rounds(baton, fresh, "after the upgrade")
+
+        new = Conductor()
+        check("install this branch's build", new.install(a.new, "install", arg), "")
+        managed = new._new().to_str()
+        check("the first call after the install takes a canister to manage",
+              new.text("add_managed_canister", managed).get("ok"), True)
+        filed = new.text("propose_managed_upgrade", json.dumps(upgrade_of(managed, "app@6")))
+        check("the second files an action with no action_id given", filed.get("ok") or filed.get("error"), True)
+        first_rounds(new, filed, "after the install")
     finally:
         if old != a.old:
             os.unlink(old)

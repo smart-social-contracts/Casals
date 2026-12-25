@@ -11,7 +11,7 @@ its own download without saying so, so a build checks that the file is there fir
 
 prints the path of the checked copy, fetching it into the cache first when it is not there. A copy that does not
 match, fetched or cached, is refused. The Baton is built on another ic-basilisk than the conductor: since 2.2.0 it
-reads its action index with StableBTreeMap.range, which ic-basilisk 0.15.1 brought.
+reads its action index with StableBTreeMap.range, which ic-basilisk 0.15.1 brought; it is on 0.15.2.
 """
 
 from __future__ import annotations
@@ -31,10 +31,11 @@ TEMPLATE_URL = (f"https://github.com/smart-social-contracts/basilisk/releases/do
 # sha256 of that release's template, 5,029,124 bytes; GitHub reports the same digest for the asset. Change it only
 # together with BASILISK_VERSION, from the new release's checksums.
 TEMPLATE_SHA256 = "97f085cc38dc1ba2d848b65663929802f589ed50ee1e18bc476b7523e7a71e9b"
-# The Baton's: ic-basilisk 0.15.1 and its template, 5,749,834 bytes (the digest migration-0-6.yml checks the 0.6
-# build's template against). scripts/build_orchestration.py refuses any other ic-basilisk.
-BATON_BASILISK_VERSION = "0.15.1"
-BATON_TEMPLATE_SHA256 = "031d7a16cbbc290cd0958769ef5e6651d31511ebd4b6042dff24e8f95479a275"
+# The Baton's: ic-basilisk 0.15.2 and its plain template (basilisk 08ec39bf), 5,789,450 bytes. Change both only
+# together, from the release's checksums; scripts/build_orchestration.py refuses any other ic-basilisk. (The 0.6 build
+# that migration-0-6.yml rebuilds stays on its own, 0.15.1's.)
+BATON_BASILISK_VERSION = "0.15.2"
+BATON_TEMPLATE_SHA256 = "9746f8c8e86919d42fe1e24246ab465cc8a0fea6823e9d8068632385b967480e"
 
 
 def pin(which: str = "conductor") -> tuple[str, str]:

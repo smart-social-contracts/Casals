@@ -30,10 +30,11 @@ def test_the_committees_tools_are_those_its_mops_toml_names():
     assert f'moc = "{build.MOC_VERSION}"' in toml and f'core = "{build.CORE_VERSION}"' in toml
 
 
-def test_the_batons_template_is_the_one_the_0_6_build_is_checked_against():
-    version, sha = build.template_pins().pin("baton")
+def test_the_baton_is_on_basilisk_0_15_2_and_the_0_6_build_on_its_own_0_15_1():
+    assert build.template_pins().pin("baton") == (
+        "0.15.2", "9746f8c8e86919d42fe1e24246ab465cc8a0fea6823e9d8068632385b967480e")
     migration = (ROOT / ".github/workflows/migration-0-6.yml").read_text()
-    assert version == "0.15.1" and f"{sha}  /tmp/cpython-template-0.15.1.wasm" in migration
+    assert "031d7a16cbbc290cd0958769ef5e6651d31511ebd4b6042dff24e8f95479a275  /tmp/cpython-template-0.15.1.wasm" in migration
 
 
 def test_candid_metadata_is_written_once_and_last():
@@ -79,7 +80,7 @@ def test_check_compares_the_committed_artifact_with_what_the_source_builds(fake,
 
 def test_the_baton_is_built_on_its_pinned_basilisk_only(monkeypatch, tmp_path):
     monkeypatch.setattr(build.importlib.metadata, "version", lambda name: "0.14.2")
-    with pytest.raises(SystemExit, match="built on ic-basilisk 0.15.1.*has ic-basilisk 0.14.2"):
+    with pytest.raises(SystemExit, match="built on ic-basilisk 0.15.2.*has ic-basilisk 0.14.2"):
         build.build_baton(tmp_path)
 
 
