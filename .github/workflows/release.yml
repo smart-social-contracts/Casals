@@ -76,10 +76,23 @@ jobs:
           # The page stand frontends serve during a stand release (`casals upgrade --release`).
           cp seed/templates/casals-maintenance@1.0.0.wasm.gz ./casals-maintenance@1.0.0.wasm.gz
           cp seed/templates/orchestration-multisig@1.8.0.wasm.gz ./orchestration-multisig@1.8.0.wasm.gz
+          # This source's Baton and committee, beside the older ones consumer sheets still name. The orchestration
+          # job checks that they are what this source builds.
+          cp seed/templates/orchestration-baton@2.5.0.wasm.gz ./orchestration-baton@2.5.0.wasm.gz
+          cp seed/templates/orchestration-multisig@1.9.0.wasm.gz ./orchestration-multisig@1.9.0.wasm.gz
           # The store canister, and the asset-canister module stand frontends install
           # as certified-assets@1.0.0 (same bytes as hello-world-frontend.wasm.gz).
           cp seed/templates/certified-assets@0.3.0.wasm.gz ./certified-assets@0.3.0.wasm.gz
           cp seed/templates/hello-world-frontend.wasm.gz ./certified-assets@1.0.0.wasm.gz
+
+      # A Baton or a committee is named by the version its source names (BATON_VERSION, CODE_VERSION): the conductor
+      # files a Baton under orchestration-baton@<the version it reports>.
+      - name: The Baton and the committee shipped are the ones the source names
+        run: |
+          for f in "orchestration-baton@$(python3 scripts/build_orchestration.py --version baton).wasm.gz" \
+                   "orchestration-multisig@$(python3 scripts/build_orchestration.py --version multisig).wasm.gz"; do
+            [ -f "$f" ] || { echo "::error::the source at this tag is $f, and this release stages no such file"; exit 1; }
+          done
 
       - name: Set up Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -110,8 +123,9 @@ jobs:
                    "casals-frontend-$GITHUB_REF_NAME.tar.gz" "casals-frontend-$GITHUB_REF_NAME.manifest.json" \
                    certified-assets@0.3.0.wasm.gz \
                    certified-assets@1.0.0.wasm.gz \
-                   orchestration-baton@1.6.1.wasm.gz orchestration-baton@2.2.0.wasm.gz \
-                   casals-maintenance@1.0.0.wasm.gz orchestration-multisig@1.8.0.wasm.gz; do
+                   orchestration-baton@1.6.1.wasm.gz orchestration-baton@2.2.0.wasm.gz orchestration-baton@2.5.0.wasm.gz \
+                   casals-maintenance@1.0.0.wasm.gz orchestration-multisig@1.8.0.wasm.gz \
+                   orchestration-multisig@1.9.0.wasm.gz; do
             sha256sum "$f" >> checksums.txt
           done
           python3 - << 'PY' >> checksums.txt
@@ -124,8 +138,10 @@ jobs:
               "certified-assets@1.0.0.wasm.gz",
               "orchestration-baton@1.6.1.wasm.gz",
               "orchestration-baton@2.2.0.wasm.gz",
+              "orchestration-baton@2.5.0.wasm.gz",
               "casals-maintenance@1.0.0.wasm.gz",
               "orchestration-multisig@1.8.0.wasm.gz",
+              "orchestration-multisig@1.9.0.wasm.gz",
           ):
               data = gzip.decompress(pathlib.Path(name).read_bytes())
               print(f"{hashlib.sha256(data).hexdigest()}  {name} (module)")
@@ -148,12 +164,52 @@ jobs:
             certified-assets@1.0.0.wasm.gz
             orchestration-baton@1.6.1.wasm.gz
             orchestration-baton@2.2.0.wasm.gz
+            orchestration-baton@2.5.0.wasm.gz
             casals-maintenance@1.0.0.wasm.gz
             orchestration-multisig@1.8.0.wasm.gz
+            orchestration-multisig@1.9.0.wasm.gz
             checksums.txt
 
+  # The Baton and the committee this release ships are what the source at this tag builds, on the pinned tools of
+  # scripts/build_orchestration.py: it builds both from scratch and compares them with the committed artifacts named
+  # by the sources' versions, and fails when one differs or is missing.
+  orchestration:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.10"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22"
+
+      - name: Pinned tools
+        run: |
+          python3 -m venv .venv-baton
+          .venv-baton/bin/pip install -q pip==26.1.1
+          .venv-baton/bin/pip install -q ic-basilisk==0.15.1 ic-basilisk-toolkit==0.5.3 \
+            ic-python-db==0.12.0 ic-python-logging==0.3.4
+          npm install -g ic-mops@3.4.2
+          export PATH="$(npm config get prefix)/bin:$PATH"
+          cd packages/orchestration/multisig
+          mops install
+          echo "MOC=$(mops toolchain bin moc)" >> "$GITHUB_ENV"
+          echo "MOTOKO_CORE=$PWD/.mops/core@2.5.0/src" >> "$GITHUB_ENV"
+
+      - name: The committed Baton and committee are what this source builds
+        run: .venv-baton/bin/python scripts/build_orchestration.py --check
+
   release:
-    needs: build
+    needs: [build, orchestration]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -182,6 +238,8 @@ jobs:
             certified-assets@1.0.0.wasm.gz
             orchestration-baton@1.6.1.wasm.gz
             orchestration-baton@2.2.0.wasm.gz
+            orchestration-baton@2.5.0.wasm.gz
             casals-maintenance@1.0.0.wasm.gz
             orchestration-multisig@1.8.0.wasm.gz
+            orchestration-multisig@1.9.0.wasm.gz
             checksums.txt

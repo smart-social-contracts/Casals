@@ -31,7 +31,8 @@ def test_the_job_that_may_write_builds_nothing_and_publishes_what_the_build_made
                 assert not any("run" in s for s in job["steps"]), f"{name} {job_name} runs commands with a write token"
                 assert all(re.search(r"@[0-9a-f]{40}$", s["uses"]) for s in job["steps"]), job_name
     jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
-    assert jobs["build"]["permissions"] == {"contents": "read"} and jobs["release"]["needs"] == "build"
+    assert jobs["build"]["permissions"] == {"contents": "read"} == jobs["orchestration"]["permissions"]
+    assert set(jobs["release"]["needs"]) == {"build", "orchestration"}  # it also waits for the orchestration check
     made = jobs["build"]["steps"][-1]["with"]["path"].split()
     assert sorted(made) == sorted(release_steps()["Create GitHub Release"]["with"]["files"].split())
 

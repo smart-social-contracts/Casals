@@ -87,3 +87,22 @@ def test_the_committee_is_built_with_its_pinned_moc_only(monkeypatch, tmp_path):
     monkeypatch.setenv("MOC", str(other))
     with pytest.raises(SystemExit, match="moc 1.9.0 .* is another binary"):
         build.moc_and_core()
+
+
+def test_a_release_ships_the_baton_and_committee_of_its_source_checked_against_it():
+    import yaml
+
+    text = (ROOT / ".github/workflows/release.yml").read_text()
+    names = [f"orchestration-baton@{build.baton_version()}.wasm.gz",
+             f"orchestration-multisig@{build.multisig_version()}.wasm.gz"]
+    for name in names:
+        assert f"cp seed/templates/{name} ./{name}" in text, name  # staged
+        assert text.count(name) >= 5, name  # and in the checksums, the module list, the upload and the release
+    doc = yaml.safe_load(text)
+    assert set(doc["jobs"]["release"]["needs"]) == {"build", "orchestration"}
+    runs = "".join(s.get("run") or "" for s in doc["jobs"]["orchestration"]["steps"])
+    assert "scripts/build_orchestration.py --check" in runs
+    assert re.findall(r"ic-basilisk==([\d.]+)", runs) == [build.template_pins().pin("baton")[0]]
+    assert "ic-mops@" in runs and "mops toolchain bin moc" in runs
+    build_runs = "".join(s.get("run") or "" for s in doc["jobs"]["build"]["steps"])
+    assert "scripts/build_orchestration.py --version baton" in build_runs
