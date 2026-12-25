@@ -3,10 +3,12 @@ import json
 import chain
 import rounds
 from auth import authorize
-from model import Event
+from model import Canister, Event, first
 
 OPS = {}
-SECRET = {"code"}
+# Kept out of the audit: an access code, and a member's notification address (me_set), which only the readers of
+# contacts see (orchestra_get).
+SECRET = {"code", "email"}
 # Basilisk stubs the `types` module.
 GENERATOR = type((lambda: (yield))())
 
@@ -45,7 +47,10 @@ def audit(name, principal, args, out):
     payload = {k: v for k, v in args.items() if k not in SECRET}
     if len(json.dumps(payload)) > 2000:
         payload = {"keys": sorted(payload)}
-    Event(type=name, caller=principal, canister_id=out.get("canister_id", ""), payload=payload, ts=chain.now())
+    cid = out.get("canister_id", "")
+    row = first(Canister, "canister_id", cid) if cid else None
+    Event(type=name, caller=principal, canister_id=cid, stand=row.stand.name if row and row.stand else "",
+          payload=payload, ts=chain.now())
 
 
 def run(gen):

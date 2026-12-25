@@ -4,7 +4,7 @@ import progress
 from auth import Unauthorized, grants, holds, is_monitor, reader_scopes, readable
 from canisters import share_viewers
 from model import Canister, Event, Section, Stand, first, orchestra, page_of, reindex_batch, reindex_pending
-from op import op
+from op import SECRET, op
 from rounds import step
 from snapshots import check_keep
 
@@ -91,18 +91,33 @@ def orchestra_events(principal, args):
     evs = Event.load_some(max(1, total - take + 1), take) if total else []
     seen = {}
 
-    def mine(cid):
+    def mine(e):
+        """An event is read where its canister's stand was when it was written. One written before stands were kept
+        goes by the canister's stand now, unless its row is one somebody registered since, unvouched."""
         if scopes is None:
             return True
+        if e.stand:
+            return readable(scopes, f"stand:{e.stand}")
+        cid = e.canister_id
         if cid not in seen:
             c = first(Canister, "canister_id", cid) if cid else None
-            seen[cid] = bool(c) and readable(scopes, f"stand:{c.stand.name}")
+            seen[cid] = bool(c) and (not c.adopted or c.vouched) and readable(scopes, f"stand:{c.stand.name}")
         return seen[cid]
 
-    keep = [e for e in evs if mine(e.canister_id)
+    def payload(e):
+        """What the audit keeps of an op's arguments, but for what no reader sees: a notification address (kept by
+        conductors before this one), and the checksum of an access-code slot for whoever may not assign grants there."""
+        out = {k: v for k, v in (e.payload or {}).items() if k not in SECRET}
+        slot = out.get("principal")
+        if isinstance(slot, str) and slot.startswith("sha256:") and \
+                not holds(principal, "grant.assign", str(out.get("scope") or "orchestra")):
+            out["principal"] = "sha256:hidden"
+        return out
+
+    keep = [e for e in evs if mine(e)
             and args.get("type", e.type) == e.type and args.get("canister_id", e.canister_id) == e.canister_id]
     return {"events": [{"idx": e._id, "type": e.type, "caller": e.caller, "canister_id": e.canister_id,
-                        "payload": e.payload, "ts": e.ts} for e in reversed(keep)]}
+                        "payload": payload(e), "ts": e.ts} for e in reversed(keep)]}
 
 
 def insider(principal):

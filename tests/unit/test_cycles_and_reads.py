@@ -136,6 +136,40 @@ def test_events_are_filtered_and_scoped():
     assert len(call("orchestra_events", take=1)["events"]) == 1
 
 
+def test_an_event_is_read_where_its_canister_was_when_it_was_written():
+    funded()
+    cid = Canister["api"].canister_id
+    grant("ann", "stand:d1", "canister.lifecycle")
+    call("canister_stop", "ann", canister="api")
+    stop = Event[str(Event.max_id())]
+    assert stop.stand == "d1"
+    old = Event(type="canister_create", canister_id=cid, payload={"install_arg": "secret of d1"})  # from before stands
+    assert call("canister_delete", canister="api")["ok"]
+    grant("eve", "stand:d2", "canister.create")
+    assert call("canister_register", "eve", stand="d2", name="probe", canister_id=cid)["ok"]
+    seen = lambda who: {e["idx"] for e in call("orchestra_events", who, canister_id=cid)["events"]}  # noqa: E731
+    assert stop._id not in seen("eve") and old._id not in seen("eve")  # only its own register on d2
+    assert call("canister_register", stand="d2", name="probe", canister_id=cid)["vouched"]  # a controller vouches
+    assert old._id in seen("eve") and stop._id not in seen("eve")  # the older event follows the vouched row
+    assert stop._id in seen("ann")
+
+
+def test_the_audit_keeps_no_notification_address_and_hides_a_slot_from_who_may_not_assign():
+    funded()
+    grant("ann", "stand:d1", "canister.lifecycle")
+    grant("rob", "orchestra", "canister.lifecycle")  # a whole-orchestra reader
+    assert call("me_set", "ann", email="ann@example.org")["ok"]
+    assert Event[str(Event.max_id())].payload == {}
+    Event(type="me_set", caller="bob", payload={"email": "bob@example.org"})  # kept by an earlier conductor
+    slot = "sha256:" + "ab" * 32
+    assert call("grant_set", scope="stand:d1", principal=slot, permissions=["canister.deploy"])["ok"]
+    events = call("orchestra_events", "rob")["events"]
+    assert not any("email" in e["payload"] for e in events)
+    assert [e["payload"]["principal"] for e in events if e["type"] == "grant_set"] == ["sha256:hidden"]
+    grant("ops", "orchestra", "grant.assign")
+    assert [e["payload"]["principal"] for e in call("orchestra_events", "ops")["events"] if e["type"] == "grant_set"] == [slot]
+
+
 def test_resolve_public_or_insider():
     cid = funded()
     assert "no resolvable" in call("orchestra_resolve", ANONYMOUS, name="api")["error"]
