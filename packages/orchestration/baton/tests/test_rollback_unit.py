@@ -338,3 +338,19 @@ def test_a_short_label_is_kept_as_it_is(monkeypatch):
     main._remember_snapshots({"action_id": "7", "action_type": "stand_release", "release_label": "realm@0.7.0",
                               "payload": {}}, {A: "00ff"})
     assert main.json.loads(origins.d["00ff"])["label"] == "before realm@0.7.0"
+
+
+@pytest.mark.parametrize("method", ["add_commander", "add_commander_via_policy"])
+def test_a_caller_the_method_does_not_answer_is_refused_before_its_argument_is_read(monkeypatch, method):
+    config = Map()
+    config.insert("top_commander", "top")
+    config.insert("commander_policy", main.json.dumps(
+        {"delegates": [{"principal": "delegate", "may_grant_capabilities": ["propose:managed_upgrade"]}]}))
+    monkeypatch.setattr(main, "_config", config)
+    monkeypatch.setattr(main, "_caller", lambda: "stranger")
+    parsed = []
+    real = main.json.loads
+    monkeypatch.setattr(main.json, "loads", lambda text, *a, **k: parsed.append(len(text)) or real(text, *a, **k))
+    reply = getattr(main, method)("[" * 200_000)
+    assert parsed == [] or all(n < 200_000 for n in parsed), "the argument was read before the caller was checked"
+    assert ("top commander only" if method == "add_commander" else "not in commander policy") in reply

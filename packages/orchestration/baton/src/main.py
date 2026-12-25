@@ -18,6 +18,7 @@ from basilisk import (
     StableBTreeMap,
     ic,
     init,
+    inspect_message,
     post_upgrade,
     query,
     text,
@@ -28,9 +29,11 @@ from ic_python_logging import get_logger
 
 from action_index import LIST_LATEST, PAGE_MAX, newest, open_ids, track
 from auth import (
+    INGRESS_ARG_MAX,
     AuthError,
     config_readers,
     get_top_commander,
+    ingress_refusal,
     has_capability,
     parse_readers,
     require_capability,
@@ -105,6 +108,7 @@ from models import (
 )
 from policy import (
     apply_add_commander,
+    find_delegate,
     parse_policy,
     policy_allows_add,
     validate_policy,
@@ -275,6 +279,15 @@ def _new_action_id(params: dict) -> str:
 
 def _public_read() -> bool:
     return _config.get("public_read") == "1"
+
+
+@inspect_message
+def inspect_message_() -> void:
+    """Take an ingress call only from someone the Baton's methods answer, with an argument they take
+    (auth.ingress_refusal); every method checks its caller again."""
+    if not ingress_refusal(_caller(), ic.method_name(), ic.arg_data_raw_size(), _config, _commanders,
+                           ic.is_controller(ic.caller()), _public_read()):
+        ic.accept_message()
 
 
 def _reader_refusal() -> text | None:
@@ -845,11 +858,15 @@ def get_commander_policy() -> text:
 def add_commander_via_policy(args: text) -> text:
     """Delegate onboarding under standing policy. JSON: {principal, capabilities}."""
     try:
-        params = json.loads(args)
         caller = _caller()
         policy = parse_policy(_config.get("commander_policy"))
         if policy is None:
             return _err("no commander policy configured")
+        if find_delegate(caller, policy) is None:  # before the argument is read
+            return _err("caller not in commander policy delegates")
+        if len(args) > INGRESS_ARG_MAX:
+            return _err(f"add_commander_via_policy takes at most {INGRESS_ARG_MAX} characters")
+        params = json.loads(args)
         principal = params["principal"].strip()
         caps = params.get("capabilities") or []
         policy_allows_add(caller, principal, caps, policy)
@@ -894,9 +911,11 @@ def add_commander(args: text) -> text:
     the policy threshold: an orchestra multisig with weight 2 passes a 2-of
     policy alone, while two weight-1 commanders must agree."""
     try:
-        params = json.loads(args)
         caller = _caller()
-        require_top_commander(caller, _config)
+        require_top_commander(caller, _config)  # before the argument is read
+        if len(args) > INGRESS_ARG_MAX:
+            return _err(f"add_commander takes at most {INGRESS_ARG_MAX} characters")
+        params = json.loads(args)
         principal = params["principal"].strip()
         caps = params.get("capabilities") or []
         for c in caps:

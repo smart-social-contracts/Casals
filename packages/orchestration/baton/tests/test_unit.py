@@ -12,7 +12,8 @@ import pytest
 SRC = os.path.join(os.path.dirname(__file__), "..", "src")
 sys.path.insert(0, SRC)
 
-from auth import AuthError, has_capability, is_top_commander, require_capability, require_top_commander
+from auth import (AuthError, has_capability, ingress_refusal, is_top_commander, require_capability,  # noqa: E402
+                  require_top_commander)
 from config import DEFAULT_ACCELERANT_DAYS, DEFAULT_ACTION_EXPIRY_DAYS, DEFAULT_BAKE_WINDOW_SECONDS
 from models import (
     CAP_PROPOSE,
@@ -435,3 +436,45 @@ class TestConfigDefaults:
 
     def test_accelerant_days_default(self):
         assert DEFAULT_ACCELERANT_DAYS == 7
+
+
+
+class Store(dict):
+    def get(self, key, default=None):
+        return dict.get(self, key, default)
+
+    def contains_key(self, key):
+        return key in self
+
+
+def _baton_state():
+    config = Store(top_commander="top", readers=json.dumps(["reader"]), commander_policy=json.dumps(
+        {"delegates": [{"principal": "delegate", "may_grant_capabilities": ["propose:managed_upgrade"]}]}))
+    return config, Store(commander="{}")
+
+
+class TestIngressInspection:
+    @pytest.mark.parametrize("caller", ["top", "commander", "reader", "delegate"])
+    def test_those_the_batons_methods_answer_are_taken(self, caller):
+        config, commanders = _baton_state()
+        assert ingress_refusal(caller, "submit_approval", 100, config, commanders) == ""
+
+    def test_a_controller_is_taken(self):
+        config, commanders = _baton_state()
+        assert ingress_refusal("operator", "list_snapshots", 100, config, commanders, is_controller=True) == ""
+
+    @pytest.mark.parametrize("caller", ["2vxsx-fae", "stranger"])
+    def test_anyone_else_is_refused_before_the_call_runs(self, caller):
+        config, commanders = _baton_state()
+        assert "commanders, readers" in ingress_refusal(caller, "add_commander", 100, config, commanders)
+
+    def test_an_oversized_argument_is_refused_even_from_the_top_commander(self):
+        config, commanders = _baton_state()
+        assert "at most 64000 bytes" in ingress_refusal("top", "add_commander", 2_000_000, config, commanders)
+        assert "at most 520000 bytes" in ingress_refusal("commander", "propose_release", 600_000, config, commanders)
+        assert ingress_refusal("commander", "propose_release", 400_000, config, commanders) == ""
+
+    def test_with_public_read_anyone_may_read_and_no_one_else_may_write(self):
+        config, commanders = _baton_state()
+        assert ingress_refusal("stranger", "list_snapshots", 100, config, commanders, public_read=True) == ""
+        assert ingress_refusal("stranger", "add_commander", 100, config, commanders, public_read=True)

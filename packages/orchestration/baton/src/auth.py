@@ -76,6 +76,40 @@ def config_readers(config_store) -> list[str]:
         return []
 
 
+# The largest argument the Baton takes in an ingress call: a proposal's payload, which an action keeps up to 500 KB of,
+# and anything else.
+PROPOSAL_ARG_MAX = 520_000
+INGRESS_ARG_MAX = 64_000
+# Updates that only read, which anyone may call while public_read is on.
+PUBLIC_READ_UPDATES = ("list_snapshots",)
+
+
+def ingress_refusal(caller: str, method: str, size: int, config_store, commanders_store, is_controller: bool = False,
+                    public_read: bool = False) -> str:
+    """Why the Baton refuses an ingress call before it runs it (inspect_message), "" to take it. It takes calls only
+    from those its methods answer: its top commander, its commanders, its readers, its commander-policy delegates and
+    its controllers, and anyone for a read while public_read is on; and an argument no larger than its method takes.
+    Each method still checks its caller itself: calls from other canisters are not inspected."""
+    most = PROPOSAL_ARG_MAX if method.startswith("propose_") else INGRESS_ARG_MAX
+    if size > most:
+        return f"{method} takes an argument of at most {most} bytes"
+    if public_read and method in PUBLIC_READ_UPDATES:
+        return ""
+    if is_controller or is_top_commander(caller, config_store) or commanders_store.contains_key(caller):
+        return ""
+    if caller in config_readers(config_store):
+        return ""
+    from policy import find_delegate, parse_policy  # it imports this module
+
+    try:
+        policy = parse_policy(config_store.get("commander_policy"))
+    except AuthError:
+        policy = None
+    if policy and find_delegate(caller, policy) is not None:
+        return ""
+    return "the Baton takes calls from its commanders, readers, commander-policy delegates and controllers only"
+
+
 def require_top_commander(caller: str, config_store) -> None:
     if not is_top_commander(caller, config_store):
         raise AuthError("top commander only")
