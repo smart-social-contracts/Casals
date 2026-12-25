@@ -35,6 +35,11 @@ jobs:
   pypi:
     needs: pypi-build
     runs-on: ubuntu-latest
+    # The upload waits for the approval the `pypi` environment asks for, and runs
+    # only for the release tags it allows (Settings, Environments, pypi).
+    environment:
+      name: pypi
+      url: https://pypi.org/p/ic-casals
     permissions:
       contents: read
       id-token: write
