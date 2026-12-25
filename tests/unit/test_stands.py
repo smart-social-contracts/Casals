@@ -329,8 +329,8 @@ def test_a_build_stops_on_an_install_argument_naming_a_canister_no_controller_vo
     assert call("stand_create", section="Realms", name="r1")["ok"]
     run_timers()
     error = Stand["r1"].build_error
-    assert "r1-backend: its install argument names $canister:inst is registered but no controller has vouched for it: " \
-           "casals register d2 inst inst-id backend" in error, error
+    assert "r1-backend: its install argument names $canister:inst, which is registered but no controller has vouched " \
+           "for it: casals register d2 inst inst-id backend" in error, error
     created = Canister["r1-backend"].canister_id
     assert state["canisters"][created]["arg"] is None  # nothing was installed with the text
     assert call("canister_register", stand="d2", name="inst", canister_id="inst-id")["vouched"]
@@ -344,7 +344,7 @@ def test_a_build_names_a_token_that_names_nothing_and_keeps_other_dollar_text():
     assert call("section_create", name="Realms", template=installer_template('("$canister:nowhere")'))["ok"]
     assert call("stand_create", section="Realms", name="r1")["ok"]
     run_timers()
-    assert "its install argument names $canister:nowhere names no canister of the orchestra" in Stand["r1"].build_error
+    assert "its install argument names $canister:nowhere, which no canister of the orchestra has" in Stand["r1"].build_error
     assert call("section_create", name="Plain", template=installer_template('(record { price = "$5"; who = "$self" })'))["ok"]
     orchestra().vars = {"$self": "conductor"}
     assert call("stand_create", section="Plain", name="p1")["ok"]

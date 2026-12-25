@@ -646,14 +646,25 @@ def why_unresolved(token, stand):
         if row is not None and (row.stand is None or row.stand.name != stand.name):
             row = None
     if row is None:
-        return f"{token} names no canister of the orchestra" if token.startswith("$canister:") else \
-            f"{token} names no member of stand '{stand.name if stand else ''}'"
+        return f"{token}, which no canister of the orchestra has" if token.startswith("$canister:") else \
+            f"{token}, which no member of stand '{stand.name if stand else ''}' has"
     if not row.canister_id:
-        return f"{token} has no canister yet (a member is installed only after those its install argument names)"
+        return f"{token}, which has no canister yet (a member is installed only after those its install argument names)"
     if row.adopted and not row.vouched:
-        return (f"{token} is registered but no controller has vouched for it: casals register "
+        return (f"{token}, which is registered but no controller has vouched for it: casals register "
                 f"{row.stand.name if row.stand else '<stand>'} {row.name} {row.canister_id} {row.kind}")
-    return f"{token} is not resolved"
+    return f"{token}, which is not resolved"
+
+
+def install_text(c):
+    """``c``'s install argument as it goes onto the chain, in an install or in a release's upgrade: resolved, else the
+    empty one of its kind. A ``$canister:`` or ``$stand.`` token that names no canister id stops it, with a sentence
+    that says which and why: installed as it was, the text would be the canister's init argument."""
+    arg = resolve(c.install_arg, c.stand, c.canister_id) or ("(null)" if c.kind == "frontend" else "()")
+    left = unresolved(arg)
+    if left:
+        raise ValueError(f"{c.name}: its install argument names {why_unresolved(left[0], c.stand)}")
+    return arg
 
 
 def conductors():

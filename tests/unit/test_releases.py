@@ -230,3 +230,27 @@ def test_a_smoke_test_calls_only_what_its_caller_may_call_and_never_a_double_und
     assert call("baton_propose_release", "ann", **smoke("status"))["ok"]
     assert call("baton_propose_release", **smoke("set_owner", '("ops")'))["ok"]  # a controller of the conductor may
     assert [p["members"][0]["checks"]["smoke_test"]["method"] for p in seen] == ["status", "set_owner"]
+
+
+def installer_registered_by_a_tenant():
+    seen = stand()
+    grant("ann", "stand:d2", "canister.create")
+    assert call("canister_register", "ann", stand="d2", name="inst", canister_id="inst-id")["ok"]  # not vouched
+    Canister["d1-backend"].install_arg = '("$canister:inst")'
+    return seen
+
+
+def test_a_release_is_refused_while_an_install_argument_names_a_canister_no_controller_vouched_for():
+    seen = installer_registered_by_a_tenant()
+    out = call("baton_propose_release", **RELEASE)
+    assert "d1-backend: its install argument names $canister:inst, which is registered but no controller has vouched " \
+           "for it: casals register d2 inst inst-id backend" in out["error"], out
+    assert seen == [] and not any(c[0] == "call_text" and c[2] in ("propose_release", "submit_approval")
+                                  for c in state["calls"])  # nothing went to the Baton
+
+
+def test_once_a_controller_registers_it_a_release_carries_the_resolved_id():
+    seen = installer_registered_by_a_tenant()
+    assert call("canister_register", stand="d2", name="inst", canister_id="inst-id")["vouched"]
+    assert call("baton_propose_release", **RELEASE)["ok"]
+    assert seen[0]["members"][0]["wasm"]["arg_hex"] == b'("inst-id")'.hex()

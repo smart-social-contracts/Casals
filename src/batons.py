@@ -4,7 +4,7 @@ import chain
 from auth import Unauthorized, find, reader_scopes, readable
 from content import checked_hash, wanted
 from grants import held_calls
-from model import Canister, Stand, Wasm, clip, first, keep_row, loads, matching, orchestra, page_of, resolve, wire
+from model import Canister, Stand, Wasm, clip, first, install_text, keep_row, loads, matching, orchestra, page_of, wire
 from op import op
 
 BATON = "orchestration-baton@"
@@ -242,8 +242,7 @@ def baton_propose_release(principal, args):
     for c, w, ns, spec in plan:
         m = {"role": role_of(c), "canister_id": c.canister_id, "kind": c.kind, "expected_module_hash": c.wasm_hash}
         if w:
-            arg = resolve(c.install_arg, c.stand, c.canister_id) or ("(null)" if c.kind == "frontend" else "()")
-            m["wasm"] = {**wasm_ref(w), "arg_hex": chain.encode(arg).hex()}
+            m["wasm"] = {**wasm_ref(w), "arg_hex": chain.encode(install_text(c)).hex()}  # refused before the Baton hears
         if ns:
             m["bundle"] = yield from release_bundle(c, ns, spec)
         if spec.get("checks"):
