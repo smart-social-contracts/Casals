@@ -38,6 +38,14 @@ jobs:
             https://github.com/dfinity/pocketic/releases/download/11.0.0/pocket-ic-x86_64-linux.gz
           echo "c5ba1ae43fe59281bc68cde0d45442452ecb1d04aefdf3f320c94d6f08612db3  /tmp/pocket-ic.gz" | sha256sum -c -
           gunzip /tmp/pocket-ic.gz && chmod +x /tmp/pocket-ic
+          # ic-wasm 0.9.10 (as migration-0-6.yml): make build-backend embeds the Candid metadata with it
+          # (scripts/embed_candid_metadata.py), the v0.8.1-rc4 tag's and this branch's.
+          curl -sSfL -o /tmp/ic-wasm.tar.xz \
+            https://github.com/dfinity/ic-wasm/releases/download/0.9.10/ic-wasm-x86_64-unknown-linux-gnu.tar.xz
+          echo "54f7a100273b2cfbb993b4de1358523c453936d6f80b0cb340ec35e6fd0b5703  /tmp/ic-wasm.tar.xz" | sha256sum -c -
+          mkdir -p /tmp/ic-wasm && tar -xJf /tmp/ic-wasm.tar.xz -C /tmp/ic-wasm --strip-components=1
+          /tmp/ic-wasm/ic-wasm --version
+          echo /tmp/ic-wasm >> "$GITHUB_PATH"
 
       # The published releases' conductors, each the module its signed checksums.txt lists: v0.7.1 (production runs it)
       # and v0.7.2, the latest published.
@@ -64,7 +72,9 @@ jobs:
           sha256sum /tmp/rc4/casals-backend-v0.8.1-rc4.wasm
 
       - name: Build this branch
-        run: PATH="/tmp/venv-new/bin:$PATH" make build-backend
+        run: |
+          PATH="/tmp/venv-new/bin:$PATH" make build-backend
+          sha256sum .basilisk/casals_backend/casals_backend.wasm
 
       - name: Upgrade from each release, act, upgrade again
         env:
