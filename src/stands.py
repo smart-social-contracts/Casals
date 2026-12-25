@@ -49,10 +49,12 @@ def member_row(stand, raw):
     # The name as the template and the stand give it: `$tokens` in it are not resolved, so a build finds the row again.
     name = check_name(raw["name"], f"stand '{stand.name}': member name")
     spec = resolve({k: v for k, v in raw.items() if k not in ("controllers", "config", "name")}, stand)
+    # As its writer may set it: a template saved before the conductor checked its members' policies is checked here.
+    policy = check_policy(spec.get("policy") or {}, stand.section.template_by)
     c = Canister(name=name, wasm=spec["wasm"], kind=spec.get("kind", "backend"), public=spec.get("public", False),
                  install_arg=spec.get("install_arg"), content=spec.get("content", ""),
                  content_sha256=spec.get("content_sha256", ""), files=spec.get("files", {}),
-                 controllers=raw.get("controllers", []), config=raw.get("config", []), policy=spec.get("policy") or {},
+                 controllers=raw.get("controllers", []), config=raw.get("config", []), policy=policy,
                  config_by=stand.section.template_by)
     c.stand = stand
     return c
@@ -162,6 +164,9 @@ def edit(row, args, scope, principal):
     if "template" in args and isinstance(row, Section):
         check_principals(args["template"])
         check_commanders(args["template"], principal, f"{scope}:{row.name}")
+        for member in (args["template"] or {}).get("canisters") or []:
+            if isinstance(member, dict) and member.get("policy"):
+                check_policy(member["policy"], principal)  # each member's, as a canister's own (canister_set)
     if "policy" in args:
         check_policy(args["policy"], principal)
     if "name" in args:

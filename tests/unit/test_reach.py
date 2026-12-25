@@ -351,3 +351,23 @@ def test_a_controller_vouches_for_a_row_only_in_the_stand_and_under_the_name_it_
     assert not Canister["a-x"].vouched
     assert call("canister_register", stand="d1", name="a-x", canister_id="x-id")["vouched"]
     assert Canister["a-x"].vouched
+
+
+def test_a_template_members_creation_deposit_is_held_to_the_orchestras_unless_a_controller_wrote_it():
+    from canisters import CREATE_CYCLES
+
+    catalog()
+    huge = {"canisters": [{"name": "{stand}-api", "wasm": "app@1", "policy": {"create": 5 * 10 ** 12}}]}  # under the balance
+    grant("ed", "section:s1", "section.edit")
+    out = call("section_set", "ed", section="s1", template=huge)
+    assert "a policy's creation deposit is at most the orchestra's, 2 TC" in out["error"]
+    assert Section["s1"].template is None or Section["s1"].template != huge
+    assert call("section_set", "ed", section="s1", template={"canisters": [
+        {"name": "{stand}-api", "wasm": "app@1", "policy": {"create": CREATE_CYCLES}}]})["ok"]  # the orchestra's own
+    Section["s1"].template, Section["s1"].template_by = huge, "ed"  # stored before members' policies were checked
+    before = state["balance"]
+    call("stand_create", section="s1", name="t1")
+    run_timers()
+    assert "a policy's creation deposit is at most the orchestra's" in Stand["t1"].build_error
+    assert Canister["t1-api"] is None and state["balance"] == before and not state["canisters"]
+    assert call("section_set", section="s1", template=huge)["ok"]  # a controller of the conductor may
