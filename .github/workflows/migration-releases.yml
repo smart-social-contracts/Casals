@@ -1,5 +1,6 @@
 # A released 0.7.1 or 0.8 conductor upgraded to this branch keeps its rows and runs this branch's rules
-# (tests/migration/from_0_8.py); the released 0.8.1-rc4 page's calls answer on it as before, and again after the
+# (tests/migration/from_0_8.py), and keeps the ids of the Batons and the multisig its rows and records name
+# (tests/migration/kept_governors_0_8.py); the released 0.8.1-rc4 page's calls answer on it as before, and again after the
 # way back to 0.8.1-rc4 (tests/migration/page_0_8.py). Each release's conductor is checked against the module
 # hash its release lists.
 name: Upgrade from the releases
@@ -58,6 +59,13 @@ jobs:
           for old in /tmp/rc4/casals-backend-v0.8.1-rc4.wasm /tmp/v071/casals_backend.wasm; do
             python3 tests/migration/from_0_8.py --old "$old" --new .basilisk/casals_backend/casals_backend.wasm
           done
+
+      - name: The Batons and the multisig a 0.8.1-rc4 conductor knew stay known, whatever row names them
+        env:
+          POCKET_IC_BIN: /tmp/pocket-ic
+        run: >-
+          python3 tests/migration/kept_governors_0_8.py --old /tmp/rc4/casals-backend-v0.8.1-rc4.wasm
+          --new .basilisk/casals_backend/casals_backend.wasm
 
       - name: The released page's calls on this branch's backend
         env:
