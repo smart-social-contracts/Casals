@@ -209,6 +209,31 @@ def check_governance(c, stand, config):
                                "the conductor configures it")
 
 
+def governance(row):
+    """A Baton or a multisig: a canister that governs others, and acts on its own proposals and approvals."""
+    return row.wasm.startswith(GOVERNANCE) or bool(row.canister_id) and row.canister_id == resolve(orchestra().multisig_id)
+
+
+def check_acts(c, principal, what):
+    """The conductor does not ``what`` its own canister, nor, for anyone but a controller of the conductor, a Baton or a
+    multisig: anyone else reaches those through their proposals and approvals."""
+    if c.canister_id and c.canister_id == chain.self_id():
+        raise ValueError(f"'{c.name}' is the conductor's own canister: it does not {what} itself")
+    if governance(c) and not chain.is_controller(principal):
+        raise Unauthorized(f"'{c.name}' is a Baton or a multisig: only a controller of the conductor may {what} it here; "
+                           "anyone else goes through its proposals")
+
+
+def check_deployable(c, principal):
+    """Code goes onto a canister the conductor runs. Not onto the conductor itself, and onto a Baton, a multisig or an
+    adopted canister (whose code is its owner's) only for a controller of the conductor."""
+    if not c.canister_id:
+        raise ValueError(f"'{c.name}' cannot be deployed from here")
+    check_acts(c, principal, "install code on")
+    if governed(c) and not chain.is_controller(principal):
+        raise Unauthorized(f"'{c.name}' is an adopted canister: only a controller of the conductor installs code on it")
+
+
 def check_config(c, stand, config, controllers, by):
     """What ``by`` may have the conductor do with ``config`` and ``controllers`` on ``c``."""
     if not (by and chain.is_controller(by)):  # by is "" on a row kept from before config_by
@@ -315,6 +340,9 @@ def canister_set(principal, args):
     c = find(Canister, args["canister"])
     if args.get("policy") and c.canister_id == chain.self_id():
         raise ValueError("the conductor is the treasury: its floor is the orchestra's reserve, not a policy")
+    if "install_arg" in args and (governed(c) or governance(c)) and not chain.is_controller(principal):
+        raise Unauthorized(f"'{c.name}' is a Baton, a multisig or an adopted canister: only a controller of the "
+                           "conductor sets its install argument")
     if "stand" in args:
         if not holds(principal, "canister.config", f"stand:{find(Stand, args['stand']).name}"):
             raise Unauthorized("needs canister.config on the new stand")
@@ -340,9 +368,16 @@ def install_mode(w, args):
 @op("canister.deploy", at=("canister", "stand"))
 def canister_upgrade(principal, args):
     w = find(Wasm, args["wasm"])
-    targets = [find(Canister, args["canister"])] if "canister" in args else find(Stand, args["stand"]).canisters
+    if "canister" in args:
+        targets = [find(Canister, args["canister"])]
+    else:  # a whole stand: its members, not the Baton, the multisig or adopted canisters that govern or own themselves
+        targets = [c for c in find(Stand, args["stand"]).canisters
+                   if c.canister_id and c.canister_id != chain.self_id() and not governed(c) and not governance(c)]
+        if not targets:
+            raise ValueError(f"stand '{args['stand']}' has no canister the conductor upgrades")
     mode = install_mode(w, args)
     for c in targets:
+        check_deployable(c, principal)
         check_page(c)
         locks.check_free(c)
     for c in targets:
@@ -401,6 +436,7 @@ def canister_controllers(principal, args):
 @op("canister.lifecycle", at="canister")
 def canister_start(principal, args):
     c = find(Canister, args["canister"])
+    check_acts(c, principal, "start")
     yield from chain.lifecycle(c.canister_id, "start_canister")
     c.status = "ready"
     return {"canister_id": c.canister_id}
@@ -409,6 +445,7 @@ def canister_start(principal, args):
 @op("canister.lifecycle", at="canister")
 def canister_stop(principal, args):
     c = find(Canister, args["canister"])
+    check_acts(c, principal, "stop")
     yield from chain.lifecycle(c.canister_id, "stop_canister")
     c.status = "stopped"
     return {"canister_id": c.canister_id}
@@ -417,6 +454,7 @@ def canister_stop(principal, args):
 @op("canister.lifecycle", at="canister")
 def canister_snapshot(principal, args):
     c = find(Canister, args["canister"])
+    check_acts(c, principal, "snapshot")
     locks.check_free(c)  # pruning could delete the snapshot a deployment goes back to
     snap = yield from chain.snapshot(c.canister_id, "take")
     c.snapshot = snap
@@ -428,6 +466,7 @@ def canister_snapshot(principal, args):
 @op("canister.lifecycle", at="canister")
 def canister_restore(principal, args):
     c = find(Canister, args["canister"])
+    check_acts(c, principal, "restore")
     locks.check_free(c)
     yield from chain.snapshot(c.canister_id, "load", args.get("snapshot_id") or c.snapshot)
     record_running(c, (yield from chain.status(c.canister_id))["module_hash"])

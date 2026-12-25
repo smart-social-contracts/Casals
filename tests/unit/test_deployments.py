@@ -295,7 +295,7 @@ def test_who_may_read_and_start():
 def test_the_conductor_is_not_deployed_from_here():
     created()
     Canister["c1"].canister_id = fake_chain.SELF
-    assert "cannot be deployed from here" in call("deployment_start", canister="c1", wasm="app@2")["error"]
+    assert "the conductor's own canister: it does not install code on itself" in call("deployment_start", canister="c1", wasm="app@2")["error"]
 
 
 def slow(monkeypatch, name, when):

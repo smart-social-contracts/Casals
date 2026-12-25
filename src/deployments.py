@@ -9,7 +9,7 @@ import chain
 import locks
 import snapshots
 from auth import find, readable, reader_scopes
-from canisters import install, install_mode, record_running, went_in
+from canisters import check_deployable, install, install_mode, record_running, went_in
 from content import check_page
 from model import Canister, Deployment, Event, Wasm, first
 from op import op
@@ -156,8 +156,7 @@ def start(d):
 def deployment_start(principal, args):
     """Queue an upgrade (or, with ``reinstall``, a fresh install) of ``canister`` to ``wasm``; returns its ``id``."""
     c, w = find(Canister, args["canister"]), find(Wasm, args["wasm"])
-    if not c.canister_id or c.canister_id == chain.self_id():
-        raise ValueError(f"'{c.name}' cannot be deployed from here")
+    check_deployable(c, principal)
     locks.check_free(c)
     check_page(c)
     d = Deployment(canister=c.name, canister_id=c.canister_id, wasm=w.key, wasm_hash=w.sha256, previous=c.wasm,

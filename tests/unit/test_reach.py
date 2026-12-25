@@ -9,7 +9,7 @@ import sys
 from fake_chain import run_timers, state
 from kit import call, grant
 from model import Canister, Section, Stand, Wasm, orchestra
-from test_canisters import catalog
+from test_canisters import catalog, created
 from test_stands import tenants
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
@@ -279,3 +279,29 @@ def test_a_template_a_section_editor_writes_does_not_configure_a_baton():
     call("stand_create", section="s1", name="t2")
     run_timers()
     assert Stand["t2"].built_at and not Stand["t2"].build_error
+
+
+def test_a_baton_or_the_multisig_is_upgraded_and_stopped_by_a_controller_only():
+    baton_stand()
+    grant("ann", "stand:d1", "canister.deploy", "canister.config", "canister.lifecycle")
+    for op, extra in (("canister_upgrade", {"wasm": "app@2"}), ("deployment_start", {"wasm": "app@2"}),
+                      ("canister_stop", {}), ("canister_start", {}), ("canister_snapshot", {}), ("canister_restore", {})):
+        out = call(op, "ann", canister="d1-baton", **extra)
+        assert "'d1-baton' is a Baton or a multisig: only a controller of the conductor may" in out["error"], op
+    out = call("canister_set", "ann", canister="d1-baton", install_arg='(record { top_commander = principal "ann" })')
+    assert "only a controller of the conductor sets its install argument" in out["error"]
+    assert Canister["d1-baton"].install_arg is None
+    assert call("canister_register", stand="d1", name="theirs", canister_id="t-id")["ok"]  # adopted, by a controller
+    out = call("canister_upgrade", "ann", canister="theirs", wasm="app@2")
+    assert "'theirs' is an adopted canister: only a controller of the conductor installs code on it" in out["error"]
+    assert not any(c[0] == "install_code" for c in state["calls"])
+
+
+def test_a_whole_stand_upgrade_leaves_out_its_baton_and_the_conductor():
+    created()  # api on d1, a canister the conductor runs
+    Canister["c1"].delete()
+    Canister(name="d1-baton", canister_id="b1-id", wasm=BATON_WASM, status="ready").stand = Stand["d1"]
+    Canister(name="me", canister_id="conductor", status="ready").stand = Stand["d1"]
+    out = call("canister_upgrade", stand="d1", wasm="app@2")
+    assert out["upgraded"] == ["api"], out
+    assert "'me' is the conductor's own canister: it does not stop itself" in call("canister_stop", canister="me")["error"]
