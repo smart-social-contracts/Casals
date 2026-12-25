@@ -184,10 +184,34 @@ def check_reach(c, stand, config, controllers):
                                "grant names other controllers")
 
 
+GOVERNANCE = ("orchestration-baton@", "orchestration-multisig@")
+
+
+def check_governance(c, stand, config):
+    """No config call goes to a Baton or a multisig: they govern other canisters, and whoever is not a controller of the
+    conductor reaches them through their proposals and approvals only. The conductor is a Baton's top commander, so a
+    config call it makes there would set the Baton's commanders and policies without the approvals."""
+    this = c.canister_id or "$this"
+    multisig = resolve(orchestra().multisig_id)
+    for call in resolve(config or [], stand, this):
+        target = call.get("canister") or this
+        row = c if target == this else first(Canister, "canister_id", target)
+        if target == multisig or (row is not None and row.wasm.startswith(GOVERNANCE)):
+            raise Unauthorized(f"{c.name}: the config call {call.get('method')} goes to {target}, a Baton or a multisig, "
+                               "which acts on its proposals and approvals; only a controller of the conductor configures it")
+
+
+def check_config(c, stand, config, controllers, by):
+    """What ``by`` may have the conductor do with ``config`` and ``controllers`` on ``c``."""
+    if not (by and chain.is_controller(by)):  # by is "" on a row kept from before config_by
+        check_governance(c, stand, config)
+    if not orchestra_wide(by):
+        check_reach(c, stand, config, controllers)
+
+
 def hand_off(c, stand=None):
     stand = stand or c.stand
-    if not orchestra_wide(c.config_by):
-        check_reach(c, stand, c.config, c.controllers)
+    check_config(c, stand, c.config, c.controllers, c.config_by)
     for call in resolve(c.config, stand, c.canister_id):
         yield from configure(c, call)
     controllers = stand_controllers(c, stand)
@@ -248,8 +272,7 @@ def canister_create(principal, args):
                      controllers=args.get("controllers", []), config=args.get("config", []), config_by=principal)
     try:
         check_ids(c, c.stand, c.config, c.controllers)  # before any cycles go into it
-        if not orchestra_wide(principal):
-            check_reach(c, c.stand, c.config, c.controllers)
+        check_config(c, c.stand, c.config, c.controllers, principal)
         yield from provision(c, controller)
     except Exception:
         if not c.canister_id:  # refused or failed before it existed: nothing to keep a row for
@@ -290,8 +313,7 @@ def canister_set(principal, args):
         c.stand = find(Stand, args["stand"])
     if "config" in args:
         check_ids(c, c.stand, args["config"], c.controllers)
-        if not orchestra_wide(principal):
-            check_reach(c, c.stand, args["config"], c.controllers)
+        check_config(c, c.stand, args["config"], c.controllers, principal)
         c.config_by = principal
     if "name" in args:
         rename(c, unused(args["name"]))

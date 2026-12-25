@@ -136,9 +136,9 @@ def test_the_realm_installer_builds_a_realm_within_its_stand():
         for method in ("set_config", "add_commander", "add_managed_canister"):
             state["replies"][(f"can-{n}", method)] = '{"ok": true}'
         state["replies"][(f"can-{n}", "grant_permission")] = "()"
-    grant("ed", "section:Deployments", "section.edit")
     Section(name="Deployments")
-    assert call("section_set", "ed", section="Deployments", template=gaas_template())["ok"]  # held to the rule
+    # As orchestra_up writes it, a controller's: its config calls set up each new stand's Baton.
+    assert call("section_set", section="Deployments", template=gaas_template())["ok"]
     grant("installer-id", "section:Deployments", "stand.create")  # the template's created_by
     # The installer's own call (gos-as-a-service src/realm_installer/main.py, build_stand_create_args).
     assert call("stand_create", "installer-id", section="Deployments", name="valencia", description="realm València")["ok"]
@@ -205,3 +205,60 @@ def test_a_row_adopted_before_counts_once_a_controller_registers_it_again():
         "ok": True, "canister_id": "x-id", "name": "old", "vouched": True}
     state["replies"][("x-id", "set")] = "()"
     assert call("canister_create", "ann", stand="d1", name="x", wasm="app@1", config=config)["ok"]
+
+
+BATON_WASM = "orchestration-baton@2.2.0"
+
+
+def baton_stand():
+    """Stand d1 with a Baton of its own, and the orchestra's multisig msig on stand d2."""
+    catalog()
+    state["store"][f"/wasm/{BATON_WASM}"] = b"\0asm-baton"
+    Wasm(key=BATON_WASM, path=f"/wasm/{BATON_WASM}", sha256=hashlib.sha256(b"\0asm-baton").hexdigest())
+    Canister(name="d1-baton", canister_id="b1-id", wasm=BATON_WASM, status="ready").stand = Stand["d1"]
+    Canister(name="multisig", canister_id="msig", wasm="orchestration-multisig@1.8.0", status="ready").stand = Stand["d2"]
+
+
+TO_BATON = [{"canister": "$canister:d1-baton", "method": "add_commander", "text": True,
+             "arg": '{"principal": "ann", "capabilities": ["propose:managed_upgrade"], "weight": 100}'}]
+
+
+def test_no_config_call_of_a_caller_but_a_controller_reaches_a_baton_or_the_multisig():
+    baton_stand()
+    grant("ann", "stand:d1", "canister.create", "canister.config")
+    grant("ops", "orchestra", "*")  # orchestra-wide, but not a controller of the conductor
+    before = state["balance"]
+    for who in ("ann", "ops"):
+        out = call("canister_create", who, stand="d1", name="x", wasm="app@1", config=TO_BATON)
+        assert "the config call add_commander goes to b1-id, a Baton or a multisig" in out["error"], who
+        out = call("canister_create", who, stand="d1", name="x", wasm="app@1",
+                   config=[{"canister": "msig", "method": "configure", "arg": "()"}])
+        assert "goes to msig, a Baton or a multisig" in out["error"], who
+        out = call("canister_create", who, stand="d1", name="x", wasm=BATON_WASM,
+                   config=[{"method": "add_commander", "text": True, "arg": "{}"}])
+        assert "a Baton or a multisig" in out["error"], who  # nor a new Baton it creates
+        assert "a Baton or a multisig" in call("canister_set", who, canister="c1", config=TO_BATON)["error"], who
+    assert Canister["x"] is None and state["balance"] == before and not state["canisters"]
+    assert Canister["c1"].config == []
+    state["replies"][("b1-id", "add_commander")] = '{"ok": true}'
+    assert call("canister_create", stand="d1", name="x", wasm="app@1", config=TO_BATON)["ok"]  # a controller may
+
+
+def test_a_template_a_section_editor_writes_does_not_configure_a_baton():
+    baton_stand()
+    template = {"canisters": [
+        {"name": "{stand}-baton", "wasm": BATON_WASM},
+        {"name": "{stand}-backend", "wasm": "app@1",
+         "config": [{"canister": "$canister:{stand}-baton", "method": "add_commander", "text": True, "arg": "{}"}]}]}
+    for n in range(1, 5):
+        state["replies"][(f"can-{n}", "add_commander")] = '{"ok": true}'
+    grant("ed", "section:s1", "section.edit")
+    assert call("section_set", "ed", section="s1", template=template)["ok"]
+    call("stand_create", section="s1", name="t1")
+    run_timers()
+    assert "t1-backend: the config call add_commander goes to" in Stand["t1"].build_error
+    assert "a Baton or a multisig" in Stand["t1"].build_error
+    assert call("section_set", section="s1", template=template)["ok"]  # a controller's template
+    call("stand_create", section="s1", name="t2")
+    run_timers()
+    assert Stand["t2"].built_at and not Stand["t2"].build_error
