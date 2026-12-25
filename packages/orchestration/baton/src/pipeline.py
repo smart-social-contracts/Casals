@@ -67,6 +67,7 @@ def validate_payload_targets(payload: dict[str, Any], affected: list[str]) -> No
         smoke = target.get("smoke_test")
         if smoke is not None:
             validate_smoke_test(smoke)
+        upgrade_arg(target)
     if payload.get("snapshots_keep") is not None:
         parse_snapshots_keep(payload["snapshots_keep"])
     validate_payload_bake_window(payload)
@@ -354,6 +355,16 @@ def _encode_install_code_upgrade(canister_id: str, wasm: bytes, arg: bytes, memo
     return ic.candid_encode(candid)
 
 
+def upgrade_arg(target: dict[str, Any]) -> bytes:
+    """The install argument of ``target``: its ``upgrade_args_hex``, an even number of hex digits, or none."""
+    text = target.get("upgrade_args_hex")
+    if text is None or text == "":
+        return b""
+    if not isinstance(text, str) or len(text) % 2 or any(ch not in "0123456789abcdefABCDEF" for ch in text):
+        raise ValueError("upgrade_args_hex must be text of an even number of hex digits, and nothing else")
+    return bytes.fromhex(text)
+
+
 def phase_upgrade_step_gen(
     record: dict[str, Any],
     config_store=None,
@@ -378,11 +389,12 @@ def phase_upgrade_step_gen(
         ))
     if idx == 0 and not record.get("upgrade_load"):
         append_phase_log(record, phase_entry("UPGRADE", _now(), "ok", "enter"))
-    arg = bytes.fromhex(target.get("upgrade_args_hex") or "")
     memory_keep = target.get("upgrade_memory_keep", True)
     if isinstance(memory_keep, str):
         memory_keep = memory_keep.lower() not in ("0", "false", "no")
     try:
+        # Inside the try: an argument an action stored before it was checked fails this step, which is rolled back.
+        arg = upgrade_arg(target)
         phase, new_state = yield from registry_install_step_gen(
             config_store,
             cid,

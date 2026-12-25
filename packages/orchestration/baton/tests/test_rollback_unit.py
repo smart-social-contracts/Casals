@@ -294,3 +294,15 @@ def test_a_refused_load_is_not_taken_for_done_when_the_upgrade_kept_the_module(i
     run(ic, record)
     assert record["status"] == STATUS_NEEDS_ATTENTION
     assert f"load_canister_snapshot {B}: IC0503: load_canister_snapshot refused" in rollback_lines(record)
+
+
+def test_an_install_argument_stored_before_it_was_checked_fails_the_step_and_every_member_goes_back(ic):
+    record = snapshotted(ic)
+    record["pre_module_hashes"] = {A: OLD, B: OLD}
+    record["payload"]["targets"][0]["upgrade_args_hex"] = "zz"  # as an action filed before the check
+    run(ic, record)
+    assert record["status"] == STATUS_REVERTED_PARTIAL_FAILURE, record["phase_log"][-3:]
+    assert not [c for c in ic.calls if c[0] in ("install_code", "install_chunked_code")]
+    assert {c["module"] for c in ic.canisters.values()} == {OLD}
+    assert {c["status"] for c in ic.canisters.values()} == {"running"}
+    assert any("upgrade_args_hex" in e["detail"] for e in record["phase_log"])

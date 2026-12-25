@@ -166,6 +166,19 @@ class TestPayloadValidation:
         with pytest.raises(ValueError, match="method"):
             validate_payload_targets(payload, ["aaaaa-a00"])
 
+    @pytest.mark.parametrize("arg", ["zz", "abc", 7, ["44"], "44 49"])
+    def test_an_install_argument_that_is_not_an_even_number_of_hex_digits_is_refused(self, arg):
+        payload = _sample_payload(1)
+        payload["targets"][0]["upgrade_args_hex"] = arg
+        with pytest.raises(ValueError, match="upgrade_args_hex"):
+            validate_payload_targets(payload, ["aaaaa-a00"])
+
+    @pytest.mark.parametrize("arg", ["", None, "4449444c0000", "4449444C0000"])
+    def test_an_install_argument_of_hex_digits_or_none_is_taken(self, arg):
+        payload = _sample_payload(1)
+        payload["targets"][0]["upgrade_args_hex"] = arg
+        validate_payload_targets(payload, ["aaaaa-a00"])
+
     def test_a_smoke_test_on_a_double_underscore_method_is_refused(self):
         payload = _sample_payload(1)
         payload["targets"][0]["smoke_test"] = {"method": "__shell__", "arg": "print(1)"}
