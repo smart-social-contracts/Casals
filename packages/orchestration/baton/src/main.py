@@ -900,9 +900,7 @@ def add_commander_via_policy(args: text) -> text:
     try:
         caller = _caller()
         policy = parse_policy(_config.get("commander_policy"))
-        if policy is None:
-            return _err("no commander policy configured")
-        if find_delegate(caller, policy) is None:  # before the argument is read
+        if policy is None or find_delegate(caller, policy) is None:  # before the argument is read; one answer for both
             return _err("caller not in commander policy delegates")
         if len(args) > INGRESS_ARG_MAX:
             return _err(f"add_commander_via_policy takes at most {INGRESS_ARG_MAX} characters")

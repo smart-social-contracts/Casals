@@ -496,3 +496,15 @@ def test_a_release_whose_largest_bundle_would_outgrow_the_record_while_it_is_sta
     assert "too large to run" in main._file_action(record)
     record["payload"]["members"][0]["bundle"]["manifest"] = dict(list(manifest.items())[:300])
     assert main._file_action(record) == ""
+
+
+def test_a_caller_who_is_no_delegate_gets_the_same_answer_whether_a_commander_policy_is_set_or_not(monkeypatch):
+    monkeypatch.setattr(main, "_caller", lambda: "stranger")
+    answers = []
+    for policy in (None, {"delegates": [{"principal": "delegate", "may_grant_capabilities": ["propose:managed_upgrade"]}]}):
+        config = Map()
+        if policy is not None:
+            config.insert("commander_policy", main.json.dumps(policy))
+        monkeypatch.setattr(main, "_config", config)
+        answers.append(main.add_commander_via_policy(json.dumps({"principal": "x", "capabilities": []})))
+    assert answers[0] == answers[1] and "not in commander policy" in answers[0]
