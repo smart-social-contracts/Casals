@@ -81,6 +81,26 @@ export function principalText(bytes: Uint8Array): string {
   return out.match(/.{1,5}/g)?.join('-') ?? '';
 }
 
+/** Whether `s` is a principal in its textual form: base32 groups whose checksum matches. */
+export function isPrincipalText(s: string): boolean {
+  const t = s.trim();
+  if (!/^[a-z2-7]{1,5}(-[a-z2-7]{1,5})*$/.test(t)) return false;
+  const raw = t.replace(/-/g, '');
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+  for (const ch of raw) {
+    value = (value << 5) | BASE32.indexOf(ch);
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  if (out.length < 4 || out.length > 33) return false;
+  return principalText(Uint8Array.from(out.slice(4))) === t;
+}
+
 export function bytesToHex(bytes: Uint8Array): string {
   let s = '';
   for (const b of bytes) s += b.toString(16).padStart(2, '0');
