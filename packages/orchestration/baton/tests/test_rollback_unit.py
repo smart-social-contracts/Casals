@@ -4,6 +4,7 @@ NEEDS_ATTENTION with each member's state in its log, never as reverted."""
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import types
@@ -387,3 +388,65 @@ def test_a_listing_of_actions_filed_before_the_bounds_holds_only_summaries_that_
     listed = main._summaries([f"a{i}" for i in range(10)])
     assert [s["action_id"] for s in listed] == [f"a{i}" for i in range(10)]
     assert all(len(main.json.dumps(s).encode()) <= main.SUMMARY_MAX_BYTES and s["summary_cut"] for s in listed)
+
+
+def _clocked(monkeypatch):
+    now = [1_700_000_000 * 10**9]
+    clock = types.SimpleNamespace(time=lambda: now[0])
+    monkeypatch.setattr(main, "ic", clock)
+    monkeypatch.setattr(pipeline, "ic", clock)
+    monkeypatch.setattr(main, "_inflight", {})
+    return now
+
+
+def _stored_status(action_id="7"):
+    return decode_record(main._actions.get(action_id))["status"]
+
+
+def _finish(mgmt, gen, request):
+    try:
+        while True:
+            request = gen.send(mgmt.answer(request))
+    except StopIteration as done:
+        return json.loads(done.value)
+
+
+def test_a_run_whose_claim_passed_to_another_run_writes_nothing_when_its_answer_comes(ic, monkeypatch):
+    now = _clocked(monkeypatch)
+    main._save_action(action(STATUS_STOPPING))
+    late = main._execute_action_gen("7")
+    waiting = next(late)  # its first stop has not answered yet
+    now[0] += main.INFLIGHT_TTL_NS + 1
+    for _ in range(2):  # another run takes the step over and goes on with the next one
+        assert json.loads(drive(ic, main._execute_action_gen("7")))["ok"]
+    assert _stored_status() == STATUS_UPGRADING
+    reply = _finish(ic, late, waiting)
+    assert not reply["ok"] and "another run" in reply["error"]
+    assert _stored_status() == STATUS_UPGRADING
+
+
+def test_a_run_that_lost_its_claim_leaves_the_claim_of_the_run_that_took_over(ic, monkeypatch):
+    now = _clocked(monkeypatch)
+    main._save_action(action(STATUS_STOPPING))
+    late = main._execute_action_gen("7")
+    waiting = next(late)
+    now[0] += main.INFLIGHT_TTL_NS + 1
+    current = main._execute_action_gen("7")
+    next(current)  # the run that took over waits on a call of its own
+    _finish(ic, late, waiting)
+    reply = json.loads(drive(ic, main._execute_action_gen("7")))
+    assert not reply["ok"] and "already in progress" in reply["error"]
+
+
+def test_a_run_whose_every_answer_comes_in_time_keeps_its_claim(ic, monkeypatch):
+    now = _clocked(monkeypatch)
+    main._save_action(action(STATUS_STOPPING))
+    run_ = main._execute_action_gen("7")
+    waiting = next(run_)
+    now[0] += main.INFLIGHT_TTL_NS - 1
+    waiting = run_.send(ic.answer(waiting))  # the first stop answers in time; the second is asked
+    now[0] += main.INFLIGHT_TTL_NS - 1
+    reply = json.loads(drive(ic, main._execute_action_gen("7")))
+    assert not reply["ok"] and "already in progress" in reply["error"]
+    assert _finish(ic, run_, waiting)["ok"]
+    assert _stored_status() == STATUS_SNAPSHOTTING

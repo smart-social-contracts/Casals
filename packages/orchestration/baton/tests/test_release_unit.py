@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import os
 import re
 import sys
@@ -567,3 +568,67 @@ class TestMaintenanceView:
         p["maintenance"]["message"] = 'say "hi" \\ bye'
         text = maintenance_init_candid(p, [], 0)
         assert 'message = "say \\"hi\\" \\\\ bye"' in text
+
+
+class _Map:
+    def __init__(self):
+        self.d = {}
+
+    def get(self, k):
+        return self.d.get(k)
+
+    def insert(self, k, v):
+        self.d[k] = v
+
+    def remove(self, k):
+        self.d.pop(k, None)
+
+    def contains_key(self, k):
+        return k in self.d
+
+    def items(self):
+        return sorted(self.d.items())
+
+    def range(self, start, end=None, limit=1000):
+        return [(k, v) for k, v in sorted(self.d.items()) if k >= start and (end is None or k < end)][:limit]
+
+
+def test_an_abort_stands_when_a_step_that_was_still_waiting_answers_after_it(world, monkeypatch):
+    import types
+
+    import main
+    from models import ACTION_TYPE_RELEASE, STATUS_APPROVED, STATUS_ROLLED_BACK, decode_record
+
+    now = [1_700_000_000 * 10**9]
+    monkeypatch.setattr(main, "ic", types.SimpleNamespace(time=lambda: now[0]))
+    for name in ("_actions", "_order", "_open", "_config", "_summary", "_snapshot_origins"):
+        monkeypatch.setattr(main, name, _Map())
+    monkeypatch.setattr(main, "_inflight", {})
+    monkeypatch.setattr(main, "_arm_resume_timer", lambda action_id, delay_secs=0: None)
+    monkeypatch.setattr(main, "require_capability", lambda *a, **k: None)
+    monkeypatch.setattr(main, "_caller", lambda: "operator")
+    record = {**record_for(payload()), "action_type": ACTION_TYPE_RELEASE, "status": STATUS_APPROVED,
+              "proposed_at": now[0]}
+    main._save_action(record)
+    rel = lambda: decode_record(main._actions.get("a1"))["release_state"]  # noqa: E731
+    for _ in range(200):  # into the window: a member is stopped or changed
+        if rel().get("stopped") or rel().get("touched"):
+            break
+        _drive(main._execute_action_gen("a1"))
+    late = None
+    for _ in range(200):  # a step that waits on a call
+        late = main._execute_action_gen("a1")
+        try:
+            waiting = next(late)
+            break
+        except StopIteration:
+            late = None
+    assert late is not None
+    now[0] += main.INFLIGHT_TTL_NS + 1
+    assert json.loads(_drive(main.abort_action("a1")))["status"] == STATUS_ROLLED_BACK
+    try:
+        while True:
+            waiting = late.send(waiting)
+    except StopIteration as done:
+        assert not json.loads(done.value)["ok"]
+    assert decode_record(main._actions.get("a1"))["status"] == STATUS_ROLLED_BACK

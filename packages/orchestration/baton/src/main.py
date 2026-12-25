@@ -198,9 +198,12 @@ GRANT_RETRY_SECS = 60
 # timer, and an operator (or a test loop) may call execute_action meanwhile;
 # without this guard two executors run the same phase concurrently — the second
 # UPGRADE step then finds the chunk store the first one already cleared. The
-# marker is in main memory only (a trapped phase must not wedge the action
-# forever), and it expires so a lost reply cannot either.
-_inflight: dict[str, int] = {}
+# claim is in main memory only (a trapped phase must not wedge the action
+# forever), and it expires so a lost reply cannot either. Each claim carries a
+# token and is renewed after every await; a run whose claim expired and passed
+# to another run stops at its next await and saves nothing (see _claimed_gen).
+_inflight: dict[str, tuple] = {}  # action id -> (claim ends at ns, token)
+_inflight_seq = [0]
 INFLIGHT_TTL_NS = 5 * 60 * 1_000_000_000
 
 
@@ -345,18 +348,41 @@ def _arm_resume_timer(action_id: str, delay_secs: int = 0) -> None:
     _active_timer = ic.set_timer(Duration(secs), _tick)
 
 
-def _phase_begin(action_id: str) -> bool:
-    """Claim the action for one phase; False when another executor holds it."""
+def _phase_begin(action_id: str) -> int:
+    """Claim the action for one phase: the claim's token, or 0 when another executor holds it."""
     now = _now()
-    until = _inflight.get(action_id)
-    if until is not None and until > now:
-        return False
-    _inflight[action_id] = now + INFLIGHT_TTL_NS
-    return True
+    held = _inflight.get(action_id)
+    if held is not None and held[0] > now:
+        return 0
+    _inflight_seq[0] += 1
+    token = _inflight_seq[0]
+    _inflight[action_id] = (now + INFLIGHT_TTL_NS, token)
+    return token
 
 
-def _phase_end(action_id: str) -> None:
-    _inflight.pop(action_id, None)
+def _phase_end(action_id: str, token: int) -> None:
+    """Release this run's claim; a claim another run has taken since stays."""
+    held = _inflight.get(action_id)
+    if held is not None and held[1] == token:
+        _inflight.pop(action_id, None)
+
+
+def _claimed_gen(action_id: str, token: int, steps) -> Async[text]:
+    """Drive ``steps`` while this run holds the action. After every await the
+    claim is renewed; if it was taken by another run meanwhile, this run ends
+    there, before it writes anything, and the other run's record stands."""
+    reply = None
+    while True:
+        try:
+            call = steps.send(reply)
+        except StopIteration as done:
+            return done.value
+        reply = yield call
+        held = _inflight.get(action_id)
+        if held is None or held[1] != token:
+            steps.close()
+            return _err(f"action {action_id}: another run took this step over; its result stands")
+        _inflight[action_id] = (_now() + INFLIGHT_TTL_NS, token)
 
 
 def _execute_action_gen(action_id: str) -> Async[text]:
@@ -373,12 +399,13 @@ def _execute_action_gen(action_id: str) -> Async[text]:
     if is_terminal(record.get("status", "")):
         return _ok(action_id=action_id, status=record["status"])
 
-    if not _phase_begin(action_id):
+    token = _phase_begin(action_id)
+    if not token:
         return _err(f"action {action_id} is already in progress")
     try:
-        return (yield from _run_phase_gen(action_id, record))
+        return (yield from _claimed_gen(action_id, token, _run_phase_gen(action_id, record)))
     finally:
-        _phase_end(action_id)
+        _phase_end(action_id, token)
 
 
 def _run_phase_gen(action_id: str, record: dict) -> Async[text]:
@@ -1348,25 +1375,30 @@ def abort_action(action_id: text) -> Async[text]:
         return _err("only stand releases can be aborted; reject a pending action instead")
     if is_terminal(record.get("status", "")) or record.get("status") == STATUS_PENDING:
         return _err(f"action is {record.get('status')}")
-    if not _phase_begin(aid):
+    token = _phase_begin(aid)
+    if not token:
         return _err("a step of this action is running; try again in a few seconds")
     try:
-        rel = record["release_state"]
-        if rel.get("window_ended_at") and int(rel["cursor"]) >= len(rel["plan"]) - 1:
-            return _err("the release is cleaning up; it can no longer be rolled back")
-        if int(rel["cursor"]) < int(rel["window_from"]) and not rel.get("touched") and not rel.get("stopped"):
-            yield from abandon_staging_gen(record)
-            record["status"] = STATUS_ABORTED
-        else:
-            problems = yield from rollback_gen(record)
-            rel["problems"] = problems
-            record["status"] = STATUS_NEEDS_ATTENTION if problems else STATUS_ROLLED_BACK
-        record["aborted_by"] = _caller()
-        append_phase_log(record, phase_entry("ABORT", _now(), "ok", f"aborted by {_caller()}"))
-        _save_action(record)
-        return _ok(action_id=aid, status=record["status"])
+        return (yield from _claimed_gen(aid, token, _abort_release_gen(aid, record, _caller())))
     finally:
-        _phase_end(aid)
+        _phase_end(aid, token)
+
+
+def _abort_release_gen(aid: str, record: dict, caller: str) -> Async[text]:
+    rel = record["release_state"]
+    if rel.get("window_ended_at") and int(rel["cursor"]) >= len(rel["plan"]) - 1:
+        return _err("the release is cleaning up; it can no longer be rolled back")
+    if int(rel["cursor"]) < int(rel["window_from"]) and not rel.get("touched") and not rel.get("stopped"):
+        yield from abandon_staging_gen(record)
+        record["status"] = STATUS_ABORTED
+    else:
+        problems = yield from rollback_gen(record)
+        rel["problems"] = problems
+        record["status"] = STATUS_NEEDS_ATTENTION if problems else STATUS_ROLLED_BACK
+    record["aborted_by"] = caller
+    append_phase_log(record, phase_entry("ABORT", _now(), "ok", f"aborted by {caller}"))
+    _save_action(record)
+    return _ok(action_id=aid, status=record["status"])
 
 
 @query
