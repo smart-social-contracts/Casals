@@ -21,6 +21,7 @@ from conftest import (
     module_hash,
     ok,
     propose_upgrade,
+    query_refused,
     refused,
     run_execute,
     setup_managed_canister,
@@ -565,18 +566,22 @@ class TestBatonV160Hardening:
              ("list_actions", None), ("get_commander_policy", None), ("get_action", "nope")]
 
     def test_state_is_private_until_public_read(self, baton_env):
+        # The reads are queries: an outsider's agent sends them as queries, which are not inspected at ingress, so
+        # each method's own check is what answers here. Sent as updates they are turned away at ingress.
         baton_id = baton_env["baton_id"]
         ensure_identity("baton-outsider")
         try:
             for method, arg in self.READS:
+                assert query_refused(baton_id, method, arg, identity="baton-outsider", error="unauthorized"), method
                 assert refused(baton_id, method, arg, identity="baton-outsider", error="unauthorized"), method
             assert isinstance(call(baton_id, "list_commanders"), list)
             ok(call(baton_id, "set_config", json.dumps({"public_read": True})))
-            assert call(baton_id, "get_config", identity="baton-outsider")["public_read"] is True
-            assert isinstance(call(baton_id, "list_actions", identity="baton-outsider"), list)
+            assert call(baton_id, "get_config", identity="baton-outsider", query=True)["public_read"] is True
+            assert isinstance(call(baton_id, "list_actions", identity="baton-outsider", query=True), list)
         finally:
             ok(call(baton_id, "set_config", json.dumps({"public_read": False})))
-        assert refused(baton_id, "list_actions", identity="baton-outsider", error="unauthorized")
+        assert query_refused(baton_id, "get_config", identity="baton-outsider", error="unauthorized")
+        assert query_refused(baton_id, "list_actions", identity="baton-outsider", error="unauthorized")
 
     def test_readers_see_a_private_baton(self, baton_env):
         baton_id = baton_env["baton_id"]

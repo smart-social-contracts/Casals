@@ -121,7 +121,14 @@ def refused(canister: str, method: str, arg=None, identity=None, *, error: str):
     return isinstance(res, dict) and res.get("ok") is False and bool(error) and error in res.get("error", "")
 
 
-def call(canister: str, method: str, arg=None, cwd=CASALS_ROOT, identity=None):
+def query_refused(canister: str, method: str, arg=None, identity=None, *, error: str):
+    """Whether the query ``method`` itself answers ``identity`` with {ok: false} and ``error`` in its error. Sent as a
+    query, as a reader's agent sends it: a query is not inspected at ingress, so the method's own check answers."""
+    res = call(canister, method, arg, identity=identity, query=True)
+    return isinstance(res, dict) and res.get("ok") is False and bool(error) and error in res.get("error", "")
+
+
+def call(canister: str, method: str, arg=None, cwd=CASALS_ROOT, identity=None, query=False):
     cmd = ["canister", "call", canister, method]
     args_file = None
     if arg is not None:
@@ -140,6 +147,8 @@ def call(canister: str, method: str, arg=None, cwd=CASALS_ROOT, identity=None):
         cmd.append("()")
     if identity:
         cmd.extend(["--identity", identity])
+    if query:
+        cmd.append("--query")
     cmd.extend(["-n", "local"])
     try:
         return parse_icp_output(icp(cmd, cwd=cwd).stdout)
