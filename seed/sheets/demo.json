@@ -84,7 +84,8 @@
       {
         "family": "orchestration-multisig",
         "version": "1.9.0",
-        "source": "local:seed/templates/orchestration-multisig@1.9.0.wasm.gz"
+        "source": "local:seed/templates/orchestration-multisig@1.9.0.wasm.gz",
+        "sha256": "f8b75befb259170080eae434ae0eb61750afbdf167cd2fe166092e26d9547e4b"
       },
       {
         "family": "orchestration-baton",
@@ -94,7 +95,8 @@
       {
         "family": "orchestration-baton",
         "version": "2.5.0",
-        "source": "local:seed/templates/orchestration-baton@2.5.0.wasm.gz"
+        "source": "local:seed/templates/orchestration-baton@2.5.0.wasm.gz",
+        "sha256": "9029c46003703cf2cddcd740c02056cfc76a6fdef42c1decd6a8fc30feed593e"
       },
       {
         "family": "hello-world-motoko",
@@ -125,7 +127,8 @@
       {
         "family": "hello-world-motoko",
         "version": "1.2.0",
-        "source": "local:seed/templates/hello-world-motoko@1.2.0.wasm.gz"
+        "source": "local:seed/templates/hello-world-motoko@1.2.0.wasm.gz",
+        "sha256": "1dbc5da1082c3cf6f180f59243a65d676ae00ae62c5edd7fe5356e146b168bd9"
       },
       {
         "family": "hello-world-rust",
