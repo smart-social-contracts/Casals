@@ -22,7 +22,10 @@ jobs:
       fingerprint: 6B7B038DEB77849F1F615E67CA38831314D6AA09
       revert_on_failure: ${{ github.event_name == 'release' }}
 
-  # The wheel and sdist uploaded are the release's own, listed in its signed checksums.txt (release.yml builds them).
+  # The wheel and sdist uploaded are the release's own: the job checks the signature of checksums.txt again (the
+  # release key's, GOODSIG, one signer) and uploads only the wheel and sdist of this version that checksums.txt lists,
+  # after sha256sum --strict -c, with nothing else in dist/. So the files published are the files that were signed,
+  # whatever was attached to the release after the verify job ran.
   pypi:
     needs: verify
     if: ${{ github.event_name == 'release' }}
@@ -36,13 +39,72 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - name: Download the signed wheel and sdist
+      - name: Check out the release key
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: smart-social-contracts/.github
+          ref: 770dd2d252a20fd8f17dbab3c8dc21ae57678ea9
+          path: org
+          persist-credentials: false
+
+      - name: Download the signed wheel and sdist, and check them
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
+          FPR: 6B7B038DEB77849F1F615E67CA38831314D6AA09
         run: |
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist \
-            --pattern 'ic_casals-*.whl' --pattern 'ic_casals-*.tar.gz'
+          set -euo pipefail
+          mkdir signed dist
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D signed \
+            --pattern checksums.txt --pattern checksums.txt.asc
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          gpg --batch --quiet --import org/pgp-key.asc
+          gpg --batch --status-fd 3 --verify signed/checksums.txt.asc signed/checksums.txt 3>status
+          # gpg exits 0 for a signature by an expired key: read its status lines.
+          refused=$(grep -E '^\[GNUPG:\] (EXPSIG|EXPKEYSIG|REVKEYSIG|BADSIG|ERRSIG|KEYEXPIRED|KEYREVOKED|SIGEXPIRED)( |$)' status || true)
+          if [ -n "$refused" ]; then
+            echo "::error::checksums.txt.asc is not a valid signature: $refused"
+            exit 1
+          fi
+          if ! grep -qE '^\[GNUPG:\] GOODSIG ' status; then
+            echo "::error::checksums.txt.asc holds no good signature"
+            exit 1
+          fi
+          signer=$(awk '$2 == "VALIDSIG" { print $NF }' status | sort -u)
+          if [ "$signer" != "$FPR" ]; then
+            echo "::error::checksums.txt is not signed by $FPR alone (got '${signer:-none}')"
+            exit 1
+          fi
+
+          # The one wheel and the one sdist of this version, as the signed checksums.txt lists them.
+          python3 - "$TAG" signed/checksums.txt > upload.sha256 <<'PY'
+          import re
+          import sys
+
+          tag, path = sys.argv[1], sys.argv[2]
+          version = re.sub(r"[-_.]?(a|b|rc)[-_.]?(\d+)$", r"\1\2", tag[1:] if tag.startswith("v") else tag)
+          wanted = (f"ic_casals-{version}-py3-none-any.whl", f"ic_casals-{version}.tar.gz")
+          found = {}
+          for raw in open(path):
+              m = re.fullmatch(r"([0-9a-f]{64})\s+\*?(\S+)", raw.strip())
+              if m and m.group(2) in wanted:
+                  if m.group(2) in found:
+                      sys.exit(f"checksums.txt lists {m.group(2)} twice")
+                  found[m.group(2)] = m.group(1)
+          missing = [name for name in wanted if name not in found]
+          if missing:
+              sys.exit(f"checksums.txt lists no {' and no '.join(missing)}")
+          print("\n".join(f"{found[name]}  {name}" for name in wanted))
+          PY
+          cat upload.sha256
+
+          while read -r _ name; do
+            gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist --pattern "$name"
+          done < upload.sha256
+          (cd dist && sha256sum --strict -c ../upload.sha256)
+          # dist/ holds the listed files and nothing else.
+          diff <(awk '{ print $2 }' upload.sha256 | sort) <(ls dist | sort)
           ls -l dist
 
       # Trusted Publishing (OIDC): pypi.org trusts release-verify.yml in the
