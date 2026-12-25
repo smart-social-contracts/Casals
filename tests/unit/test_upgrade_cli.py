@@ -112,7 +112,7 @@ def test_templates_are_saved_again_by_a_controller_and_nothing_is_uploaded(monke
     ic.updates[("be", "section_set")] = {"ok": True}
     uploaded = stubbed(monkeypatch, ic)
     out = upgrade.run_upgrade(ic, "casals.json", "test", wasms=[], contents=[], stands=[], sections=[],
-                              project_root=".", templates=True)
+                              project_root=".", templates=True, save_templates=["Realms"])
     assert out["ok"] and uploaded == []
     assert out["rows"] == [{"canister": "section Realms", "result": "saved", "detail": "was written by nobody known"}]
     sent = [json.loads(a[2]) for op, a, _ in ic.calls if op == "call_update" and a[1] == "section_set"]
@@ -140,8 +140,59 @@ def test_templates_also_names_the_adopted_canisters_no_controller_vouched_for(mo
     ic.updates[("be", "section_set")] = {"ok": True}
     stubbed(monkeypatch, ic)
     out = upgrade.run_upgrade(ic, "casals.json", "staging", wasms=[], contents=[], stands=[], sections=[],
-                              project_root=".", templates=True)
+                              project_root=".", templates=True, save_templates=["Realms"])
     assert [r for r in out["rows"] if r["result"] == "not vouched"] == [
         {"canister": "old", "result": "not vouched", "detail": "gets no top-ups until a controller registers it again: "
          "casals -e staging --conductor be register r1 old o-id frontend"}]
     assert out["ok"]
+
+
+GIVEN = {"commanders": [{"principal": "eve", "permissions": ["*"]}],
+         "canisters": [{"name": "{stand}-baton", "wasm": "orchestration-baton@2.5.0",
+                        "install_arg": {"top_commander": "$self"}, "controllers": ["$multisig"]},
+                       {"name": "{stand}-backend", "wasm": "w", "controllers": ["eve", "$this"],
+                        "config": [{"canister": "aaaaa-aa", "method": "update_settings", "arg": "(record {})"}]}]}
+
+
+def templates_run(monkeypatch, sections, **kw):
+    ic = conductor(controllers=["op", "ops"])
+    ic.queries[("be", "orchestra_get")] = view(sections=sections)
+    ic.updates[("be", "section_set")] = {"ok": True}
+    stubbed(monkeypatch, ic)
+    out = upgrade.run_upgrade(ic, "casals.json", "test", wasms=[], contents=[], stands=[], sections=[],
+                              project_root=".", templates=True, **kw)
+    saved = [json.loads(a[2])["section"] for op, a, _ in ic.calls if op == "call_update" and a[1] == "section_set"]
+    return out, {r["canister"]: (r["result"], r["detail"]) for r in out["rows"]}, saved
+
+
+def test_a_template_someone_but_a_controller_wrote_is_listed_and_never_saved(monkeypatch):
+    sections = [{"name": "Ed", "template": GIVEN, "template_by": "eve"},
+                {"name": "Ops", "template": GIVEN, "template_by": "ops"}]
+    out, rows, saved = templates_run(monkeypatch, sections, save_templates=["Ed", "Ops"], ask=lambda q: True)
+    assert saved == []
+    assert rows["section Ed"][0] == "listed" and "written by eve, not a controller of the conductor" in rows["section Ed"][1]
+    assert rows["section Ops"] == ("skipped", "written by ops, a controller of the conductor")
+    assert out["ok"]
+
+
+def test_a_template_with_no_writer_is_shown_and_saved_only_once_confirmed(monkeypatch, capsys):
+    sections = [{"name": "Old", "template": GIVEN, "template_by": ""}]
+    asked = []
+    out, rows, saved = templates_run(monkeypatch, sections, ask=lambda q: asked.append(q) or False)
+    shown = capsys.readouterr().err
+    for line in ("commander eve: *", "{stand}-baton: orchestration-baton@2.5.0, install argument {\"top_commander\": \"$self\"}",
+                 "{stand}-backend controllers: eve, $this", "{stand}-backend config call: aaaaa-aa update_settings (record {})"):
+        assert line in shown, line
+    assert asked == ["Save the template of section Old as yours? [y/N] "]
+    assert saved == [] and rows["section Old"] == ("not saved", "not confirmed") and not out["ok"]
+    out, rows, saved = templates_run(monkeypatch, sections, ask=lambda q: True)
+    assert saved == ["Old"] and rows["section Old"][0] == "saved" and out["ok"]
+
+
+def test_without_a_terminal_a_template_is_saved_only_when_its_section_is_named(monkeypatch):
+    sections = [{"name": "Old", "template": GIVEN}, {"name": "Older", "template": GIVEN}]
+    out, rows, saved = templates_run(monkeypatch, sections)
+    assert saved == [] and not out["ok"]
+    assert rows["section Old"] == ("not saved", "no terminal to ask: pass --save-template Old once you have read it")
+    out, rows, saved = templates_run(monkeypatch, sections, save_templates=["Older"])
+    assert saved == ["Older"] and rows["section Old"][0] == "not saved"

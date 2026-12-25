@@ -98,8 +98,13 @@ def _build_parser() -> argparse.ArgumentParser:
     upg_p.add_argument("--section", action="append", default=[], metavar="NAME", help="only canisters in this section (repeatable)")
     upg_p.add_argument("--yes", "-y", action="store_true", help="reserved; upgrades never ask")
     upg_p.add_argument("--templates", action="store_true",
-                       help="save every stand template again as you, a controller of the conductor (once, after "
-                            "upgrading a conductor that did not keep who wrote a template); --section limits it")
+                       help="as a controller of the conductor, once after upgrading a conductor that did not keep who "
+                            "wrote a template: show each template written before that (its commanders, controllers "
+                            "and config calls) and save it again as yours when you confirm it; templates written by "
+                            "someone else are listed, never saved; --section limits it")
+    upg_p.add_argument("--save-template", action="append", default=[], metavar="SECTION",
+                       help="with --templates and no terminal to ask: save SECTION's template as yours, once you have "
+                            "read it (repeatable)")
     upg_p.add_argument("--release", metavar="MANIFEST",
                        help="move whole stands (--stand/--section) to this casals-release.json, every member in "
                             "lockstep through the stand's baton: a path, https:// URL or release:owner/repo@tag")
