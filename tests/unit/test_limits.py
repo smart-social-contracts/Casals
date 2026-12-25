@@ -349,3 +349,36 @@ def test_a_registered_canister_counts_toward_the_stands_holding():
     assert "stand_canisters" in call("canister_register", "ann", stand="d1", name="r2", canister_id="r2-id")["error"]
     assert "stand_canisters" in call("canister_set", "ann", canister="c2", stand="d1")["error"]  # nor by a move
     assert call("canister_register", stand="d1", name="r2", canister_id="r2-id")["ok"]  # a controller may
+
+
+def test_a_stand_top_up_counts_every_canister_before_its_cycles_move(monkeypatch):
+    import fake_chain
+    from test_cycles_and_reads import funded
+
+    cid = funded()
+    second = call("canister_create", stand="d1", name="api2", wasm="app@1", controllers=["$self", "$this", "msig"])
+    state["canisters"][second["canister_id"]]["controllers"] = ["conductor"]
+    Stand["d1"].limits = {"canister_topups_per_day": 1}
+    grant("ann", "stand:d1", "cycles.top_up")
+    real, inside = fake_chain.deposit, []
+
+    def deposit(to, cycles):
+        if to == cid and not inside:  # a top-up of api2 while the stand's deposit to api is in flight
+            inside.append(call("cycles_top_up", "ann", canister="api2", amount=5 * 10**11))
+        return (yield from real(to, cycles))
+
+    monkeypatch.setattr(fake_chain, "deposit", deposit)
+    assert call("cycles_top_up", "ann", stand="d1", amount=5 * 10**11)["ok"]
+    assert "'api2' may get 1 top-ups" in inside[0]["error"]
+    assert [limits.count_today(Canister[n].topups) for n in ("api", "api2")] == [1, 1]
+
+
+def test_what_a_stand_top_up_counted_for_canisters_it_did_not_reach_is_taken_back():
+    from test_cycles_and_reads import funded
+
+    funded()
+    call("canister_create", stand="d1", name="api2", wasm="app@1", controllers=["$self", "$this", "msig"])
+    grant("ann", "stand:d1", "cycles.top_up")
+    state["fail"]["deposit"] = "the ledger is down"
+    assert "the ledger is down" in call("cycles_top_up", "ann", stand="d1", amount=5 * 10**11)["error"]
+    assert [limits.count_today(Canister[n].topups) for n in ("api", "api2")] == [0, 0]

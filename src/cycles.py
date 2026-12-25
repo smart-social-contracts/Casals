@@ -147,24 +147,26 @@ def cycles_top_up(principal, args):
             amounts.append(p["topup"] if c.cycles < p["min"] else 0)
         else:
             amounts.append(int(args.get("amount", p["topup"])))
-    uses = [check_topup(c, principal, amount) if amount > 0 else 0  # every limit before any cycles move
+    # Every limit checked, and every use counted, in one step before any cycles move: a top-up in flight meanwhile
+    # sees what this one is about to send, to every canister of the stand.
+    targets = [Canister.load(c._id) if c is not None else None for c in targets]
+    uses = [check_topup(c, principal, amount) if c is not None and amount > 0 else 0
             for c, amount in zip(targets, amounts)]
-    out = []
     for c, amount, use in zip(targets, amounts, uses):
+        if c is not None and amount > 0:
+            c.topups = limits.counted(c.topups, use)
+    out = []
+    for k, (c, amount, use) in enumerate(zip(targets, amounts, uses)):
         if c is None:
             continue
         if amount > 0:
             c = Canister.load(c._id)  # the previous target's await may have outlived this row
             if c is None:
                 continue
-            # Counted before the await, so that two top-ups in flight cannot both pass the limit.
-            c.topups = limits.counted(c.topups, use)
             try:
                 yield from spend(c.canister_id, amount)
             except Exception:
-                c = Canister.load(c._id)
-                if c is not None:
-                    c.topups = limits.counted(c.topups, -use)
+                uncount(list(zip(targets, amounts, uses))[k:])  # this one and the ones not reached
                 raise
             c = Canister.load(c._id)
             if c is None:
@@ -172,6 +174,15 @@ def cycles_top_up(principal, args):
             c.cycles += amount
         out.append({"canister": c.name, "topped_up": amount})
     return {"topped_up": out, "treasury": treasury()}
+
+
+def uncount(rest):
+    """Take back what was counted for the top-ups that did not happen."""
+    for c, amount, use in rest:
+        if c is not None and amount > 0:
+            c = Canister.load(c._id)
+            if c is not None:
+                c.topups = limits.counted(c.topups, -use)
 
 
 @op("controller")
