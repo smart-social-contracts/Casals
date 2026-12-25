@@ -1,5 +1,4 @@
 import json
-import re
 
 from ic_python_db import Boolean, Database, Entity, Integer, ManyToOne, OneToMany, String
 
@@ -17,7 +16,20 @@ def wire(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-CHECKSUM = re.compile(r"sha256:[0-9a-fA-F]+")  # an access-code slot's checksum, whole or cut short
+HEX = frozenset("0123456789abcdefABCDEF")
+
+
+def hidden(text):
+    """``text`` with each access-code checksum in it (``sha256:`` and its hex digits, whole or cut short) written
+    ``sha256:hidden``. Without the re module: the conductor's runtime has none."""
+    out, i = [], 0
+    while (j := text.find("sha256:", i)) >= 0:
+        k = j + 7
+        while k < len(text) and text[k] in HEX:
+            k += 1
+        out.append(text[i:j] + ("sha256:hidden" if k > j + 7 else "sha256:"))
+        i = k
+    return "".join(out) + text[i:]
 
 
 def hide_checksums(value, may_see=None, scope="orchestra"):
@@ -29,7 +41,7 @@ def hide_checksums(value, may_see=None, scope="orchestra"):
     if isinstance(value, list):
         return [hide_checksums(v, may_see, scope) for v in value]
     if isinstance(value, str) and "sha256:" in value and not (may_see and may_see(scope)):
-        return CHECKSUM.sub("sha256:hidden", value)
+        return hidden(value)
     return value
 
 
