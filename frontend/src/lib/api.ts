@@ -45,6 +45,10 @@ export interface CanisterRow {
   section: string;
   stand_built_at: number;
   build_error: string;
+  /** Registered by somebody rather than created by the conductor (absent from conductors before this field). */
+  adopted?: boolean;
+  /** An adopted canister a controller of the conductor vouched for: its stand's own again. */
+  vouched?: boolean;
 }
 
 export interface StandRow {

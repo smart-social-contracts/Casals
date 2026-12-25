@@ -4,6 +4,7 @@
  */
 
 import type { CanisterRow, OrchestraView, SectionView, StandView } from './api';
+import type { ConductorAct } from './conductorRefusals.ts';
 
 export type OrchestraLayout = 'list' | 'diagram' | 'control';
 
@@ -98,6 +99,26 @@ export interface ActionContext {
   isController: boolean;
   /** May the session use `permissionKey` on this row's stand? */
   allows: (row: ListRow, permissionKey: string) => boolean;
+  /** What the conductor would refuse this caller on this row, in its own words (conductorRefusals.ts); null when not. */
+  refusal?: (row: ListRow, act: ConductorAct) => string | null;
+}
+
+/** The conductor operation behind each toolbar action that the conductor may refuse on a given canister. */
+const CONDUCTOR_ACT: Partial<Record<ListAction, ConductorAct>> = {
+  deploy: 'deploy', bundle: 'bundle', snapshot: 'snapshot', revert: 'restore', stop: 'stop', start: 'start',
+};
+
+/** For each toolbar action, the conductor's refusal on the first selected row it would refuse; absent when none. */
+export function listActionReasons(selected: ListRow[], ctx: ActionContext): Partial<Record<ListAction, string>> {
+  const out: Partial<Record<ListAction, string>> = {};
+  if (!ctx.refusal) return out;
+  for (const [action, act] of Object.entries(CONDUCTOR_ACT) as Array<[ListAction, ConductorAct]>) {
+    for (const r of selected) {
+      const why = ctx.refusal(r, act);
+      if (why) { out[action] = why; break; }
+    }
+  }
+  return out;
 }
 
 /** A canister that serves assets — the only kind a bundle can be deployed to
@@ -119,7 +140,8 @@ export function canOnRow(row: ListRow, action: ListAction, ctx: ActionContext): 
  *   (the modals are per-canister); the bundle one only on a frontend.
  * - Rename and Delete never touch Casals core canisters.
  * - Stop needs a selected canister that is not stopped; Start one that is.
- * - Every action needs the permission on every selected row.
+ * - Every action needs the permission on every selected row, and none the
+ *   conductor would refuse on any of them (`ctx.refusal`).
  */
 export function listActionState(selected: ListRow[], ctx: ActionContext): Record<ListAction, boolean> {
   const off: Record<ListAction, boolean> = {
@@ -127,7 +149,8 @@ export function listActionState(selected: ListRow[], ctx: ActionContext): Record
     start: false, rename: false, tags: false, delete: false,
   };
   if (!selected.length) return off;
-  const all = (action: ListAction) => selected.every((r) => canOnRow(r, action, ctx));
+  const refused = listActionReasons(selected, ctx);
+  const all = (action: ListAction) => !refused[action] && selected.every((r) => canOnRow(r, action, ctx));
   const one = selected.length === 1;
   const anyCore = selected.some((r) => r.core);
   const stopped = selected.map((r) => r.canister.status === 'stopped');
