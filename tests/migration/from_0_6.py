@@ -356,7 +356,8 @@ def main():
           {"from": "0.6", "events": EVENTS, "wasms": len(FIXTURE["wasms"]), "grants": 5, "templates_not_carried": [],
            "pool_not_carried": [FREE], "permissions_not_carried": [
                {"scope": "section:Demo", "principal": SECTION_COMMANDER, "keys": ["canister.tag"]},
-               {"scope": "stand:Rust", "principal": SLOT, "keys": ["canister.revert", "canister.snapshot"]}]})
+               # The event names the slot it did not carry in full as sha256:hidden; its grant row keeps the checksum.
+               {"scope": "stand:Rust", "principal": "sha256:hidden", "keys": ["canister.revert", "canister.snapshot"]}]})
     print("instructions per batch:", (migrated[0]["payload"].get("instructions") if migrated else state))
     act(c)
     after_act, events_after_act = export(c), events(c)
