@@ -1,4 +1,5 @@
 import json
+import re
 
 from ic_python_db import Boolean, Database, Entity, Integer, ManyToOne, OneToMany, String
 
@@ -14,6 +15,22 @@ KEPT_BATCH = 50  # rows the backfill of Governor reads per message, once the pro
 def wire(value):
     """JSON text as the conductor writes it everywhere, on a laptop as on the canister: non-ASCII as it is."""
     return json.dumps(value, ensure_ascii=False)
+
+
+CHECKSUM = re.compile(r"sha256:[0-9a-fA-F]+")  # an access-code slot's checksum, whole or cut short
+
+
+def hide_checksums(value, may_see=None, scope="orchestra"):
+    """``value`` with every access-code checksum in it, at any depth and in any string, written ``sha256:hidden``,
+    unless ``may_see(scope)`` for the scope it is under: the ``scope`` of the object it is in, else the one around."""
+    if isinstance(value, dict):
+        here = value.get("scope") if isinstance(value.get("scope"), str) and value.get("scope") else scope
+        return {k: hide_checksums(v, may_see, here) for k, v in value.items()}
+    if isinstance(value, list):
+        return [hide_checksums(v, may_see, scope) for v in value]
+    if isinstance(value, str) and "sha256:" in value and not (may_see and may_see(scope)):
+        return CHECKSUM.sub("sha256:hidden", value)
+    return value
 
 
 def size(value):

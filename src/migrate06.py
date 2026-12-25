@@ -15,7 +15,8 @@ table, so no message reads a whole table. docs/migrations/0.6.md maps every 0.6 
 
 import chain
 from ic_python_db import Database
-from model import Canister, Event, Grant, Orchestra, Section, Stand, Wasm, keep_governor, keep_row, loads as read_json, orchestra
+from model import (Canister, Event, Grant, Orchestra, Section, Stand, Wasm, hide_checksums, keep_governor, keep_row,
+                   loads as read_json, orchestra)
 from op import op
 from orchestra import new_read_key
 from rounds import step
@@ -96,13 +97,15 @@ def grant(scope, entry):
                                                         principal=entry["principal"])
     g.permissions = sorted(set(g.permissions) | set(permissions(entry.get("permissions", ""))))
     narrow = sorted(set(keys06(entry.get("permissions", ""))) & WIDER)
+    # The migrated event names a slot as sha256:hidden: its grant row (grant_list at that scope) has the checksum.
+    slot = hide_checksums(entry["principal"])
     if narrow and "*" not in g.permissions:
-        progress.setdefault("narrow", []).append({"scope": scope, "principal": entry["principal"], "keys": narrow})
+        progress.setdefault("narrow", []).append({"scope": scope, "principal": slot, "keys": narrow})
     listed = [c for c in calls(entry.get("calls")) if c not in g.calls]
     if {"canister.call", "*"} & set(permissions(entry.get("permissions", ""))):
         g.calls = g.calls + listed
     elif listed:  # 0.6 ran a call only for an entry that held canister.call; here calls add up across a scope's chain
-        progress.setdefault("narrow", []).append({"scope": scope, "principal": entry["principal"], "calls": listed})
+        progress.setdefault("narrow", []).append({"scope": scope, "principal": slot, "calls": listed})
 
 
 def policy(data):

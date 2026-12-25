@@ -4,7 +4,7 @@ import cycles
 from batons import READS
 from fake_chain import ANONYMOUS, state
 from kit import call, grant
-from model import Canister, Event, Stand, orchestra, each
+from model import Canister, Event, Stand, each, orchestra, wire
 from op import run
 from test_canisters import catalog, created
 
@@ -335,3 +335,30 @@ def test_a_top_up_writes_nothing_to_a_row_deleted_during_it(monkeypatch):
     monkeypatch.setattr(fake_chain, "deposit", deposit)
     assert call("cycles_top_up", "ann", canister="api", amount=10**11)["ok"]
     assert Canister["api"] is None
+
+
+def test_no_event_shows_a_slot_at_any_depth_to_who_may_not_assign_it():
+    funded()
+    grant("rob", "orchestra", "canister.lifecycle")  # reads every event, assigns nothing
+    grant("sam", "stand:d1", "grant.assign")  # assigns on stand d1 only
+    slot, other = "sha256:" + "ab" * 32, "sha256:" + "cd" * 32
+    Event(type="migrated", stand_id=Stand["d1"]._id, payload={"permissions_not_carried": [{"scope": "stand:d1", "principal": slot},
+                                                                {"scope": "section:s2", "principal": other}],
+          "note": f"left {other} as it was", "cut": {"cut": f'[{{"p": "{slot[:40]}'}})  # an event on d1, as one kept before
+    seen = {who: wire(next(e["payload"] for e in call("orchestra_events", who)["events"] if e["type"] == "migrated"))
+            for who in ("rob", "sam", "ctl")}
+    assert "ab" * 8 not in seen["rob"] and "cd" * 8 not in seen["rob"] and seen["rob"].count("sha256:hidden") == 4
+    assert slot in seen["sam"] and "cd" * 8 not in seen["sam"]  # its own stand's slot, not another section's
+    assert slot in seen["ctl"] and other in seen["ctl"]
+
+
+def test_the_audit_of_orchestra_up_keeps_no_slot():
+    from op import Args, kept
+
+    slot = "sha256:" + "ab" * 32
+    grants = [{"scope": "section:App", "principal": slot, "permissions": ["*"]}]
+    assert wire(kept(Args({"name": "demo", "grants": grants}))).count("sha256:hidden") == 1
+    big = Args({"name": "demo", "grants": grants * 40, "sections": [{"name": "x" * 3000}]})
+    big["grants"]
+    assert "ab" * 4 not in wire(kept(big))  # nor in the cut of a list too long to keep whole
+    assert kept(Args({"scope": "stand:d1", "principal": slot}))["principal"] == slot  # a grant op's own slot

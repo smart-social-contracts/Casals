@@ -1,7 +1,7 @@
 import chain
 import rounds
 from auth import authorize
-from model import Canister, Event, clip, first, loads, size, wire
+from model import Canister, Event, clip, first, hide_checksums, loads, size, wire
 
 OPS = {}
 # Kept out of the audit: an access code, and a member's notification address (me_set), which only the readers of
@@ -73,8 +73,10 @@ CUT = 160  # UTF-8 bytes kept of an argument of the op that does not fit whole
 def kept(args):
     """What an event keeps of an op's arguments, at most AUDIT_MAX bytes: all of them when they fit. Else the op's own
     arguments first and the smallest first, each whole while it fits, else its first CUT bytes as JSON with its size;
-    then whatever else fits whole. The count of arguments left out is under "(dropped)"."""
-    payload = {k: v for k, v in dict.items(args) if k not in SECRET}
+    then whatever else fits whole. The count of arguments left out is under "(dropped)". No access-code checksum is
+    kept but the op's own ``principal`` (a grant op's slot, which orchestra_events shows to who may assign it): one in
+    a list of grants (orchestra_up) is kept as ``sha256:hidden``."""
+    payload = {k: v if k == "principal" else hide_checksums(v) for k, v in dict.items(args) if k not in SECRET}
     if size(payload) <= AUDIT_MAX:
         return payload
     read = getattr(args, "read", set())

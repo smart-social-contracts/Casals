@@ -153,7 +153,8 @@ def test_a_06_conductor_is_carried_over():
         "from": "0.6", "events": 3, "wasms": 2, "grants": 5, "templates_not_carried": ["Demo"],
         "pool_not_carried": ["idle"], "permissions_not_carried": [
             {"scope": "section:Demo", "principal": "lead", "keys": ["canister.tag"]},
-            {"scope": "stand:Motoko", "principal": "sha256:abc", "keys": ["canister.revert", "canister.snapshot"]}]}
+            {"scope": "stand:Motoko", "principal": "sha256:hidden", "keys": ["canister.revert", "canister.snapshot"]}]}
+    assert Grant["stand:Motoko|sha256:abc"] is not None  # the slot keeps its checksum; the event names none
     assert call("migration_get") == {"ok": True, "from": "0.6", "pending": False, "table": None, "next_id": None,
                                      "instructions": []}
 

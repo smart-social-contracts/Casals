@@ -3,7 +3,8 @@ import limits
 import progress
 from auth import Unauthorized, grants, holds, is_monitor, reader_scopes, readable
 from canisters import share_viewers
-from model import Canister, Event, Section, Stand, first, fitted, orchestra, page_of, reindex_batch, reindex_pending, size
+from model import (Canister, Event, Section, Stand, first, fitted, hide_checksums, orchestra, page_of, reindex_batch,
+                   reindex_pending, size)
 from op import SECRET, op
 from rounds import step
 from snapshots import check_keep
@@ -119,15 +120,19 @@ def orchestra_events(principal, args):
             seen[cid] = bool(c) and (not c.adopted or c.vouched) and readable(scopes, f"stand:{c.stand.name}")
         return seen[cid]
 
+    assigns = {}
+
+    def may_assign(scope):
+        if scope not in assigns:
+            assigns[scope] = holds(principal, "grant.assign", scope)
+        return assigns[scope]
+
     def payload(e):
         """What the audit keeps of an op's arguments, but for what no reader sees: a notification address (kept by
-        conductors before this one), and the checksum of an access-code slot for whoever may not assign grants there."""
+        conductors before this one), and, at any depth, the checksum of an access-code slot for whoever may not assign
+        grants where it is (an event from before this conductor, or one carried over from 0.6, may hold one)."""
         out = {k: v for k, v in (e.payload or {}).items() if k not in SECRET}
-        slot = out.get("principal")
-        if isinstance(slot, str) and slot.startswith("sha256:") and \
-                not holds(principal, "grant.assign", str(out.get("scope") or "orchestra")):
-            out["principal"] = "sha256:hidden"
-        return out
+        return hide_checksums(out, may_assign)
 
     keep = [e for e in evs if mine(e)
             and args.get("type", e.type) == e.type and args.get("canister_id", e.canister_id) == e.canister_id]
