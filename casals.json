@@ -130,7 +130,7 @@
   },
   "governance": {
     "multisig": {
-      "wasm": "orchestration-multisig@1.8.0",
+      "wasm": "orchestration-multisig@1.9.0",
       "kind": "backend",
       "mode": "managed",
       "signers": [
@@ -189,10 +189,20 @@
         "sha256": "4e7c720ebfa77d6c75c4a54d7f8af91f532ce1ec2035f014e39a3396201af924"
       },
       {
+        "family": "orchestration-multisig",
+        "version": "1.9.0",
+        "source": "local:seed/templates/orchestration-multisig@1.9.0.wasm.gz"
+      },
+      {
         "family": "orchestration-baton",
         "version": "1.6.1",
         "source": "local:seed/templates/orchestration-baton@1.6.1.wasm.gz",
         "sha256": "17d48d24c0d17c6020e54cb770cb58839da78d7907d905bdf6748de2d732aef4"
+      },
+      {
+        "family": "orchestration-baton",
+        "version": "2.5.0",
+        "source": "local:seed/templates/orchestration-baton@2.5.0.wasm.gz"
       },
       {
         "family": "hello-world-motoko",
@@ -308,7 +318,7 @@
               "name": "motoko-baton",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "orchestration-baton@1.6.1",
+              "wasm": "orchestration-baton@2.5.0",
               "install_arg": {
                 "top_commander": "$self"
               },
@@ -375,7 +385,7 @@
               "name": "rust-baton",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "orchestration-baton@1.6.1",
+              "wasm": "orchestration-baton@2.5.0",
               "install_arg": {
                 "top_commander": "$self"
               },
@@ -442,7 +452,7 @@
               "name": "python-baton",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "orchestration-baton@1.6.1",
+              "wasm": "orchestration-baton@2.5.0",
               "install_arg": {
                 "top_commander": "$self"
               },
