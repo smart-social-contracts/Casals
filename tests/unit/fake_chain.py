@@ -81,7 +81,9 @@ def now():
 
 
 def instructions():
-    return 0
+    """0, or what a test counts (``state["instructions"]``, a number or a function)."""
+    spent = state.get("instructions", 0)
+    return spent() if callable(spent) else spent
 
 
 def balance():

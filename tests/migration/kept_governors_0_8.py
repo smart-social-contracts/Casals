@@ -6,8 +6,11 @@ Baton and multisig its rows and its records name, whatever row names one afterwa
 1. Install the release, and orchestra_up a sheet as casals up sends one: the multisig, and two stands with a Baton and a
    backend each, all canisters of PocketIC's the conductor controls, adopted with their code's labels. A grant of *
    on the whole orchestra to a principal that is not a controller of the conductor.
-2. On the release, a controller drops the second Baton's row: only the audit of orchestra_up still names it.
-3. Upgrade to this branch and let its rounds run (the backfill of the kept ids after an upgrade).
+2. On the release, a controller drops the second Baton's row: only the audit of orchestra_up still names it. Then
+   64 canisters registered on another stand, each with some 400 KB of files: large rows after the Batons' (the
+   release's audit cuts an op's arguments past 2000 characters to their names, so its events are small).
+3. Upgrade to this branch and let its rounds run (the backfill of the kept ids after an upgrade, which reads one row
+   at a time within a budget per message): no round traps (no reindex_failed event).
 4. A controller drops the first Baton's row and the multisig's too. For the holder of *: a config call to either
    Baton's id or to the multisig's is refused, one to a canister of its own stand or to one no row and no record
    names is taken; each Baton registered
@@ -36,6 +39,7 @@ OPS = principal("orchestra-wide-operator")
 BATON, MULTISIG = "orchestration-baton@2.2.0", "orchestration-multisig@1.8.0"
 REFUSED = ("a Baton, a multisig or an adopted canister", "is a Baton, a multisig, an adopted canister or one of the "
            "conductor's own canisters: only a controller", "is a Baton or a multisig: only a controller")
+BIG_ROWS, BIG_BYTES = 64, 400_000
 failures = []
 
 
@@ -101,8 +105,18 @@ def main():
     shown = {x["name"]: x.get("wasm") for x in c.run("orchestra_get", {}, query=True).get("canisters", [])}
     check("the release shows the Baton rows", (shown.get("s1-baton"), shown.get("s2-baton")), (BATON, BATON))
     ok(c.run("canister_delete", {"canister": "s2-baton"}), "the release drops the second Baton's row")
+    ok(c.run("stand_create", {"section": "Product", "name": "big"}), "a stand for large rows")
+    for n in range(BIG_ROWS):
+        ok(c.run("canister_register", {"stand": "big", "name": f"big-{n}", "canister_id": canister_of_its_own(c)}),
+           f"large row {n}")
+        ok(c.run("canister_set", {"canister": f"big-{n}", "files": {"/big.txt": f"{n:03}" + "x" * BIG_BYTES}}),
+           f"its files {n}")
     check("upgrade to this branch", c.install(a.new, "upgrade"), "")
-    settle(c)
+    settle(c, 120)
+    c.wait(seconds=1000)  # past the rounds' watchdog (900 s), which reports a round that trapped
+    settle(c, 5)
+    check("no round of the upgrade trapped", [e.get("payload") for e in c.run(
+        "orchestra_events", {"type": "reindex_failed"}, query=True).get("events", [])], [])
 
     ok(c.run("canister_delete", {"canister": "s1-baton"}), "a controller drops the first Baton's row")
     ok(c.run("canister_delete", {"canister": "multisig"}), "and the multisig's")

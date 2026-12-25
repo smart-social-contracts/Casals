@@ -183,3 +183,32 @@ def test_only_a_canister_id_is_kept():
     keep_governor("b-id", "baton")
     assert kept_ids() == {"b-id": "baton"}
 
+
+def test_one_message_of_the_backfill_stops_past_its_budget_and_reads_one_row_at_least():
+    from model import KEPT_BUDGET
+
+    for n in range(7):
+        Event(type="canister_create", canister_id=f"b{n}-id", payload={"wasm": BATON_WASM, "big": "x" * 1000})
+    rows = []
+    state["instructions"] = lambda: 4_000_000_000 * len(rows)  # each row read costs 4 B instructions
+    real = Event.load
+
+    def load(id):
+        rows.append(id)
+        return real(id)
+
+    Event.load = load
+    try:
+        _system("props_moved", 1)
+        _system("governors", 2)  # the events
+        _system("governors_from", 1)
+        reindex_batch()
+        assert len(rows) == 3 and _system("governors_from") == 4  # 12 B > the 10 B budget after the third row
+        state["instructions"] = lambda: 2 * KEPT_BUDGET  # over the budget from the start of a message
+        reindex_batch()
+        assert len(rows) == 4 and _system("governors_from") == 5  # one row all the same
+        while not reindex_batch():
+            pass
+    finally:
+        Event.load = real
+    assert set(kept_ids()) == {f"b{n}-id" for n in range(7)} and not reindex_pending()

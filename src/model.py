@@ -9,7 +9,9 @@ PAGE_MAX = 500
 # Rows the backfill moves per message. One 289 KB row (the largest on the staging snapshot) took 5.8 billion
 # instructions of the 40 billion an update may run; the median row took 7 million (PocketIC, 11 Nov 2026).
 PROPS_BATCH = 1
-KEPT_BATCH = 50  # rows the backfill of Governor reads per message, once the props are out of the Canister rows
+# Instructions one message of the backfill of Governor spends at most, of the 40 billion an update may: it reads one
+# row at a time, as rows are not bounded in size (events had no limit before AUDIT_MAX), and stops past this.
+KEPT_BUDGET = 10_000_000_000
 
 
 def wire(value):
@@ -508,15 +510,23 @@ KEPT_FROM = ((Canister, kept_from_canister), (Deployment, kept_from_deployment),
 
 
 def keep_governors_batch():
-    """One page of the backfill of Governor from the rows (KEPT_FROM), then the orchestra's multisig."""
+    """One message of the backfill of Governor from the rows (KEPT_FROM): row after row, from where the last message
+    stopped, until this one has spent KEPT_BUDGET instructions, and at least one row; then the orchestra's multisig."""
     done = _system("governors")
     cls, keep = KEPT_FROM[done]
-    rows, nxt = page(cls, _system("governors_from") or 1, KEPT_BATCH)
-    for row in rows:
-        keep(row)
-    _system("governors_from", nxt or 1)
-    if not nxt:
+    at, last = _system("governors_from") or 1, cls.max_id()
+    while at <= last:
+        row = cls.load(str(at))
+        at += 1
+        if row is not None:
+            keep(row)
+        if chain.instructions() > KEPT_BUDGET:
+            break
+    if at > last:
+        _system("governors_from", 1)
         _system("governors", done + 1)
+    else:
+        _system("governors_from", at)
     if _system("governors") >= len(KEPT_FROM):
         keep_governor(resolve(orchestra().multisig_id), "multisig")
 
