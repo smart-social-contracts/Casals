@@ -42,6 +42,7 @@
   import { batonConsoleUrl, batonIdInStand, governanceConsoleUrl } from '$lib/orchestrationNav';
   import { browserTreeStorage, orchestraOpenPlan, readCachedTree, writeCachedTree } from '$lib/treeCache';
   import { isAuthenticated, isController, principal } from '$lib/auth';
+  import { get } from 'svelte/store';
   import { toasts } from '$lib/stores/toast';
   import { copyText } from '$lib/clipboard';
   import { readCallError } from '$lib/callError';
@@ -238,7 +239,7 @@
         loadView(),
         wasmList().catch(() => [] as Wasm[]),
       ]);
-      writeCachedTree(backendCanisterId(), tree, browserTreeStorage());
+      writeCachedTree(backendCanisterId(), get(principal), tree, browserTreeStorage());
       void loadCycles();
     } catch (e: any) {
       if (!opts.background || !tree) error = e?.message ?? String(e);
@@ -265,7 +266,7 @@
 
   onMount(() => {
     orchestraView = readOrchestraView(typeof localStorage === 'undefined' ? null : localStorage);
-    const plan = orchestraOpenPlan(readCachedTree(backendCanisterId(), browserTreeStorage()));
+    const plan = orchestraOpenPlan(readCachedTree(backendCanisterId(), get(principal), browserTreeStorage()));
     if (plan.tree && 'orchestra' in plan.tree) {
       tree = plan.tree as unknown as OrchestraView;
       loading = false;
