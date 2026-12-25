@@ -397,7 +397,8 @@ def canister_create(principal, args):
 @op("canister.create", at="stand")
 def canister_register(principal, args):
     """Adopt an existing canister into a stand. It counts as the stand's own (its config calls, controllers, top-ups)
-    only when a controller of the conductor adopts it; a controller who registers a row already adopted vouches for it."""
+    only when a controller of the conductor adopts it; a controller who registers a row already adopted, in the stand
+    and under the name it has, vouches for it."""
     cid = args["canister_id"]
     chain.canonical(cid, "canister_id")  # so that one canister has one text to be found by
     kind = check_kind(args.get("kind", "backend"))
@@ -409,6 +410,12 @@ def canister_register(principal, args):
     controller = chain.is_controller(principal)
     known = first(Canister, "canister_id", cid)
     if known and known.adopted and controller:
+        here = known.stand.name if known.stand else ""
+        if (here, known.name) != (args["stand"], args["name"]):
+            # Not the row the controller meant: whoever registered it chose its stand, and would get it as its own.
+            raise ValueError(f"{cid} is already in the orchestra as '{known.name}' on stand '{here}', not as "
+                             f"'{args['name']}' on stand '{args['stand']}': a controller vouches for a row only in "
+                             "its stand and under its name; delete it or register it as it is")
         known.vouched = True
         return {"canister_id": cid, "name": known.name, "vouched": True}
     if known:  # or whoever may deploy on one stand could reach another's

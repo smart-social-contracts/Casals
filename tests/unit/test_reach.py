@@ -338,3 +338,16 @@ def test_a_name_somebody_registered_resolves_to_nothing_until_a_controller_vouch
     home = Canister(name="casals-store-row", canister_id="store", adopted=True)  # the conductor's own, from before
     home.stand = Stand["d2"]
     assert orchestra().store_id == "store" and resolve("$canister:casals-store-row") == "store"
+
+
+def test_a_controller_vouches_for_a_row_only_in_the_stand_and_under_the_name_it_has():
+    catalog()
+    grant("ann", "stand:d1", "canister.create")
+    assert call("canister_register", "ann", stand="d1", name="a-x", canister_id="x-id")["ok"]
+    out = call("canister_register", stand="d2", name="x", canister_id="x-id")  # a controller meaning another stand
+    assert "x-id is already in the orchestra as 'a-x' on stand 'd1', not as 'x' on stand 'd2'" in out["error"]
+    assert not Canister["a-x"].vouched and Canister["x"] is None
+    assert "as 'a-x' on stand 'd1'" in call("canister_register", stand="d1", name="x", canister_id="x-id")["error"]
+    assert not Canister["a-x"].vouched
+    assert call("canister_register", stand="d1", name="a-x", canister_id="x-id")["vouched"]
+    assert Canister["a-x"].vouched
