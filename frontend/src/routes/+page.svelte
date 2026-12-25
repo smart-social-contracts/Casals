@@ -60,6 +60,7 @@
   import { sortCanistersForDisplay, isCasalsCanister } from '$lib/orchestraGovernance';
   import { canActOnCanister, canActOnStand } from '$lib/commanderPermissions';
   import { conductorRefusal, type ConductorAct, type RefusalContext } from '$lib/conductorRefusals';
+  import { payloadShortening, readablePayload } from '$lib/eventPayload';
   import { createOrchestrationLogPoll } from '$lib/orchestrationLogPoll';
   import {
     flattenTreeRows,
@@ -430,7 +431,12 @@
   }
 
   function evSummary(e: OrchestraEvent): string {
-    const p = e.payload ?? {};
+    const p = readablePayload(e.payload);
+    const short = payloadShortening(e.payload);
+    return [evText(p), short].filter(Boolean).join(' · ');
+  }
+
+  function evText(p: Record<string, any>): string {
     if (p.error) return `${p.wasm ? `→ ${p.wasm}: ` : ''}${readCallError(String(p.error)).reason}`;
     if (p.wasm) return `→ ${p.wasm}`;
     const rest = Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'canister'));

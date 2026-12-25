@@ -3,6 +3,7 @@
   import { readCallError } from '$lib/callError';
   import { formatCycles, loadView, orchestraEventsPage, shortPrincipal, type OrchestraEvent } from '$lib/api';
   import { olderCursor, withOlder } from '$lib/activityPaging';
+  import { payloadShortening, readablePayload } from '$lib/eventPayload';
 
   let events = $state<OrchestraEvent[]>([]);
   let canisterNames = $state<Record<string, string>>({});
@@ -78,7 +79,7 @@
 
   /** Update events carry the op's arguments; a few get a sentence, the rest their target. */
   function describe(e: OrchestraEvent): string {
-    const p = e.payload ?? {};
+    const p = readablePayload(e.payload);
     const subject = p.canister ?? p.stand ?? p.section ?? p.key ?? p.name ?? p.principal ?? '';
     switch (e.type) {
       case 'canister_upgrade': return `Upgraded ${p.canister ?? `stand ${p.stand}`} → ${p.wasm}`;
@@ -215,6 +216,7 @@
           <span class="badge {badgeClass[severity(e.type)]} shrink-0 mt-0.5">{e.type}</span>
           <div class="min-w-0 flex-1">
             <p class="text-sm text-primary-800 break-words">{describe(e)}</p>
+            {#if payloadShortening(e.payload)}<p class="text-xs text-amber-800 mt-0.5 break-words">{payloadShortening(e.payload)}</p>{/if}
             <p class="text-xs text-primary-400 mt-0.5 font-mono">
               {#if e.ts}<span class="text-primary-500">{fmtTime(e.ts)}</span> · {/if}{#if targetLabel(e)}{targetLabel(e)} · {/if}by {shortPrincipal(e.caller)}
             </p>
