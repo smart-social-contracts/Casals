@@ -54,6 +54,9 @@ def orchestra_up(principal, args):
     if "snapshots_keep" in args:
         check_keep(args["snapshots_keep"])
     check_principals(args)
+    for key in ("store_id", "frontend_id", "multisig_id"):
+        if args.get(key) and not str(args[key]).startswith("$"):
+            chain.canonical(args[key], key)
     for g in args.get("grants", []):
         if not str(g.get("principal", "")).startswith(("$", "sha256:")):
             chain.canonical(g.get("principal"), f"grant at {g.get('scope')}: principal")

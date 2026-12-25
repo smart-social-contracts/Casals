@@ -124,3 +124,9 @@ def test_a_sheet_names_its_grants_principals_in_canonical_text():
     out = call("orchestra_up", sections=[{"name": "s9", "template": {"commanders": [{"principal": "B B",
                                                                                      "permissions": []}]}}])
     assert "template commander" in out["error"]
+
+
+def test_a_sheet_names_the_conductors_canisters_in_canonical_text():
+    for key in ("store_id", "frontend_id", "multisig_id"):
+        assert f"{key} 'Store' is not a principal in its canonical text" in call("orchestra_up", **{key: "Store"})["error"]
+    assert "canonical" not in str(call("orchestra_up", multisig_id="$canister:casals-multisig", dry_run=True))
