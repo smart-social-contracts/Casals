@@ -354,3 +354,24 @@ def test_a_caller_the_method_does_not_answer_is_refused_before_its_argument_is_r
     reply = getattr(main, method)("[" * 200_000)
     assert parsed == [] or all(n < 200_000 for n in parsed), "the argument was read before the caller was checked"
     assert ("top commander only" if method == "add_commander" else "not in commander policy") in reply
+
+
+def test_a_resume_timer_is_armed_within_the_range_a_timer_takes(monkeypatch):
+    armed = []
+    monkeypatch.setattr(main, "ic", types.SimpleNamespace(set_timer=lambda delay, cb: armed.append(delay) or 1,
+                                                          clear_timer=lambda t: None))
+    monkeypatch.setattr(main, "_active_timer", None)
+    for delay in (10 ** 20, -5, 60):
+        main._arm_resume_timer("7", delay)
+    assert [int(d) for d in armed] == [main.MAX_TIMER_DELAY_SECONDS, 0, 60]
+
+
+def test_the_config_takes_a_bake_window_of_at_most_30_days(monkeypatch):
+    config = Map()
+    config.insert("top_commander", "top")
+    monkeypatch.setattr(main, "_config", config)
+    monkeypatch.setattr(main, "_caller", lambda: "top")
+    assert "at most" in main.set_config(main.json.dumps({"bake_window_seconds": 10 ** 20}))
+    assert config.get("bake_window_seconds") is None
+    main.set_config(main.json.dumps({"bake_window_seconds": 3600}))
+    assert config.get("bake_window_seconds") == "3600"

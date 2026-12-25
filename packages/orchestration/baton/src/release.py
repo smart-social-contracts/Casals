@@ -365,9 +365,9 @@ def validate_release_payload(payload: dict[str, Any], managed: set) -> list[str]
         for p in maint.get("copy_paths") or []:
             if not str(p).startswith("/"):
                 raise ValueError("maintenance.copy_paths must start with /")
-    nb = payload.get("not_before")
-    if nb is not None and int(nb) < 0:
-        raise ValueError("not_before must be a timestamp in nanoseconds")
+    from pipeline import validate_not_before
+
+    validate_not_before(payload)
     if payload.get("snapshots_keep") is not None:
         parse_snapshots_keep(payload["snapshots_keep"])
     validate_payload_bake_window(payload)

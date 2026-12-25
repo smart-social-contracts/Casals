@@ -6,7 +6,8 @@ from typing import Any, Callable
 from basilisk import Async, CallResult, Principal, Service, ic, service_query, text
 from basilisk.canisters.management import management_canister
 
-from config import DEFAULT_INSTALL_CYCLES_BUFFER, REGISTRY_PATH_MAX
+from config import (DEFAULT_INSTALL_CYCLES_BUFFER, MAX_BAKE_WINDOW_SECONDS, MAX_NOT_BEFORE_AHEAD_SECONDS,
+                    REGISTRY_PATH_MAX)
 from models import (
     proposal_text,
     ACTION_TYPE_CONTROLLER_GRANT,
@@ -74,6 +75,7 @@ def validate_payload_targets(payload: dict[str, Any], affected: list[str]) -> No
     if payload.get("snapshots_keep") is not None:
         parse_snapshots_keep(payload["snapshots_keep"])
     validate_payload_bake_window(payload)
+    validate_not_before(payload)
     validate_payload_approval_policy(payload)
 
 
@@ -87,6 +89,19 @@ def validate_payload_bake_window(payload: dict[str, Any]) -> None:
         raise ValueError("bake_window_seconds must be a non-negative integer") from exc
     if secs < 0:
         raise ValueError("bake_window_seconds must be non-negative")
+    if secs > MAX_BAKE_WINDOW_SECONDS:
+        raise ValueError(f"bake_window_seconds is at most {MAX_BAKE_WINDOW_SECONDS} (30 days)")
+
+
+def validate_not_before(payload: dict[str, Any], now_ns: int | None = None) -> None:
+    """``not_before``: a time in nanoseconds, at most a year ahead, or none."""
+    raw = payload.get("not_before")
+    if raw is None:
+        return
+    if type(raw) is not int or raw < 0:
+        raise ValueError("not_before must be a timestamp in nanoseconds")
+    if raw > (_now() if now_ns is None else now_ns) + MAX_NOT_BEFORE_AHEAD_SECONDS * 1_000_000_000:
+        raise ValueError("not_before is at most a year ahead")
 
 
 def validate_payload_approval_policy(payload: dict[str, Any]) -> None:
@@ -107,7 +122,7 @@ def action_bake_window_seconds(record: dict[str, Any], config_default: int) -> i
     secs = int(raw)
     if secs < 0:
         raise ValueError("bake_window_seconds must be non-negative")
-    return secs
+    return min(secs, MAX_BAKE_WINDOW_SECONDS)  # an action stored before the bound waits no longer than it
 
 
 def _now() -> int:

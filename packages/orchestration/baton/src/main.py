@@ -51,6 +51,8 @@ from approval_policy import (
     quorum_met,
 )
 from config import (
+    MAX_BAKE_WINDOW_SECONDS,
+    MAX_TIMER_DELAY_SECONDS,
     BATON_VERSION,
     DEFAULT_ACCELERANT_DAYS,
     DEFAULT_ACTION_EXPIRY_DAYS,
@@ -326,7 +328,7 @@ def _persist_config_defaults() -> None:
 
 def _arm_resume_timer(action_id: str, delay_secs: int = 0) -> None:
     global _active_timer
-    secs = max(0, delay_secs)
+    secs = min(max(0, int(delay_secs)), MAX_TIMER_DELAY_SECONDS)  # a longer wait is armed again when this one ends
 
     def _tick():
         # The callback itself must be the generator: returning a generator
@@ -1015,6 +1017,8 @@ def set_config(args: text) -> text:
                 value = int(params[key])
                 if value < 0:
                     return _err(f"{key} must be non-negative")
+                if key == "bake_window_seconds" and value > MAX_BAKE_WINDOW_SECONDS:
+                    return _err(f"bake_window_seconds is at most {MAX_BAKE_WINDOW_SECONDS} (30 days)")
                 _config.insert(key, str(value))
         if "snapshots_keep" in params:
             _config.insert("snapshots_keep", str(parse_snapshots_keep(params["snapshots_keep"])))

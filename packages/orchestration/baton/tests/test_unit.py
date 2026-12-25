@@ -206,6 +206,35 @@ class TestPayloadValidation:
         }
         validate_payload_targets(payload, ["aaaaa-a00"])
 
+    @pytest.mark.parametrize("secs", [30 * 86400 + 1, 10 ** 20, 2 * 10 ** 10])
+    def test_a_bake_window_longer_than_30_days_is_refused(self, secs):
+        payload = _sample_payload(1)
+        payload["bake_window_seconds"] = secs
+        with pytest.raises(ValueError, match="at most"):
+            validate_payload_bake_window(payload)
+
+    def test_a_bake_window_of_30_days_is_taken(self):
+        payload = _sample_payload(1)
+        payload["bake_window_seconds"] = 30 * 86400
+        validate_payload_bake_window(payload)
+
+    def test_a_bake_window_an_action_stored_before_the_bound_waits_at_most_30_days(self):
+        record = _sample_action(1)
+        record["payload"]["bake_window_seconds"] = 10 ** 20
+        assert action_bake_window_seconds(record, 0) == 30 * 86400
+
+    @pytest.mark.parametrize("not_before,ok", [(None, True), (5 * 10 ** 18, True), (5 * 10 ** 18 + 366 * 86400 * 10 ** 9, False),
+                                               (-1, False), ("soon", False)])
+    def test_not_before_lies_at_most_a_year_ahead(self, not_before, ok):
+        from pipeline import validate_not_before
+
+        payload = {"not_before": not_before}
+        if ok:
+            validate_not_before(payload, 5 * 10 ** 18)
+        else:
+            with pytest.raises(ValueError, match="not_before"):
+                validate_not_before(payload, 5 * 10 ** 18)
+
     def test_invalid_bake_window(self):
         payload = _sample_payload(1)
         payload["bake_window_seconds"] = -1
