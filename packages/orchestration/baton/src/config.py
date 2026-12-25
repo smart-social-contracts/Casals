@@ -30,3 +30,10 @@ MAX_TIMER_DELAY_SECONDS = 365 * 86400
 # Days a proposal may wait to be approved and started. An older PENDING or
 # APPROVED action becomes EXPIRED instead of running; 0 turns expiry off.
 DEFAULT_ACTION_EXPIRY_DAYS = 30
+
+# The size of an entry of _actions (main.py). A filed action takes at most FILED_RECORD_MAX of it, a release counted
+# with the progress its largest bundle will add, which leaves the rest for its log; a release step after which less
+# than RECORD_HEADROOM is left fails, and its rollback writes into that room.
+ACTION_RECORD_MAX = 500_000
+FILED_RECORD_MAX = 300_000
+RECORD_HEADROOM = 50_000

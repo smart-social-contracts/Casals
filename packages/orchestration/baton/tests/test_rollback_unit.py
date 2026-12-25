@@ -461,3 +461,38 @@ def test_a_member_whose_status_cannot_be_read_ends_the_action_at_pre_flight_and_
     assert _stored_status() == "REJECTED_PREFLIGHT"
     assert "7" not in main.open_ids(main._open)
     assert all(c["status"] == "running" and c["module"] == OLD for c in ic.canisters.values())
+
+
+def test_an_action_log_stays_within_the_record_however_often_and_however_long_it_is_written():
+    from models import action_summary, append_phase_log, phase_entry
+
+    record = action(STATUS_VERIFYING, payload={"targets": [], "notes": "x" * 299_000})  # as large as may be filed
+    for i in range(5000):  # a retry a minute for days, each quoting a long reply
+        append_phase_log(record, phase_entry("EXPIRE", i, "failed", f"{i}: " + "r" * 100_000))
+    assert len(encode_record(record).encode()) < 500_000  # the slot of an action
+    log = record["phase_log"]
+    assert len(log) == 200
+    assert [e["entered_at"] for e in log[:20]] == list(range(20))
+    assert log[20]["detail"] == f"{5000 - 200 + 1} older entries left out"
+    assert log[-1]["entered_at"] == 4999 and log[-1]["detail"].startswith("4999: ")
+    assert action_summary(record)["phase_count"] == 5000
+
+
+def test_a_proposal_whose_record_leaves_too_little_room_to_run_in_is_refused(ic):
+    from config import FILED_RECORD_MAX
+
+    big = action("PENDING", payload={"targets": [], "notes": "x" * FILED_RECORD_MAX})
+    refused = main._file_action(big)
+    assert "too large to run" in refused and main._actions.get("7") is None
+    assert main._file_action(action("PENDING")) == "" and main._actions.get("7") is not None
+
+
+def test_a_release_whose_largest_bundle_would_outgrow_the_record_while_it_is_staged_is_refused(ic):
+    manifest = {f"_app/immutable/chunks/{i:05d}-{'c' * 24}.js": "ab" * 32 for i in range(1200)}
+    record = {"action_id": "r1", "action_type": "stand_release", "status": "PENDING", "phase_log": [],
+              "payload": {"members": [{"canister_id": B, "kind": "frontend", "bundle": {"namespace": "fe",
+                                                                                    "manifest": manifest}}]}}
+    assert len(json.dumps(record)) < 200_000  # the payload alone fits
+    assert "too large to run" in main._file_action(record)
+    record["payload"]["members"][0]["bundle"]["manifest"] = dict(list(manifest.items())[:300])
+    assert main._file_action(record) == ""

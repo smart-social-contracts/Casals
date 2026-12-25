@@ -51,9 +51,13 @@ from basilisk import (
 )
 from basilisk.canisters.management import management_canister
 
-from config import LABEL_MAX
+from config import ACTION_RECORD_MAX, LABEL_MAX, RECORD_HEADROOM
 from models import (
+    PHASE_DETAIL_MAX,
+    cut_text,
+    encode_record,
     proposal_text,
+    record_bytes,
     STATUS_FINALIZING,
     STATUS_MAINTENANCE,
     STATUS_PRE_FLIGHT,
@@ -677,6 +681,27 @@ def _create_op(key: str, content_type: str, bundle: dict) -> dict:
     }}
 
 
+STAGED_TYPE_BYTES = 64  # a content type as long as the longest common ones, for the estimate below
+
+
+def staged_bundle_bytes(payload: dict) -> int:
+    """About the most bytes one member's bundle adds to the action's record while it is staged: per file its path,
+    content type and hash, and the three batch operations that write it (see _stage_bundle_gen)."""
+    most = 0
+    for m in payload.get("members") or []:
+        bundle = m.get("bundle") or {}
+        total = 0
+        for path, sha in (bundle.get("manifest") or {}).items():
+            key, ctype = _asset_key(path), "x" * STAGED_TYPE_BYTES
+            entry = {"path": path, "content_type": ctype, "sha256": sha}
+            ops = [{"DeleteAsset": {"key": key}}, _create_op(key, ctype, bundle),
+                   {"SetAssetContent": {"key": key, "content_encoding": "identity", "chunk_ids": [10**6, 10**6],
+                                        "sha256": sha}}]
+            total += len(encode_record(entry).encode()) + len(encode_record(ops).encode()) + 4
+        most = max(most, total)
+    return most
+
+
 def _stage_bundle_gen(config, record, rel, step) -> Async[bool]:
     """Upload a frontend's bundle as a proposed batch with computed evidence.
 
@@ -1107,9 +1132,12 @@ def release_step_gen(config, record: dict) -> Async[str]:
     try:
         out = STEPS[step["op"]](config, record, rel, step)
         finished = (yield from out) if hasattr(out, "send") else out
+        size = record_bytes(record)
+        if size > ACTION_RECORD_MAX - RECORD_HEADROOM:  # the next save must fit, and so must a rollback's
+            raise ValueError(f"the action's record grew to {size} bytes, more than it may hold while the release runs")
     except Exception as exc:
         where = f"{step['op']}{' ' + step['cid'] if step.get('cid') else ''}"
-        record["release_error"] = f"{where}: {exc}"
+        record["release_error"] = cut_text(f"{where}: {exc}", 2 * PHASE_DETAIL_MAX)
         _log(record, STAGE_OF[step["op"]], record["release_error"], "failed")
         rel["step_state"] = None
         if isinstance(exc, PreflightError):

@@ -51,6 +51,7 @@ from approval_policy import (
     quorum_met,
 )
 from config import (
+    FILED_RECORD_MAX,
     MAX_BAKE_WINDOW_SECONDS,
     MAX_TIMER_DELAY_SECONDS,
     BATON_VERSION,
@@ -107,6 +108,7 @@ from models import (
     new_action_record,
     new_commander,
     phase_entry,
+    record_bytes,
 )
 from policy import (
     apply_add_commander,
@@ -138,6 +140,7 @@ from release import (
     new_release_state,
     release_step_gen,
     rollback_gen,
+    staged_bundle_bytes,
     validate_release_payload,
 )
 from pipeline import (
@@ -237,6 +240,18 @@ def _save_action(record: dict) -> None:
     track(record, _order, _open, _config)
     _actions.insert(record["action_id"], encode_record(record))
     _store_summary(record)
+
+
+def _file_action(record: dict) -> str:
+    """Store a new action; "" once stored, else why its record leaves too little room to run in."""
+    need = record_bytes(record)
+    if record.get("action_type") == ACTION_TYPE_RELEASE:
+        need += staged_bundle_bytes(record["payload"])
+    if need > FILED_RECORD_MAX:
+        return (f"the proposal is too large to run: it needs about {need} bytes, "
+                f"at most {FILED_RECORD_MAX} (fewer targets, members or bundle files)")
+    _save_action(record)
+    return ""
 
 
 def _store_summary(record: dict) -> None:
@@ -1135,7 +1150,9 @@ def propose_managed_upgrade(args: text) -> text:
             affected_canisters=affected,
             payload=payload,
         )
-        _save_action(record)
+        refused = _file_action(record)
+        if refused:
+            return _err(refused)
         return _ok(action_id=action_id, status=STATUS_PENDING)
     except AuthError as e:
         return _err(str(e))
@@ -1178,7 +1195,9 @@ def propose_asset_provision(args: text) -> Async[text]:
             payload=payload,
             action_type=ACTION_TYPE_ASSET_PROVISION,
         )
-        _save_action(record)
+        refused = _file_action(record)
+        if refused:
+            return _err(refused)
         return _ok(action_id=action_id, status=STATUS_PENDING, action_type=ACTION_TYPE_ASSET_PROVISION)
     except AuthError as e:
         return _err(str(e))
@@ -1225,7 +1244,9 @@ def propose_release(args: text) -> Async[text]:
         record["bake_window_seconds"] = action_bake_window_seconds(
             record, _cfg_int("bake_window_seconds", DEFAULT_BAKE_WINDOW_SECONDS))
         record["release_state"] = new_release_state(payload)
-        _save_action(record)
+        refused = _file_action(record)
+        if refused:
+            return _err(refused)
         return _ok(action_id=action_id, status=STATUS_PENDING, action_type=ACTION_TYPE_RELEASE,
                    steps=len(record["release_state"]["plan"]))
     except AuthError as e:
@@ -1267,7 +1288,9 @@ def propose_snapshot_restore(args: text) -> Async[text]:
             payload=payload,
             action_type=ACTION_TYPE_SNAPSHOT_RESTORE,
         )
-        _save_action(record)
+        refused = _file_action(record)
+        if refused:
+            return _err(refused)
         return _ok(action_id=action_id, status=STATUS_PENDING, action_type=ACTION_TYPE_SNAPSHOT_RESTORE)
     except AuthError as e:
         return _err(str(e))
@@ -1309,7 +1332,9 @@ def propose_controller_grant(args: text) -> text:
             payload=payload,
             action_type=ACTION_TYPE_CONTROLLER_GRANT,
         )
-        _save_action(record)
+        refused = _file_action(record)
+        if refused:
+            return _err(refused)
         return _ok(action_id=action_id, status=STATUS_PENDING, action_type=ACTION_TYPE_CONTROLLER_GRANT)
     except AuthError as e:
         return _err(str(e))

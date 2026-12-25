@@ -632,3 +632,19 @@ def test_an_abort_stands_when_a_step_that_was_still_waiting_answers_after_it(wor
     except StopIteration as done:
         assert not json.loads(done.value)["ok"]
     assert decode_record(main._actions.get("a1"))["status"] == STATUS_ROLLED_BACK
+
+
+def test_a_release_step_after_which_the_record_could_not_be_saved_fails_and_rolls_back(world, monkeypatch):
+    from models import encode_record
+
+    record = record_for(payload())
+    for _ in range(500):  # into the window
+        if record["release_state"].get("stopped") or record["release_state"].get("touched"):
+            break
+        assert _drive(release_step_gen({}, record)) in ("more", "wait")
+    room = 500_000 - 50_000 - len(encode_record(record).encode())  # the slot less what a rollback needs
+    record["release_state"]["padding"] = "p" * (room + 10)  # as if the progress of a step had grown past it
+    assert _drive(release_step_gen({}, record)) == "failed"
+    assert "more than it may hold" in record["release_error"]
+    assert record["release_state"]["outcome"] == "rolled_back"
+    assert world.cans[BE].module == H(OLD_BE) and world.cans[BE].status == "running"

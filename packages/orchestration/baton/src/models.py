@@ -188,7 +188,8 @@ def action_summary(record: dict[str, Any]) -> dict[str, Any]:
     log = record.get("phase_log") or []
     out = {k: v for k, v in record.items() if k not in SUMMARY_DROPPED}
     out["phase_log"] = log[-1:]
-    out["phase_count"] = len(log)
+    log_cut = log[PHASE_LOG_HEAD] if len(log) > PHASE_LOG_HEAD and log[PHASE_LOG_HEAD].get("phase") == PHASE_LOG_CUT else None
+    out["phase_count"] = len(log) - 1 + int(log_cut.get("left_out") or 0) if log_cut else len(log)
     if _fits(out):
         return out
     cut = {**_cut(out), "summary_cut": True}
@@ -230,9 +231,39 @@ def is_non_terminal(status: str) -> bool:
     return status in NON_TERMINAL_STATUSES
 
 
+# An action's log keeps at most PHASE_LOG_MAX entries: its first PHASE_LOG_HEAD, one that counts those left out after
+# them, and the newest. An entry's detail has at most PHASE_DETAIL_MAX characters (a reply quoted in it is cut).
+PHASE_LOG_MAX = 200
+PHASE_LOG_HEAD = 20
+PHASE_DETAIL_MAX = 500
+PHASE_LOG_CUT = "LOG_CUT"
+
+
+def cut_text(text: str, most: int) -> str:
+    return text if len(text) <= most else text[:most - 1] + "…"
+
+
 def phase_entry(phase: str, entered_at: int, result: str, detail: str = "") -> dict[str, Any]:
+    if isinstance(detail, str):
+        detail = cut_text(detail, PHASE_DETAIL_MAX)
     return {"phase": phase, "entered_at": entered_at, "result": result, "detail": detail}
 
 
+def record_bytes(record: dict[str, Any]) -> int:
+    """The size of the record as _actions stores it."""
+    return len(encode_record(record).encode())
+
+
 def append_phase_log(record: dict[str, Any], entry: dict[str, Any]) -> None:
-    record.setdefault("phase_log", []).append(entry)
+    log = record.setdefault("phase_log", [])
+    log.append(entry)
+    if len(log) <= PHASE_LOG_MAX:
+        return
+    head, rest = log[:PHASE_LOG_HEAD], log[PHASE_LOG_HEAD:]
+    left = 0
+    if rest and rest[0].get("phase") == PHASE_LOG_CUT:
+        left, rest = int(rest[0].get("left_out") or 0), rest[1:]
+    drop = len(head) + 1 + len(rest) - PHASE_LOG_MAX
+    left, rest = left + drop, rest[drop:]
+    log[:] = head + [{"phase": PHASE_LOG_CUT, "entered_at": rest[0]["entered_at"], "result": "ok",
+                      "detail": f"{left} older entries left out", "left_out": left}] + rest
