@@ -166,6 +166,12 @@ class TestPayloadValidation:
         with pytest.raises(ValueError, match="method"):
             validate_payload_targets(payload, ["aaaaa-a00"])
 
+    def test_a_smoke_test_on_a_double_underscore_method_is_refused(self):
+        payload = _sample_payload(1)
+        payload["targets"][0]["smoke_test"] = {"method": "__shell__", "arg": "print(1)"}
+        with pytest.raises(ValueError, match="may not begin with '__'"):
+            validate_payload_targets(payload, ["aaaaa-a00"])
+
     def test_valid_smoke_test(self):
         payload = _sample_payload(1)
         payload["targets"][0]["smoke_test"] = {

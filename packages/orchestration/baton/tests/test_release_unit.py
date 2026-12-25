@@ -322,6 +322,12 @@ class TestValidation:
         with pytest.raises(ValueError, match="maintenance"):
             validate_release_payload(payload(maintenance=None), {BE, FE, BE2})
 
+    def test_a_member_smoke_test_on_a_double_underscore_method_is_refused(self):
+        p = payload()
+        p["members"][0]["checks"] = {"smoke_test": {"method": "__shell__", "arg": "print(1)"}}
+        with pytest.raises(ValueError, match="may not begin with '__'"):
+            validate_release_payload(p, {BE, FE, BE2})
+
     def test_release_must_change_something(self):
         p = payload()
         p["members"][0].pop("wasm")
@@ -465,6 +471,19 @@ class TestFailures:
         assert record["release_state"]["outcome"] == "abandoned"
         assert "changed since the proposal" in record["release_error"]
         assert world.cans[FE].batches == {} and world.cans[BE].chunks == {}
+        assert world.cans[BE].module == H(OLD_BE)
+
+    def test_a_stored_smoke_test_on_a_double_underscore_method_makes_no_call_and_rolls_back(self, world, monkeypatch):
+        import smoke
+
+        smoke_calls = []
+        monkeypatch.setattr(smoke.ic, "call_raw", lambda *a: smoke_calls.append(a), raising=False)
+        p = payload()  # as an action stored before the check: it is not validated again when it is filed
+        p["members"][0]["checks"] = {"smoke_test": {"method": "__shell__", "arg": "print(1)"}}
+        record = record_for(p)
+        assert run(record) == "failed"
+        assert smoke_calls == [] and "may not begin with '__'" in record["release_error"]
+        assert record["release_state"]["outcome"] == "rolled_back", record["release_state"].get("problems")
         assert world.cans[BE].module == H(OLD_BE)
 
     @pytest.mark.parametrize("op,cid", [
