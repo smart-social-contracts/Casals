@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { callRefusal, conductorRefusal, deployRefusal, isStandsOwn, type RefusalContext } from './conductorRefusals.ts';
+import { callRefusal, conductorRefusal, deployRefusal, isStandsOwn, standDeployRefusal, type RefusalContext } from './conductorRefusals.ts';
 import { listActionReasons, listActionState, type ListRow } from './orchestraList.ts';
 
 const ctx: RefusalContext = {
@@ -87,5 +87,41 @@ describe('the toolbar', () => {
     assert.equal(state.snapshot, false);
     assert.match(listActionReasons(sel, actx).stop ?? '', /'app-baton' is a Baton or a multisig/);
     assert.equal(listActionState([listRow(app)], actx).stop, true);
+  });
+});
+
+describe('deploying a wasm, before the conductor is asked', () => {
+  const ctx2: RefusalContext = { isController: false, conductorId: 'rrkah-fqaaa-aaaaa-aaaaq-cai', storeId: 's', frontendId: 'f', multisigId: 'r7inp-6aaaa-aaaaa-aaabq-cai' };
+  const app = { name: 'app-backend', canister_id: 'rno2w-sqaaa-aaaaa-aaacq-cai', wasm: 'app@1', kind: 'backend' as const };
+  const baton = { name: 'app-baton', canister_id: 'rkp4c-7iaaa-aaaaa-aaaca-cai', wasm: 'orchestration-baton@2.0.0', kind: 'backend' as const };
+
+  it('a stand deploy skips the Baton and refuses a Baton\'s code on the members', () => {
+    assert.equal(standDeployRefusal('app@2', 'app', [app, baton], ctx2), null);
+    assert.match(standDeployRefusal('orchestration-baton@2.1.0', 'app', [app, baton], ctx2) ?? '', /is a Baton's or a multisig's code: only a controller of the conductor installs it on 'app-backend'/);
+    assert.equal(standDeployRefusal('orchestration-baton@2.1.0', 'app', [app, baton], { ...ctx2, isController: true }), null);
+  });
+
+  it('a stand with nothing the conductor upgrades says so', () => {
+    assert.equal(standDeployRefusal('app@2', 'gov', [baton], ctx2), "stand 'gov' has no canister the conductor upgrades");
+  });
+
+  it('one canister: the canister rule first, then the code', () => {
+    assert.match(deployRefusal('app@2', baton, ctx2) ?? '', /'app-baton' is a Baton or a multisig/);
+    assert.match(deployRefusal('orchestration-multisig@1.0.0', app, ctx2) ?? '', /multisig's code/);
+    assert.equal(deployRefusal('app@2', app, ctx2), null);
+  });
+});
+
+describe('destroying a canister', () => {
+  const ctx3: RefusalContext = { isController: false, conductorId: 'rrkah-fqaaa-aaaaa-aaaaq-cai', storeId: 'ryjl3-tyaaa-aaaaa-aaaba-cai', frontendId: 'f', multisigId: 'm' };
+  const app = { name: 'app-backend', canister_id: 'rno2w-sqaaa-aaaaa-aaacq-cai', wasm: 'app@1', kind: 'backend' as const };
+
+  it('the conductor never destroys itself; for anyone else, a stand\'s own canisters only', () => {
+    const self = { ...app, name: 'casals-backend', canister_id: ctx3.conductorId };
+    assert.match(conductorRefusal('destroy', self, { ...ctx3, isController: true }) ?? '', /does not destroy itself/);
+    assert.equal(conductorRefusal('destroy', app, ctx3), null);
+    assert.match(conductorRefusal('destroy', { ...app, adopted: true }, ctx3) ?? '', /is not its stand's own \(one of the conductor's, or one somebody registered\): only a controller of the conductor destroys it/);
+    assert.match(conductorRefusal('destroy', { ...app, canister_id: ctx3.storeId }, ctx3) ?? '', /is not its stand's own/);
+    assert.equal(conductorRefusal('destroy', { ...app, adopted: true }, { ...ctx3, isController: true }), null);
   });
 });

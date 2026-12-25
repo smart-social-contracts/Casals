@@ -23,6 +23,7 @@
     type TreasuryFlowPeriod,
   } from '$lib/api';
   import { isAuthenticated, isController } from '$lib/auth';
+  import { conductorRefusal } from '$lib/conductorRefusals';
   import { fx, loadFx } from '$lib/fx.svelte';
   import Fiat from '$lib/Fiat.svelte';
   import { toasts } from '$lib/stores/toast';
@@ -376,6 +377,13 @@
 
   const destroy = () => run('Destroy', async () => {
     if (confirmText.trim() !== 'DESTROY') throw new Error('Type DESTROY to confirm');
+    // What the conductor refuses (it never destroys itself) is said before anything is destroyed.
+    const conductorId = canisters.find((c) => c.treasury)?.canister_id ?? backendCanisterId();
+    for (const c of targets) {
+      const why = conductorRefusal('destroy', { name: c.name, canister_id: c.canister_id, wasm: '', kind: 'backend' },
+        { isController: $isController === true, conductorId, storeId: '', frontendId: '', multisigId: '' });
+      if (why) throw new Error(why);
+    }
     await each((c) => canisterDestroy(c.name));
   });
 

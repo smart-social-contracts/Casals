@@ -5,9 +5,11 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
   import {
-    canisterSet, deploymentStart, loadView, orchestraExport, wasmList,
+    backendCanisterId, canisterSet, deploymentStart, loadView, orchestraExport, wasmList,
     type CanisterRow, type OrchestraView, type Wasm,
   } from '$lib/api';
+  import { isController } from '$lib/auth';
+  import { deployRefusal, type RefusalContext } from '$lib/conductorRefusals';
   import { familyOf, versionOptions } from '$lib/createCanisterForm';
   import { changeOf, deploymentPath, versionLabel } from '$lib/deployment';
   import { installArgPayload, sheetInstallArgFor } from '$lib/installArg';
@@ -39,7 +41,16 @@
   const options = $derived(canister ? versionsFor(canister, catalog) : []);
   const target = $derived(catalog.find((w) => w.key === key));
   const change = $derived(canister && target ? changeOf(canister, target) : null);
-  const ready = $derived(!!target && !starting && (!reinstall || confirmName.trim() === canisterName));
+  // What the conductor would refuse, in its own words: said here, before Start.
+  const refusalCtx = $derived<RefusalContext | null>(view ? {
+    isController: $isController === true,
+    conductorId: view.orchestra.canister_id || backendCanisterId(),
+    storeId: view.orchestra.store_id,
+    frontendId: view.orchestra.frontend_id,
+    multisigId: view.orchestra.multisig_id,
+  } : null);
+  const refusedDeploy = $derived(canister && key && refusalCtx ? deployRefusal(key, canister, refusalCtx) : null);
+  const ready = $derived(!!target && !starting && !refusedDeploy && (!reinstall || confirmName.trim() === canisterName));
 
   $effect(() => pageTitle.set(canisterName ? `Deploy ${canisterName}` : 'Deploy'));
   onDestroy(() => pageTitle.set(''));
@@ -148,6 +159,10 @@
             {/if}
           </div>
         </div>
+
+        {#if refusedDeploy}
+          <div class="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800" data-testid="refused">{refusedDeploy}</div>
+        {/if}
 
         {#if change === 'older'}
           <div class="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900" data-testid="notice">

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { controllersToMergeAgainst, parsePrincipalLines } from '$lib/controllerMerge';
+  import { proposeRefusal } from '$lib/committeePropose';
+  import { readCallError } from '$lib/callError';
   import type { Identity } from '@dfinity/agent';
   import { backendCanisterId, loadView, orchestraGet, wasmList, type OrchestraView as Tree, type Wasm } from '$lib/api';
   import { bundleHash as hashBundle } from '$lib/bundle';
@@ -23,6 +25,8 @@
     tree?: Tree | null;
     defaultExpirySecs?: number;
     compact?: boolean;
+    /** The caller's pending, unexpired proposals on this committee, when the page knows them. */
+    openProposalsByMe?: number;
     onsuccess?: (proposalId: bigint) => void | Promise<void>;
   }
 
@@ -31,6 +35,7 @@
     tree = null,
     defaultExpirySecs = 604800,
     compact = false,
+    openProposalsByMe = 0,
     onsuccess,
   }: Props = $props();
 
@@ -459,11 +464,15 @@
         canister_id: targetCanister,
         canister_ids: destroyIdsText || targetCanister,
       });
+      // What the committee refuses is said before sending, in its own words; it checks again either way.
+      const refused = proposeRefusal(action as Record<string, unknown>, { openByMe: openProposalsByMe });
+      if (refused) throw new Error(refused);
       const proposalId = await multisigPropose(canisterId, action, id);
       open = false;
       await onsuccess?.(proposalId);
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : String(e);
+      // A refusal traps in the committee: its sentence, without the replica's wrapping.
+      error = readCallError(e instanceof Error ? e.message : String(e)).reason;
     } finally {
       busy = false;
     }

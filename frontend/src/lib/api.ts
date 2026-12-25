@@ -307,6 +307,10 @@ const queryAll = <T>(method: string, args: object = {}, as?: Identity) =>
 export const orchestraGet = (as?: Identity) => queryAll<Orchestra>('orchestra_get', {}, as);
 export const orchestraEvents = (args: { take?: number; type?: string; canister_id?: string } = {}) =>
   query<{ events: OrchestraEvent[] }>('orchestra_events', args).then((r) => r.events);
+/** One page of the audit log, newest first: `more` when the conductor cut the reply (1.5 MB); `before` reads older ones. */
+export const orchestraEventsPage = (args: { take?: number; type?: string; canister_id?: string; before?: number } = {}) =>
+  query<{ events: OrchestraEvent[]; more?: boolean }>('orchestra_events', args)
+    .then((r) => ({ events: r.events, more: r.more === true }));
 export const orchestraResolve = (args: { name: string } | { path: string }) =>
   query<{ name: string; canister_id: string; stand: string; section: string }>('orchestra_resolve', args);
 /** The whole orchestra as an `orchestra_up` document (readers of everything only). */

@@ -25,7 +25,7 @@ export interface RefusalContext {
   deploysOrchestraWide?: boolean;
 }
 
-export type ConductorAct = 'call' | 'browse' | 'start' | 'stop' | 'snapshot' | 'restore' | 'deploy' | 'bundle';
+export type ConductorAct = 'call' | 'browse' | 'start' | 'stop' | 'snapshot' | 'restore' | 'deploy' | 'bundle' | 'destroy';
 
 type Row = Pick<CanisterRow, 'name' | 'canister_id' | 'wasm' | 'kind'> & { adopted?: boolean; vouched?: boolean };
 
@@ -49,8 +49,8 @@ export function isStandsOwn(c: Row, ctx: RefusalContext): boolean {
   return !!c.canister_id && (!c.adopted || !!c.vouched) && !neverOwn(ctx).has(c.canister_id);
 }
 
-const VERB: Record<'start' | 'stop' | 'snapshot' | 'restore' | 'deploy', string> = {
-  start: 'start', stop: 'stop', snapshot: 'snapshot', restore: 'restore', deploy: 'install code on',
+const VERB: Record<'start' | 'stop' | 'snapshot' | 'restore' | 'deploy' | 'destroy', string> = {
+  start: 'start', stop: 'stop', snapshot: 'snapshot', restore: 'restore', deploy: 'install code on', destroy: 'destroy',
 };
 
 /** The conductor's refusal of `act` on `c` for this caller, or null when it would go ahead. */
@@ -80,6 +80,10 @@ export function conductorRefusal(act: ConductorAct, c: Row, ctx: RefusalContext)
     return `'${name}' is a Baton or a multisig: only a controller of the conductor may ${what} it here; anyone else goes through its proposals`;
   }
   if (act === 'deploy' && isGoverned(c)) return `'${name}' is an adopted canister: only a controller of the conductor installs code on it`;
+  // check_destroyable: anyone but a controller destroys a stand's own canisters only.
+  if (act === 'destroy' && (neverOwn(ctx).has(c.canister_id) || !isStandsOwn(c, ctx))) {
+    return `'${name}' is not its stand's own (one of the conductor's, or one somebody registered): only a controller of the conductor destroys it`;
+  }
   return null;
 }
 
@@ -98,4 +102,21 @@ export function deployRefusal(key: string, c: Row, ctx: RefusalContext): string 
 export function callRefusal(method: string, c: Row, ctx: RefusalContext): string | null {
   if (method.startsWith('__')) return '__ methods cannot be called here';
   return conductorRefusal('call', c, ctx);
+}
+
+/** The canisters a stand deploy installs on (canister_upgrade with a stand): its members but the conductor itself, a
+ * Baton, a multisig and an adopted canister whose code the conductor does not know. */
+export function standDeployTargets<T extends Row>(canisters: T[], ctx: RefusalContext): T[] {
+  return canisters.filter((c) => !!c.canister_id && c.canister_id !== ctx.conductorId && !isGoverned(c) && !isGovernance(c, ctx));
+}
+
+/** The refusal of deploying the wasm `key` onto the stand `stand`, or null: no member to deploy, else the first member's. */
+export function standDeployRefusal(key: string, stand: string, canisters: Row[], ctx: RefusalContext): string | null {
+  const targets = standDeployTargets(canisters, ctx);
+  if (!targets.length) return `stand '${stand}' has no canister the conductor upgrades`;
+  for (const c of targets) {
+    const refused = deployRefusal(key, c, ctx);
+    if (refused) return refused;
+  }
+  return null;
 }

@@ -55,11 +55,13 @@
   import SubnetFlags from '$lib/components/SubnetFlags.svelte';
   import CanisterControllersBadge from '$lib/components/CanisterControllersBadge.svelte';
   import { resolveWasmType, canBrowse } from '$lib/canisterTypes';
-  import { familyOf, versionOptions } from '$lib/createCanisterForm';
+  import { catalogEntryForKey, familyOf, versionOptions } from '$lib/createCanisterForm';
   import { buildPrincipalLabels, controllerLabel } from '$lib/controllerLabels';
   import { sortCanistersForDisplay, isCasalsCanister } from '$lib/orchestraGovernance';
   import { canActOnCanister, canActOnStand } from '$lib/commanderPermissions';
-  import { conductorRefusal, type ConductorAct, type RefusalContext } from '$lib/conductorRefusals';
+  import { conductorRefusal, standDeployRefusal, type ConductorAct, type RefusalContext } from '$lib/conductorRefusals';
+  import { payloadShortening, readablePayload } from '$lib/eventPayload';
+  import { aliasLabel } from '$lib/aliasRows';
   import { createOrchestrationLogPoll } from '$lib/orchestrationLogPoll';
   import {
     flattenTreeRows,
@@ -196,7 +198,7 @@
   }
   /** A friendly alias for the canister id when one is set and differs from its name. */
   function canisterAlias(c: CanisterRow): string {
-    const alias = tree?.orchestra.aliases[c.canister_id];
+    const alias = aliasLabel(tree?.orchestra.aliases, c.canister_id);
     return alias && alias !== c.name ? alias : '';
   }
 
@@ -430,7 +432,12 @@
   }
 
   function evSummary(e: OrchestraEvent): string {
-    const p = e.payload ?? {};
+    const p = readablePayload(e.payload);
+    const short = payloadShortening(e.payload);
+    return [evText(p), short].filter(Boolean).join(' · ');
+  }
+
+  function evText(p: Record<string, any>): string {
     if (p.error) return `${p.wasm ? `→ ${p.wasm}: ` : ''}${readCallError(String(p.error)).reason}`;
     if (p.wasm) return `→ ${p.wasm}`;
     const rest = Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'canister'));
@@ -638,7 +645,13 @@
         },
       ],
       submitLabel: 'Deploy',
-      onsubmit: (v) => canisterUpgrade({ stand: stand.name, wasm: text(v.wasm), reinstall: Boolean(v.reinstall) }),
+      onsubmit: (v) => {
+        // What the conductor would refuse is said before it is asked, in its own words.
+        const key = catalogEntryForKey(text(v.wasm), catalog)?.key ?? text(v.wasm);
+        const why = refusalCtx ? standDeployRefusal(key, stand.name, stand.canisters, refusalCtx) : null;
+        if (why) throw new Error(why);
+        return canisterUpgrade({ stand: stand.name, wasm: text(v.wasm), reinstall: Boolean(v.reinstall) });
+      },
     });
   }
 
