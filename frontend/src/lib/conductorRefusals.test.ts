@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { callRefusal, conductorRefusal, isStandsOwn, type RefusalContext } from './conductorRefusals.ts';
+import { callRefusal, conductorRefusal, deployRefusal, isStandsOwn, type RefusalContext } from './conductorRefusals.ts';
 import { listActionReasons, listActionState, type ListRow } from './orchestraList.ts';
 
 const ctx: RefusalContext = {
@@ -51,6 +51,17 @@ describe('what the conductor refuses a caller who is not its controller', () => 
     assert.ok(conductorRefusal('bundle', page, ctx));
     assert.equal(conductorRefusal('bundle', page, { ...ctx, deploysOrchestraWide: true }), null);
     assert.equal(isStandsOwn(page, ctx), false);
+    const store = { ...frontend, canister_id: ctx.storeId };
+    for (const c of [ctx, { ...ctx, isController: true }]) {
+      assert.match(conductorRefusal('bundle', store, c) ?? '', /is the orchestra's store/);
+    }
+  });
+
+  it('only a controller of the conductor installs a Baton\'s or a multisig\'s code', () => {
+    assert.match(deployRefusal('orchestration-baton@2.4.1', app, ctx) ?? '', /a Baton's or a multisig's code: only a controller/);
+    assert.equal(deployRefusal('app@2', app, ctx), null);
+    assert.equal(deployRefusal('orchestration-multisig@1', app, { ...ctx, isController: true }), null);
+    assert.match(deployRefusal('app@2', baton, ctx) ?? '', /is a Baton or a multisig/);
   });
 
   it('a controller of the conductor is refused nothing but the conductor acting on itself and __ methods', () => {

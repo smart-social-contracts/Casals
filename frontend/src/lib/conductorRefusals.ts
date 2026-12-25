@@ -65,6 +65,9 @@ export function conductorRefusal(act: ConductorAct, c: Row, ctx: RefusalContext)
   }
   if (act === 'bundle') {
     if (c.kind !== 'frontend') return `'${name}' is a ${c.kind}: content goes onto a frontend`;
+    if (!!c.canister_id && c.canister_id === ctx.storeId) {
+      return `'${name}' is the orchestra's store: a bundle deployed onto it would take the place of everything it keeps`;
+    }
     if (ctx.isController || isStandsOwn(c, ctx)) return null;
     if (!!c.canister_id && c.canister_id === ctx.frontendId && ctx.deploysOrchestraWide) return null;
     return `'${name}' is not its stand's own (one somebody registered, or one of the conductor's): only a controller of the conductor deploys content onto it`;
@@ -77,6 +80,17 @@ export function conductorRefusal(act: ConductorAct, c: Row, ctx: RefusalContext)
     return `'${name}' is a Baton or a multisig: only a controller of the conductor may ${what} it here; anyone else goes through its proposals`;
   }
   if (act === 'deploy' && isGoverned(c)) return `'${name}' is an adopted canister: only a controller of the conductor installs code on it`;
+  return null;
+}
+
+/** The refusal of installing the wasm `key` on `c` (canister_upgrade, deployment_start): the canister rule above, then a
+ * Baton's or a multisig's code, which only a controller of the conductor installs. */
+export function deployRefusal(key: string, c: Row, ctx: RefusalContext): string | null {
+  const refused = conductorRefusal('deploy', c, ctx);
+  if (refused || ctx.isController) return refused;
+  if (GOVERNANCE_WASMS.some((p) => key.startsWith(p))) {
+    return `${key} is a Baton's or a multisig's code: only a controller of the conductor installs it on '${c.name}'`;
+  }
   return null;
 }
 
