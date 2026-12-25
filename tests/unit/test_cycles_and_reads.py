@@ -142,7 +142,7 @@ def test_an_event_is_read_where_its_canister_was_when_it_was_written():
     grant("ann", "stand:d1", "canister.lifecycle")
     call("canister_stop", "ann", canister="api")
     stop = Event[str(Event.max_id())]
-    assert stop.stand == "d1"
+    assert stop.stand_id == Stand["d1"]._id
     old = Event(type="canister_create", canister_id=cid, payload={"install_arg": "secret of d1"})  # from before stands
     assert call("canister_delete", canister="api")["ok"]
     grant("eve", "stand:d2", "canister.create")
@@ -152,6 +152,36 @@ def test_an_event_is_read_where_its_canister_was_when_it_was_written():
     assert call("canister_register", stand="d2", name="probe", canister_id=cid)["vouched"]  # a controller vouches
     assert old._id in seen("eve") and stop._id not in seen("eve")  # the older event follows the vouched row
     assert stop._id in seen("ann")
+
+
+def test_an_event_follows_its_stand_through_a_rename_and_not_its_old_name():
+    funded()
+    grant("ann", "stand:d1", "canister.config")
+    assert call("canister_set", "ann", canister="api", tags=["x"])["ok"]
+    event = Event[str(Event.max_id())]
+    assert call("stand_set", stand="d1", name="old1")["ok"]
+    new = Stand(name="d1")
+    new.section = Stand["old1"].section
+    grant("nina", "stand:d1", "canister.lifecycle")  # a reader of the new d1
+    assert event._id not in {e["idx"] for e in call("orchestra_events", "nina")["events"]}
+    assert event._id in {e["idx"] for e in call("orchestra_events", "ann")["events"]}  # ann's grant moved to old1
+    assert call("stand_delete", stand="old1")["ok"] and Stand["old1"] is None
+    assert event._id not in {e["idx"] for e in call("orchestra_events", "nina")["events"]}
+    assert event._id in {e["idx"] for e in call("orchestra_events")["events"]}  # a stand gone: the whole orchestra's
+
+
+def test_who_last_wrote_a_template_shows_to_readers_of_the_whole_orchestra():
+    from test_stands import tenants
+
+    tenants()
+    grant("rob", "orchestra", "canister.lifecycle")
+    grant("ann", "section:Tenants", "section.edit")
+    assert [s.get("template_by") for s in call("orchestra_get", "rob")["sections"] if s["name"] == "Tenants"] == ["ctl"]
+    assert all("template_by" not in s for s in call("orchestra_get", "ann")["sections"])
+    from model import Section
+
+    Section["Tenants"].template_by = ""  # from a conductor before it kept the writer
+    assert [s.get("template_by") for s in call("orchestra_get", "rob")["sections"] if s["name"] == "Tenants"] == [""]
 
 
 def test_the_audit_keeps_no_notification_address_and_hides_a_slot_from_who_may_not_assign():

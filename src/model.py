@@ -185,7 +185,7 @@ class Event(Entity):
     type = String()
     caller = String(default="")
     canister_id = String(default="")
-    stand = String(default="")  # the canister's stand when the event was written: who may read it (orchestra_events)
+    stand_id = String(default="")  # the row id of the canister's stand when it was written: who reads it (orchestra_events)
     payload = Json({})
     ts = Integer(default=0)
 

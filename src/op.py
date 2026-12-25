@@ -49,7 +49,7 @@ def audit(name, principal, args, out):
         payload = {"keys": sorted(payload)}
     cid = out.get("canister_id", "")
     row = first(Canister, "canister_id", cid) if cid else None
-    Event(type=name, caller=principal, canister_id=cid, stand=row.stand.name if row and row.stand else "",
+    Event(type=name, caller=principal, canister_id=cid, stand_id=row.stand._id if row and row.stand else "",
           payload=payload, ts=chain.now())
 
 

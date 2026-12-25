@@ -77,7 +77,9 @@ def orchestra_get(principal, args):
     seen = None if scopes is None else visible_sections(scopes)
     return {**shown, "limits": limits.effective(o.limits), "limit_defaults": limits.DEFAULTS,
             "canister_id": chain.self_id(), "scoped": scopes is not None, "canisters": canisters,
-            "sections": [{"name": s.name, "description": s.description, "template": s.template, "limits": s.limits}
+            "sections": [{"name": s.name, "description": s.description, "template": s.template, "limits": s.limits,
+                          # who last wrote the template: "" for one from before the conductor kept it
+                          **({"template_by": s.template_by} if scopes is None else {})}
                          for s in sections if seen is None or s.name in seen],
             "stands": stand_rows,
             "next": {"canisters": next_canister, "sections": next_section, "stands": next_stand},
@@ -89,15 +91,19 @@ def orchestra_events(principal, args):
     scopes, total = reader_scopes(principal), Event.max_id()
     take = min(int(args.get("take", 100)), EVENTS_MAX)
     evs = Event.load_some(max(1, total - take + 1), take) if total else []
-    seen = {}
+    seen, stands_by_id = {}, {}
 
     def mine(e):
-        """An event is read where its canister's stand was when it was written. One written before stands were kept
-        goes by the canister's stand now, unless its row is one somebody registered since, unvouched."""
+        """An event is read by the readers of the stand its canister was on when it was written, under whatever name
+        that stand has now; a stand no longer there leaves it to readers of the whole orchestra. One written before
+        stands were kept goes by the canister's stand now, unless its row is one somebody registered since, unvouched."""
         if scopes is None:
             return True
-        if e.stand:
-            return readable(scopes, f"stand:{e.stand}")
+        if e.stand_id:
+            if e.stand_id not in stands_by_id:
+                stands_by_id[e.stand_id] = Stand.load(e.stand_id)
+            st = stands_by_id[e.stand_id]
+            return st is not None and readable(scopes, f"stand:{st.name}")
         cid = e.canister_id
         if cid not in seen:
             c = first(Canister, "canister_id", cid) if cid else None
