@@ -108,16 +108,32 @@ def repin_templates(ic, backend_id: str, sections: list[dict], ns: str, sha: str
     return rows
 
 
+def resave_templates(ic, backend_id: str, view: dict, sections: list[str]) -> list[dict]:
+    """Save every stand template (or those of ``sections``) again, unchanged, as the caller: its writer becomes the
+    caller, and a controller of the conductor is the writer whose templates configure their stands' Batons and give
+    their commanders. A conductor upgraded from one that did not keep the writer needs this once."""
+    rows = []
+    for sec in sorted(view.get("sections") or [], key=lambda s: s["name"]):
+        if not sec.get("template") or (sections and sec["name"] not in sections):
+            continue
+        res = ic.call_update(backend_id, "section_set", json.dumps({"section": sec["name"], "template": sec["template"]}))
+        rows.append({"canister": f"section {sec['name']}", "result": "saved" if _ok(res) else "failed",
+                     "detail": f"was written by {sec.get('template_by') or 'nobody known'}" if _ok(res)
+                     else _err_text(res)})
+    return rows
+
+
 def run_upgrade(ic, sheet_path: str, env: str, *, wasms: list[str], contents: list[str],
                 stands: list[str], sections: list[str], conductor_override: str | None = None,
-                project_root: str, yes: bool = False, meter=None) -> dict:
+                project_root: str, yes: bool = False, meter=None, templates: bool = False) -> dict:
     sheet = resolve_orchestra_refs(ic, load_json_file(sheet_path), env)
     sheet, _ = resolve_new_access_codes(ic, sheet, env, conductor_override=conductor_override)
     errors = validate(sheet, env)
     if errors:
         raise RuntimeError("sheet validation failed:\n  " + "\n  ".join(errors))
-    if not wasms and not contents:
-        raise RuntimeError("nothing to ship: pass --wasm <family>[@version] and/or --content <namespace>")
+    if not wasms and not contents and not templates:
+        raise RuntimeError("nothing to ship: pass --wasm <family>[@version] and/or --content <namespace>, or "
+                           "--templates")
     sheet_name = str(sheet.get("name") or "")
     bindings = load_bindings(sheet_name, env)
     backend_id = conductor_override or (bindings.casals_backend_id if bindings else "")
@@ -148,6 +164,16 @@ def run_upgrade(ic, sheet_path: str, env: str, *, wasms: list[str], contents: li
     view = query_all(ic, backend_id, "orchestra_get")
     if not _ok(view):
         raise RuntimeError(f"orchestra_get failed: {view}")
+    if templates and not wasms and not contents:
+        if deployer not in (ic.read_controllers(backend_id) or []):
+            raise RuntimeError(f"--templates: {deployer} is not a controller of the conductor {backend_id}, so the "
+                               "templates it saves would configure no Baton: run it as a controller")
+        rows = resave_templates(ic, backend_id, view, sections)
+        for row in rows:
+            _progress(f"  {row['result']:9} {row['canister']}: {row['detail']}")
+        failed = [r for r in rows if r["result"] == "failed"]
+        return {"ok": not failed, "sheet_name": sheet_name, "env": env, "backend_id": backend_id, "rows": rows,
+                **({"error": f"{len(failed)} section(s) failed"} if failed else {})}
     # Before anything is uploaded: every stand template that pins one of these bundles is written again.
     templates = {ns: templates_naming(view, ns, stands, sections) for ns in contents}
     refused = sections_not_editable(ic, backend_id, deployer, sorted({s["name"] for ss in templates.values() for s in ss}))
@@ -293,6 +319,7 @@ def cmd_upgrade(ic, args, project_root: str) -> None:
         conductor_override=getattr(args, "conductor", None),
         project_root=project_root,
         yes=bool(getattr(args, "yes", False)),
+        templates=bool(getattr(args, "templates", False)),
     )
     if getattr(args, "json", False):
         print(json.dumps(result, indent=2))

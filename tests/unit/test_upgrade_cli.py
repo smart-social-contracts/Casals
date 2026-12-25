@@ -105,3 +105,24 @@ def test_nothing_is_uploaded_when_the_caller_may_not_write_a_template_that_pins_
                                       if op == "call_update")
     assert "section(s) Realms ship web/main, and op may not write them" in str(refused.value)
     assert "section_set {section, template}" in str(refused.value) and "Nothing was uploaded" in str(refused.value)
+
+
+def test_templates_are_saved_again_by_a_controller_and_nothing_is_uploaded(monkeypatch):
+    ic = conductor(controllers=["op"])
+    ic.updates[("be", "section_set")] = {"ok": True}
+    uploaded = stubbed(monkeypatch, ic)
+    out = upgrade.run_upgrade(ic, "casals.json", "test", wasms=[], contents=[], stands=[], sections=[],
+                              project_root=".", templates=True)
+    assert out["ok"] and uploaded == []
+    assert out["rows"] == [{"canister": "section Realms", "result": "saved", "detail": "was written by nobody known"}]
+    sent = [json.loads(a[2]) for op, a, _ in ic.calls if op == "call_update" and a[1] == "section_set"]
+    assert sent == [{"section": "Realms", "template": view()["sections"][0]["template"]}]  # unchanged; Infra has none
+
+
+def test_templates_are_saved_again_only_by_a_controller(monkeypatch):
+    ic = conductor([{"scope": "orchestra", "principal": "op", "permissions": ["*"]}])
+    stubbed(monkeypatch, ic)
+    with pytest.raises(RuntimeError, match="op is not a controller of the conductor be"):
+        upgrade.run_upgrade(ic, "casals.json", "test", wasms=[], contents=[], stands=[], sections=[],
+                            project_root=".", templates=True)
+    assert not any(a[1] == "section_set" for op, a, _ in ic.calls if op == "call_update")
