@@ -156,6 +156,8 @@ def edit(row, args, scope, principal):
             raise ValueError(f"'{args['name']}' already exists")
         rescope(f"{scope}:{row.name}", f"{scope}:{args['name']}")
         rename(row, args["name"])
+        if isinstance(row, Stand) and not chain.is_controller(principal):
+            row.created_by = principal  # the name is now theirs: whoever creates a stand of it does not grow this one
     if "subnet" in args:
         chain.subnet(args["subnet"])
     for key in {"description", "policy", "subnet", "template"} & args.keys():
@@ -193,11 +195,14 @@ def stand_create(principal, args):
     section, stand = find(Section, args["section"]), Stand[args["name"]]
     if stand and stand.section.name != section.name:
         raise ValueError(f"stand '{stand.name}' is in section '{stand.section.name}'")
+    if stand and stand.created_by and stand.created_by != principal and not chain.is_controller(principal):
+        raise ValueError(f"stand '{stand.name}' exists, and was made or renamed by someone else: stand_create grows only "
+                         "a stand of the caller's own (stand_grow adds members to another)")
     created = stand is None
     if created:
         check_name(args["name"], "stand name")
         subnet = chain.subnet(args.get("subnet", ""))
-        stand = Stand(name=args["name"], description=args.get("description", ""), subnet=subnet)
+        stand = Stand(name=args["name"], description=args.get("description", ""), subnet=subnet, created_by=principal)
         stand.section = section
     try:
         grow(stand, args.get("members", []), principal, rebuild=created)
