@@ -15,7 +15,7 @@ table, so no message reads a whole table. docs/migrations/0.6.md maps every 0.6 
 
 import chain
 from ic_python_db import Database
-from model import Canister, Event, Grant, Orchestra, Section, Stand, Wasm, loads as read_json, orchestra
+from model import Canister, Event, Grant, Orchestra, Section, Stand, Wasm, keep_governor, keep_row, loads as read_json, orchestra
 from op import op
 from orchestra import new_read_key
 from rounds import step
@@ -238,6 +238,7 @@ def copy_canisters(o, got):
             progress["multisig"] = c.canister_id
         key = data.get("wasm_key") or ""
         c.wasm = key if "@" in key or Wasm[key] else ""
+        keep_row(c)
         c.snapshot, c.policy = data.get("snapshot_id") or "", policy(data)
         c.controllers, c.tags = loads(data.get("ic_controllers"), []), loads(data.get("user_tags_json"), [])
         stand_name, spec = specs.get(c.name, ("", None))
@@ -282,6 +283,7 @@ def finish(o):
     o.deployer = doc.get("deployer") or ""
     o.vars = {**o.vars, "$deployer": o.deployer, "$self": chain.self_id()}
     o.multisig_id = progress.get("multisig", "")  # the multisig 0.6 recorded (copy_canisters), not a name taken since
+    keep_governor(o.multisig_id, "multisig")
     # Last: an orchestra with a deployer and no built_at is one `up` still has to build.
     o.built_at = chain.now()
     Event(type="migrated", payload={"from": "0.6", **summary(), "instructions": progress.get("cost", [])}, ts=chain.now())

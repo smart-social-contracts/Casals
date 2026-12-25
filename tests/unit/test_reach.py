@@ -319,7 +319,7 @@ def test_no_call_through_the_conductor_reaches_a_baton_or_its_own_canisters_but_
     grant("ann", "stand:d1", "canister.call", "canister.browse", calls=calls)
     for name in ("d1-baton", "me"):
         out = call("call_canister", "ann", canister=name, method="add_commander", arg="{}")
-        assert "is a Baton, a multisig or one of the conductor's own canisters" in out["error"], name
+        assert "is a Baton, a multisig, an adopted canister or one of the conductor's own canisters" in out["error"], name
         assert "is a Baton, a multisig" in call("canister_browse", "ann", canister=name)["error"], name
     state["replies"][("c1-id", "add_commander")] = '{"ok": true}'
     assert call("call_canister", "ann", canister="c1", method="add_commander", arg="{}")["ok"]

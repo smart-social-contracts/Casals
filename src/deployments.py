@@ -11,7 +11,7 @@ import snapshots
 from auth import find, readable, reader_scopes
 from canisters import check_deployable, install, install_mode, record_running, went_in
 from content import check_page
-from model import Canister, Deployment, Event, Wasm, clip, first
+from model import Canister, Deployment, Event, Wasm, clip, first, keep_row
 from op import op
 from rounds import schedule, step
 
@@ -78,6 +78,7 @@ def put_in(d, c, w):
         if d.step == "install":
             enter(d, "check")
         c.wasm, c.wasm_hash = w.key, w.sha256
+        keep_row(c)
         return
     d.resumed, d.step = True, "install"
     yield from install(c, w, d.mode, lambda: d.step == "install" and enter(d, "check"))
@@ -88,6 +89,7 @@ def put_back(d, c):
     if changed:
         yield from chain.snapshot(d.canister_id, "load", d.snapshot)
     c.wasm, c.wasm_hash = d.previous, d.previous_hash
+    keep_row(c)
     d.restored, d.untouched = changed, not changed
     close(d, "failed", "canister_upgrade_failed", d.error)
     yield from chain.snapshot(d.canister_id, "delete", d.snapshot)
@@ -135,6 +137,7 @@ def advance(id):
             raise ValueError("another version runs now, or the snapshot is gone")
         yield from chain.snapshot(d.canister_id, "load", d.snapshot)
         c.wasm, c.wasm_hash = d.previous, d.previous_hash
+        keep_row(c)
         close(d, "undone", "canister_upgrade_undone")
     return True
 

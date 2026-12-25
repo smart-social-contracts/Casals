@@ -4,7 +4,7 @@ import chain
 from auth import Unauthorized, find, reader_scopes, readable
 from content import bundle_hash, wanted
 from grants import held_calls
-from model import Canister, Stand, Wasm, clip, first, loads, matching, orchestra, page_of, resolve, wire
+from model import Canister, Stand, Wasm, clip, first, keep_row, loads, matching, orchestra, page_of, resolve, wire
 from op import op
 
 BATON = "orchestration-baton@"
@@ -132,7 +132,11 @@ def role_of(c):
 
 
 def release_members(stand):
-    return [c for c in stand.canisters if c.canister_id and not c.wasm.startswith("orchestration-")]
+    """The canisters a stand release moves: not its Baton nor a multisig, by their code or by the ids the conductor
+    keeps of them (canisters.governance), nor other orchestration code."""
+    from canisters import governance  # here: canisters imports snapshots, which imports this module
+
+    return [c for c in stand.canisters if c.canister_id and not c.wasm.startswith("orchestration-") and not governance(c)]
 
 
 class PendingWasm:
@@ -318,6 +322,7 @@ def apply_release(stand, payload):
             continue
         if m.get("wasm"):
             c.wasm, c.wasm_hash = m["wasm"]["key"], m["wasm"]["module_hash"]
+            keep_row(c)
         if m.get("bundle"):
             c.content = m["bundle"]["namespace"]
             c.content_sha256 = ""  # the baton shipped it file by file; the conductor's next ship pins it again

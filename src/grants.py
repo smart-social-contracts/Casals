@@ -130,16 +130,13 @@ def grant_claim(principal, args):
     return {"claimed": scopes}
 
 
-def check_callable(c, principal):
+def check_callable(c, principal, what="call"):
     """The conductor calls a canister as itself only for a controller of the conductor when it is a Baton, a multisig,
-    a system canister or one of the conductor's own: anyone else reaches a Baton or a multisig through its proposals."""
-    from canisters import governance, never_own  # here: canisters imports snapshots, which imports batons, which imports this
+    an adopted canister, a system canister or one of the conductor's own (canisters.check_reached): anyone else reaches
+    a Baton or a multisig through its proposals."""
+    from canisters import check_reached  # here: canisters imports snapshots, which imports batons, which imports this
 
-    if chain.is_controller(principal):
-        return
-    if governance(c) or c.canister_id in never_own():
-        raise Unauthorized(f"'{c.name}' is a Baton, a multisig or one of the conductor's own canisters: only a "
-                           "controller of the conductor calls it through the conductor")
+    check_reached(c, principal, what)
 
 
 @op("canister.call", at="canister")
@@ -158,7 +155,7 @@ def call_canister(principal, args):
 @op("canister.browse", at="canister")
 def canister_browse(principal, args):
     c = find(Canister, args["canister"])
-    check_callable(c, principal)
+    check_callable(c, principal, "browse")
     reply = yield from chain.call_text(c.canister_id, "__browse__", wire(args.get("query", {"action": "schema"})))
     if size(reply) > REPLY_BYTES:
         raise ValueError(f"{c.name} answered more than {REPLY_BYTES} bytes")

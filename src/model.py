@@ -8,6 +8,7 @@ PAGE_MAX = 500
 # Rows the backfill moves per message. One 289 KB row (the largest on the staging snapshot) took 5.8 billion
 # instructions of the 40 billion an update may run; the median row took 7 million (PocketIC, 11 Nov 2026).
 PROPS_BATCH = 1
+KEPT_BATCH = 50  # rows the backfill of Governor reads per message, once the props are out of the Canister rows
 
 
 def wire(value):
@@ -234,6 +235,16 @@ class Wasm(Entity):
     memory_keep = String(default="")
 
 
+class Governor(Entity):
+    """A Baton or a multisig the conductor created, installed or was told of, by its canister id. Kept apart from the
+    Canister rows and never deleted with one: a row dropped and registered again names no code, and this id still says
+    what runs there (canisters.governance)."""
+    __alias__ = "canister_id"
+    canister_id = String()
+    kind = String(default="")  # "baton" or "multisig"
+    stand_id = String(default="")  # the row id of its stand when it was kept, "" when it had none
+
+
 class Grant(Entity):
     __alias__ = "key"
     key = String()
@@ -284,6 +295,31 @@ class Upload(Entity):
 
 def orchestra():
     return Orchestra["orchestra"] or Orchestra(key="orchestra")
+
+
+GOVERNANCE = ("orchestration-baton@", "orchestration-multisig@")  # the labels of a Baton's and a multisig's code
+
+
+def governor_kind(label):
+    """"baton" or "multisig" for a label of their code, else ""."""
+    label = label if isinstance(label, str) else ""
+    return "baton" if label.startswith(GOVERNANCE[0]) else "multisig" if label.startswith(GOVERNANCE[1]) else ""
+
+
+def keep_governor(canister_id, kind, stand_id=""):
+    """Keep ``canister_id`` as a Baton's or a multisig's for good; the first kind kept stays."""
+    if canister_id and kind and "$" not in canister_id and Governor[canister_id] is None:
+        Governor(canister_id=canister_id, kind=kind, stand_id=str(stand_id or ""))
+
+
+def keep_row(c):
+    """Keep ``c``'s canister id when its row names a Baton's or a multisig's code."""
+    keep_governor(c.canister_id, governor_kind(c.wasm), c.stand._id if c.stand else "")
+
+
+def kept_governor(canister_id):
+    """The kept row of ``canister_id`` when it is a Baton's or a multisig's, else None."""
+    return Governor[canister_id] if canister_id else None
 
 
 def page(cls, start=1, count=PAGE):
@@ -378,7 +414,43 @@ def first(cls, field, value):
 
 
 def reindex_pending():
-    return ["indexes"] if _system("indexes") < len(INDEXES) or not _system("props_moved") else []
+    return ["indexes"] if _system("indexes") < len(INDEXES) or not _system("props_moved") or \
+        _system("governors") < len(KEPT_FROM) else []
+
+
+def kept_from_canister(c):
+    keep_row(c)
+
+
+def kept_from_deployment(d):
+    row = first(Canister, "canister_id", d.canister_id)
+    for label in (d.wasm, d.previous):
+        keep_governor(d.canister_id, governor_kind(label), row.stand._id if row and row.stand else "")
+
+
+def kept_from_event(e):
+    payload = e.payload if isinstance(e.payload, dict) else {}
+    for label in (payload.get("wasm"), payload.get("wasm_key")):
+        keep_governor(e.canister_id, governor_kind(label), e.stand_id)
+
+
+# The rows the backfill of Governor reads after an upgrade, in this order: what an earlier conductor knew of its
+# Batons and its multisig, though a row was dropped since.
+KEPT_FROM = ((Canister, kept_from_canister), (Deployment, kept_from_deployment), (Event, kept_from_event))
+
+
+def keep_governors_batch():
+    """One page of the backfill of Governor from the rows (KEPT_FROM), then the orchestra's multisig."""
+    done = _system("governors")
+    cls, keep = KEPT_FROM[done]
+    rows, nxt = page(cls, _system("governors_from") or 1, KEPT_BATCH)
+    for row in rows:
+        keep(row)
+    _system("governors_from", nxt or 1)
+    if not nxt:
+        _system("governors", done + 1)
+    if _system("governors") >= len(KEPT_FROM):
+        keep_governor(resolve(orchestra().multisig_id), "multisig")
 
 
 def move_props_batch():
@@ -397,8 +469,8 @@ def move_props_batch():
 
 def reindex_batch():
     """One batch of the backfill that adds rows from before an index existed to it, then of the one that moves
-    applied asset props; True once both are complete. Until then matching() reads an index's field by paging
-    through rows."""
+    applied asset props, then of the one that keeps the Batons and multisigs the rows name (Governor); True once all
+    are complete. Until then matching() reads an index's field by paging through rows."""
     done = _system("indexes")
     if done < len(INDEXES):
         cls, field, derive = INDEXES[done]
@@ -412,7 +484,9 @@ def reindex_batch():
             _system("indexes", done + 1)
     elif not _system("props_moved"):
         move_props_batch()
-    return _system("indexes") >= len(INDEXES) and bool(_system("props_moved"))
+    elif _system("governors") < len(KEPT_FROM):
+        keep_governors_batch()
+    return not reindex_pending()
 
 
 NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")

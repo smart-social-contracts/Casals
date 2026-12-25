@@ -7,7 +7,8 @@ import store
 from auth import Unauthorized, find, holds, orchestra_wide, reader_scopes, readable
 from content import check_hash, check_page
 import sweeper
-from model import Canister, Event, Stand, Wasm, check_name, clip, each, first, loads, orchestra, rename, resolve
+from model import (GOVERNANCE, Canister, Event, Stand, Wasm, check_name, clip, each, first, governor_kind, keep_governor,
+                   keep_row, kept_governor, loads, orchestra, rename, resolve)
 from op import op
 
 CREATE_CYCLES = 2_000_000_000_000  # the default deposit; a policy's "create" overrides it (create_deposit)
@@ -18,6 +19,8 @@ def install(c, w, mode, installed=None):
     """`installed` is called once the code is in, before it is checked."""
     wasm = yield from store.read(orchestra().store_id, w.path)
     arg = resolve(c.install_arg, c.stand, c.canister_id) or ("(null)" if c.kind == "frontend" else "()")
+    # Kept before the install: from then on a Baton's or a multisig's code may run there, whatever the row says.
+    keep_governor(c.canister_id, governor_kind(w.key), c.stand._id if c.stand else "")
     yield from chain.install(c.canister_id, wasm, w.sha256, arg, mode)
     if installed:
         installed()
@@ -32,6 +35,7 @@ def record_running(c, module_hash):
     if module_hash and module_hash != c.wasm_hash:
         w = first(Wasm, "sha256", module_hash)
         c.wasm, c.wasm_hash = w.key if w else c.wasm, module_hash
+        keep_row(c)
 
 
 def viewers():
@@ -215,13 +219,13 @@ def check_reach(c, stand, config, controllers):
                                "grant names other controllers")
 
 
-GOVERNANCE = ("orchestration-baton@", "orchestration-multisig@")
 BATON_CODE = GOVERNANCE[0]
 
 
 def governed(row):
-    """A Baton or a multisig by its wasm, or an adopted canister with none: the conductor does not know what runs there."""
-    return row.wasm.startswith(GOVERNANCE) or (row.adopted and not row.wasm)
+    """A Baton or a multisig (governance), or an adopted canister with no wasm: the conductor does not know what runs
+    there."""
+    return governance(row) or (row.adopted and not row.wasm)
 
 
 def check_governance(c, stand, config):
@@ -234,15 +238,31 @@ def check_governance(c, stand, config):
     for call in resolve(config or [], stand, this):
         target = call.get("canister") or this
         row = c if target == this else first(Canister, "canister_id", target)
-        if target == multisig or (row is not None and governed(row)):
+        # By the kept ids too: a Baton whose row was dropped has no row to say what it is.
+        if target == multisig or kept_governor(target) is not None or (row is not None and governed(row)):
             raise Unauthorized(f"{c.name}: the config call {call.get('method')} goes to {target}, a Baton, a multisig or "
                                "an adopted canister, which acts on its own proposals and approvals; only a controller of "
                                "the conductor configures it")
 
 
 def governance(row):
-    """A Baton or a multisig: a canister that governs others, and acts on its own proposals and approvals."""
-    return row.wasm.startswith(GOVERNANCE) or bool(row.canister_id) and row.canister_id == resolve(orchestra().multisig_id)
+    """A Baton or a multisig: a canister that governs others, and acts on its own proposals and approvals. Known by its
+    row's wasm, by the orchestra's multisig, or by the ids the conductor keeps of every Baton and multisig it created,
+    installed or was told of (model.Governor): a row dropped and registered again names no code, and the id still counts."""
+    cid = row.canister_id
+    return row.wasm.startswith(GOVERNANCE) or bool(cid) and (cid == resolve(orchestra().multisig_id)
+                                                             or kept_governor(cid) is not None)
+
+
+def check_reached(c, principal, what):
+    """The conductor calls, browses, starts, stops, snapshots or restores a canister as itself, for anyone but a
+    controller of the conductor, only when it is its stand's own (own) and runs code the conductor knows that is not a
+    Baton's or a multisig's (governed): it acts as their controller, and on a Baton as its top commander."""
+    if chain.is_controller(principal):
+        return
+    if governed(c) or not own(c):
+        raise Unauthorized(f"'{c.name}' is a Baton, a multisig, an adopted canister or one of the conductor's own "
+                           f"canisters: only a controller of the conductor may {what} it through the conductor")
 
 
 def check_acts(c, principal, what):
@@ -520,6 +540,7 @@ def canister_controllers(principal, args):
 def canister_start(principal, args):
     c = find(Canister, args["canister"])
     check_acts(c, principal, "start")
+    check_reached(c, principal, "start")
     yield from chain.lifecycle(c.canister_id, "start_canister")
     if (row := still(c)) is not None:
         row.status = "ready"
@@ -530,6 +551,7 @@ def canister_start(principal, args):
 def canister_stop(principal, args):
     c = find(Canister, args["canister"])
     check_acts(c, principal, "stop")
+    check_reached(c, principal, "stop")
     yield from chain.lifecycle(c.canister_id, "stop_canister")
     if (row := still(c)) is not None:
         row.status = "stopped"
@@ -540,6 +562,7 @@ def canister_stop(principal, args):
 def canister_snapshot(principal, args):
     c = find(Canister, args["canister"])
     check_acts(c, principal, "snapshot")
+    check_reached(c, principal, "snapshot")
     locks.check_free(c)  # pruning could delete the snapshot a deployment goes back to
     name, snap = c.name, (yield from chain.snapshot(c.canister_id, "take"))
     if (c := still(c)) is None:
@@ -554,6 +577,7 @@ def canister_snapshot(principal, args):
 def canister_restore(principal, args):
     c = find(Canister, args["canister"])
     check_acts(c, principal, "restore")
+    check_reached(c, principal, "restore")
     locks.check_free(c)
     yield from chain.snapshot(c.canister_id, "load", args.get("snapshot_id") or c.snapshot)
     record_running(c, (yield from chain.status(c.canister_id))["module_hash"])
@@ -562,7 +586,11 @@ def canister_restore(principal, args):
 
 @op("canister.delete", at="canister")
 def canister_delete(principal, args):
+    """Drop a canister's row; the canister stays as it is. A Baton's or a multisig's row only for a controller of the
+    conductor: its id stays kept (governance) all the same."""
     c = find(Canister, args["canister"])
+    if governance(c):
+        check_acts(c, principal, "drop the row of")
     locks.check_free(c)
     c.delete()
     return {"canister_id": c.canister_id}

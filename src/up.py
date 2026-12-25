@@ -3,7 +3,8 @@ import limits
 from auth import KEYS
 from canisters import provision, share_viewers
 from grants import upsert, view
-from model import Canister, Grant, Section, Stand, Wasm, fitted, matching, orchestra, page, page_of, resolve, set_build
+from model import (Canister, Grant, Section, Stand, Wasm, fitted, keep_governor, keep_row, matching, orchestra, page, page_of,
+                   resolve, set_build)
 from op import op
 from orchestra import check_principals, monitor_setting, new_read_key
 from rounds import schedule, step
@@ -91,6 +92,8 @@ def orchestra_up(principal, args):
                 row.config_by = principal
             if parent is not None:
                 setattr(row, type(parent).__name__.lower(), parent)
+            if cls is Canister:
+                keep_row(row)  # a Baton or a multisig the sheet names by its code
             if cls is Stand:
                 row.asked_by, row.asked_template = principal, template_hash(row.section)
     for s in matching(Stand, "state", "failed"):
@@ -166,6 +169,7 @@ def build_all(name):
         return False
     yield from share_viewers()
     o.multisig_id, o.built_at = resolve(o.multisig_id), chain.now()
+    keep_governor(o.multisig_id, "multisig")
     return True
 
 
