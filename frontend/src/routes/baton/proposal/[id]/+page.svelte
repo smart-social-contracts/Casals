@@ -1,15 +1,16 @@
 <script lang="ts">
   import { page } from '$app/stores';
   import { get } from 'svelte/store';
-  import { batonAbort, batonReleaseSettle, batonSync, candidUiUrl, loadView } from '$lib/api';
+  import { batonAbort, batonReleaseSettle, batonSync, candidUiUrl, canisterSnapshots, loadView, wasmList } from '$lib/api';
   import {
     isStandRelease,
     nsToLocal,
     RELEASE_OUTCOMES,
     releaseLabel,
-    releaseMembers,
     releaseSteps,
   } from '$lib/standRelease';
+  import { batonActionView, ACTION_SNAPSHOT_RESTORE, type BatonViewContext, type KnownSnapshot } from '$lib/batonActionViews';
+  import ApprovalViewBlocks from '$lib/components/ApprovalViewBlocks.svelte';
   import { identity, isAuthenticated, principal, loginInternetIdentity } from '$lib/auth';
   import {
     batonLoadProposal,
@@ -42,10 +43,7 @@
     type PipelineLogLine,
   } from '$lib/batonPipelineLog';
   import {
-    batonActionBlurb,
     batonActionKind,
-    batonActionSummary,
-    batonActionTargets,
     batonBakeWindowSeconds,
     batonPagePath,
     batonStatusClass,
@@ -67,10 +65,16 @@
   const canisterId = $derived(($page.url.searchParams.get('id') ?? '').trim());
   const actionParam = $derived(decodeURIComponent($page.params.id ?? '').trim());
   const backHref = $derived(batonPagePath(canisterId));
-  const summary = $derived(action ? batonActionSummary(action) : '');
+  let known = $state<Pick<BatonViewContext, 'canisters' | 'wasms'>>({});
+  let snapshots = $state<Record<string, KnownSnapshot[]> | undefined>(undefined);
+  const approvalView = $derived(action ? batonActionView(action, {
+    ...known,
+    snapshots,
+    config: { snapshots_keep: config?.snapshots_keep, bake_window_seconds: config?.bake_window_seconds },
+  }) : null);
+  const summary = $derived(approvalView?.summary ?? '');
   const kind = $derived(action ? batonActionKind(action) : '');
-  const blurb = $derived(action ? batonActionBlurb(action) : '');
-  const targets = $derived(action ? batonActionTargets(action) : []);
+  const blurb = $derived(approvalView?.blurb ?? '');
   const bakeWindow = $derived(action ? batonBakeWindowSeconds(action) : null);
   const approvals = $derived(action ? actionApprovals(action) : []);
   const progress = $derived(action && config ? batonApprovalProgressView(action, config) : null);
@@ -89,10 +93,10 @@
   );
   const alreadyApproved = $derived(!!action && $isAuthenticated && hasRecordedApproval(action, $principal));
   const canApprove = $derived(
-    !!action && !!config && $isAuthenticated && batonCanApproveAction($principal, action, config, commanders),
+    !!action && !!config && $isAuthenticated && !(action as { summary_cut?: boolean }).summary_cut
+      && batonCanApproveAction($principal, action, config, commanders),
   );
   const isRelease = $derived(isStandRelease(action));
-  const relMembers = $derived(action && isRelease ? releaseMembers(action) : []);
   const relSteps = $derived(action && isRelease ? releaseSteps(action) : []);
   const relPayload = $derived((action?.payload ?? {}) as { maintenance?: { message?: string; duration_seconds?: number }; not_before?: number });
   const inWindow = $derived(relSteps.some((s) => s.window && s.state === 'done'));
@@ -190,7 +194,32 @@
       const row = view.orchestra.canisters.find((c) => c.canister_id === canisterId);
       releaseStand = row?.stand ?? '';
       recordedRelease = view.orchestra.stands.find((s) => s.name === releaseStand)?.release ?? '';
+      known = { ...known, canisters: view.orchestra.canisters };
     }).catch(() => {});
+    void wasmList().then((wasms) => { known = { ...known, wasms }; }).catch(() => {});
+  });
+
+  // A restore loads a snapshot: its time, size and origin are part of what the approvers decide on.
+  let snapshotsFor = '';
+  $effect(() => {
+    if (!action || action.action_type !== ACTION_SNAPSHOT_RESTORE || !known.canisters) return;
+    if (snapshotsFor === action.action_id) return;
+    snapshotsFor = action.action_id;
+    const targets = ((action.payload as { targets?: Array<{ canister_id?: string }> })?.targets ?? [])
+      .map((t) => String(t?.canister_id ?? '').trim()).filter(Boolean);
+    const rows = known.canisters;
+    void Promise.all(targets.map(async (cid) => {
+      const name = rows.find((c) => c.canister_id === cid)?.name;
+      if (!name) return [cid, undefined] as const;
+      try {
+        return [cid, (await canisterSnapshots(name)).snapshots] as const;
+      } catch {
+        return [cid, undefined] as const;
+      }
+    })).then((pairs) => {
+      const found = Object.fromEntries(pairs.filter((p) => p[1]).map((p) => [p[0], p[1]!]));
+      snapshots = Object.keys(found).length ? found : undefined;
+    });
   });
 
   let settling = false;
@@ -361,6 +390,9 @@
             <h2 class="text-sm font-medium text-primary-900">
               {progress.approvalCount} of {progress.threshold} approval{progress.threshold === 1 ? '' : 's'}
             </h2>
+            {#if approvalView?.warnings.length}
+              <p class="text-xs text-amber-800">Read the {approvalView.warnings.length} point{approvalView.warnings.length === 1 ? '' : 's'} flagged below before you approve.</p>
+            {/if}
             {#if alreadyApproved}
               <p class="text-xs text-primary-500">You approved. Waiting on the rest of the stand.</p>
             {:else if progress.quorumMet}
@@ -420,18 +452,6 @@
             </button>
           {/if}
         </div>
-        <table class="w-full text-xs">
-          <tbody class="divide-y divide-[var(--color-border-primary)]">
-            {#each relMembers as m (m.canisterId)}
-              <tr>
-                <td class="py-1.5 pr-2 font-mono">{m.role}</td>
-                <td class="py-1.5 pr-2 text-primary-500">{m.kind}</td>
-                <td class="py-1.5 pr-2 font-mono break-all">{m.change}</td>
-                <td class="py-1.5 text-primary-500">{m.checks}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
         <ol class="space-y-0.5 text-xs">
           {#each relSteps as step, i (i)}
             <li class="flex items-center gap-2 {step.window ? 'pl-3 border-l-2 border-amber-300' : 'pl-3.5'}">
@@ -440,6 +460,7 @@
               </span>
               <span class={step.state === 'pending' ? 'text-primary-400' : 'text-primary-800'}>{step.label}</span>
               {#if step.role}<span class="font-mono text-primary-400">{step.role}</span>{/if}
+              {#if step.cid && step.cid !== step.role}<span class="font-mono text-[10px] text-primary-300 break-all">{step.cid}</span>{/if}
             </li>
           {/each}
         </ol>
@@ -492,27 +513,8 @@
       </div>
     </section>
 
-    {#if targets.length}
-      <section class="space-y-2">
-        <h2 class="text-xs font-semibold uppercase tracking-wide text-primary-400">
-          {targets.length === 1 ? 'Target' : 'Targets'}
-        </h2>
-        <div class="space-y-2">
-          {#each targets as target (target.canisterId)}
-            <div class="rounded-lg border border-[var(--color-border-primary)] bg-white">
-              <p class="px-4 py-2 font-mono text-xs text-primary-800 break-all border-b border-[var(--color-border-primary)]">{target.canisterId} <CopyButton text={target.canisterId} label="canister id" /></p>
-              <dl class="divide-y divide-[var(--color-border-primary)]">
-                {#each target.fields as field (field.label)}
-                  <div class="px-4 py-3 grid gap-1 sm:grid-cols-[11rem_1fr] sm:gap-4">
-                    <dt class="text-xs text-primary-500">{field.label}</dt>
-                    <dd class="font-mono text-xs text-primary-800 break-all whitespace-pre-wrap">{field.value}</dd>
-                  </div>
-                {/each}
-              </dl>
-            </div>
-          {/each}
-        </div>
-      </section>
+    {#if approvalView}
+      <ApprovalViewBlocks view={approvalView} />
     {/if}
 
     <section class="space-y-2">

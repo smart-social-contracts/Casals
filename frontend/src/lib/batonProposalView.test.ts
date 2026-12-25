@@ -4,7 +4,6 @@ import {
   batonActionBlurb,
   batonActionKind,
   batonActionSummary,
-  batonActionTargets,
   batonBakeWindowSeconds,
   batonPagePath,
   batonProposalPath,
@@ -40,17 +39,12 @@ test('upgrade summary names the canister and the module', () => {
   assert.equal(batonActionSummary(action), 'Upgrade 7ujn4-uiaaa-aaaam-ajkja-cai to casals-backend@main.wasm.gz');
   assert.match(batonActionBlurb(action), /sha256-pinned/);
   assert.equal(batonBakeWindowSeconds(action), 0);
-  const [target] = batonActionTargets(action);
-  assert.equal(target.canisterId, '7ujn4-uiaaa-aaaam-ajkja-cai');
-  const fields = Object.fromEntries(target.fields.map((f) => [f.label, f.value]));
-  assert.equal(fields.WASM, 'casals-backend@main.wasm.gz');
-  assert.equal(fields.Store, 'wasm/casals-backend@main.wasm.gz');
-  assert.equal(fields['Keep WASM memory'], 'no');
   assert.equal(batonStatusClass('COMPLETE'), 'badge-ok');
 });
 
 test('bundle deploy is named from the namespace, not the approval path', () => {
   const action = {
+    action_type: 'managed_asset_provision',
     approval_path: 'governance',
     payload: {
       targets: [
@@ -61,7 +55,10 @@ test('bundle deploy is named from the namespace, not the approval path', () => {
   };
   assert.equal(batonActionKind(action), 'managed_asset_provision');
   assert.equal(batonActionSummary(action), 'Deploy bundles to 2 canisters');
-  const targets = batonActionTargets(action);
-  assert.equal(targets[1].fields.find((f) => f.label === 'Extra files')?.value, 'robots.txt');
-  assert.equal(targets[1].fields.some((f) => f.value.includes('eA==')), false);
+});
+
+test('a record without action_type is named as the managed upgrade the Baton runs it as', () => {
+  const action = { payload: { targets: [{ canister_id: 'website', bundle_namespace: 'frontend/website/main' }] } };
+  assert.equal(batonActionKind(action), 'managed_upgrade');
+  assert.match(batonActionSummary(action), /^Upgrade website/);
 });

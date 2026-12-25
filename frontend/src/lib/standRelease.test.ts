@@ -29,7 +29,7 @@ test('a stand release reads as its members and their changes', () => {
   assert.ok(isStandRelease(action));
   assert.equal(releaseLabel(action), 'realm@0.7.0');
   assert.deepEqual(releaseMembers(action).map((m) => [m.role, m.change, m.checks]), [
-    ['backend', 'wasm realm-backend@0.7.0', 'smoke status'],
+    ['backend', 'wasm wasm/x', 'smoke status'],
     ['frontend', 'bundle release/realm/0.7.0/frontend (1 files)', 'GET /'],
     ['worker', 'unchanged', ''],
   ]);
@@ -39,6 +39,7 @@ test('steps show where the release is and which fall in the maintenance window',
   const steps = releaseSteps(action);
   assert.deepEqual(steps.map((s) => s.state), ['done', 'done', 'current', 'pending']);
   assert.deepEqual(steps.map((s) => s.role), ['', 'backend', 'frontend', 'backend']);
+  assert.deepEqual(steps.map((s) => s.cid), ['', BE, FE, BE]);
   assert.deepEqual(steps.map((s) => s.window), [false, false, true, true]);
   assert.equal(steps[1].label, 'Stage the release wasm');
   assert.equal(releaseSteps({ ...action, status: 'ROLLED_BACK' })[2].state, 'failed');

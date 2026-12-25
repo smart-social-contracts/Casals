@@ -51,6 +51,8 @@ export interface BatonUpgradeApprovalPolicy {
 export interface BatonConfig {
   top_commander?: string;
   bake_window_seconds?: number;
+  /** Snapshots each managed canister keeps after an action, when a proposal does not say. */
+  snapshots_keep?: number;
   accelerant_days?: number;
   install_cycles_buffer?: number;
   /** The casals-store store Baton pulls WASMs from. */
