@@ -54,8 +54,9 @@ class Conductor:
         effective = {"CanisterId": base64.b64encode(self.id.bytes).decode()}
         return self.pic.update_call_with_effective_principal(None, effective, method, encode([{"type": typ, "value": value}]))
 
-    def install(self, wasm_path, mode):
-        """``mode``: "install" or "upgrade". Returns the error text of a refused install, else ''."""
+    def install(self, wasm_path, mode, arg=None):
+        """``mode``: "install" or "upgrade"; ``arg``: the Candid-encoded argument, none by default. Returns the error
+        text of a refused install, else ''."""
         data = gzip.compress(Path(wasm_path).read_bytes(), mtime=0)
         hashes = []
         for i in range(0, len(data), CHUNK):
@@ -66,7 +67,8 @@ class Conductor:
                 self._management("install_chunked_code", _INSTALL, {
                     "mode": {mode: None} if mode != "upgrade" else {"upgrade": []}, "target_canister": self.id.bytes,
                     "store_canister": [self.holder.bytes], "chunk_hashes_list": hashes,
-                    "wasm_module_hash": hashlib.sha256(data).digest(), "arg": encode([]), "sender_canister_version": []})
+                    "wasm_module_hash": hashlib.sha256(data).digest(), "arg": encode([]) if arg is None else arg,
+                    "sender_canister_version": []})
                 return ""
             except Exception as e:  # noqa: BLE001 - the replica's reject text is what the caller reports
                 if "CanisterInstallCodeRateLimited" not in str(e):

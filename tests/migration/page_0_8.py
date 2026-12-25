@@ -27,6 +27,9 @@ import from_0_8 as filled  # noqa: E402  (sets POCKET_IC_BIN as the other migrat
 from pic import CONTROLLER, Conductor, principal  # noqa: E402
 
 PAGE = 25  # frontend/src/lib/pages.ts PAGE
+# Fields this branch keeps out of a reply on purpose: the notification address a me_set event of the release logged
+# (only readers of contacts see addresses, in orchestra_get).
+HIDDEN = {("me_set[].payload", "email")}
 ANONYMOUS = "2vxsx-fae"
 differences = []
 
@@ -89,6 +92,8 @@ def covers(where, new, old):
         for k, v in old.items():
             if k not in new and where.endswith("events by type"):
                 continue  # a type this window of the log does not hold; the event types step checks them all
+            if k not in new and any(where.endswith(w) and k == f for w, f in HIDDEN):
+                continue
             if k not in new:
                 differences.append(f"{where}.{k}: gone")
             else:

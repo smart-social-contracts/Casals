@@ -228,11 +228,12 @@ def expected(c):
                          "stands": stands})
     grants = [{"scope": "orchestra", "principal": cmd["principal"], "permissions": ["*"], "calls": []}
               for cmd in FIXTURE["sections"][0]["commanders"]]
-    grants += [{"scope": "section:Demo", "principal": SECTION_COMMANDER,
-                "permissions": ["canister.config", "canister.deploy"], "calls": []},
+    # 0.6 keys whose key here allows more (canister.tag is all of canister.config, canister.snapshot and canister.revert
+    # all of canister.lifecycle) are not carried, and the migrated event names them (WIDER in src/migrate06.py).
+    grants += [{"scope": "section:Demo", "principal": SECTION_COMMANDER, "permissions": ["canister.deploy"], "calls": []},
                {"scope": "stand:Motoko", "principal": STAND_COMMANDER, "permissions": ["canister.call"],
                 "calls": [{"canister_id": FIXTURE["bindings"]["motoko-backend"], "method": "greet"}]},
-               {"scope": "stand:Rust", "principal": SLOT, "permissions": ["canister.lifecycle"], "calls": []}]
+               {"scope": "stand:Rust", "principal": SLOT, "permissions": [], "calls": []}]
     return {
         "name": s["orchestra_name"], "description": s["orchestra_description"], "env": FIXTURE["env"], "network": "ic",
         "vars": {"$deployer": CONTROLLER, "$self": c.id.to_str()}, "deployer": CONTROLLER,
@@ -308,8 +309,10 @@ def act(c):
     check("admin canister_set on a carried canister", c.run("canister_set", {"canister": "website", "tags": ["site"]},
                                                            ADMIN).get("ok"), True)
     check("a stranger cannot", c.run("canister_set", {"canister": "website", "tags": []}, STRANGER).get("ok"), False)
-    check("section commander in its section", c.run("canister_set", {"canister": "motoko-backend", "tags": ["x"]},
-                                                     SECTION_COMMANDER).get("ok"), True)
+    check("section commander, without the 0.6 tag key, sets no tags", c.run(
+        "canister_set", {"canister": "motoko-backend", "tags": ["x"]}, SECTION_COMMANDER).get("ok"), False)
+    check("section commander deploys in its section", "needs" not in str(c.run(
+        "canister_upgrade", {"canister": "motoko-backend", "wasm": "nothing@0"}, SECTION_COMMANDER).get("error")), True)
     check("section commander outside it", c.run("canister_set", {"canister": "website", "tags": []},
                                                  SECTION_COMMANDER).get("ok"), False)
     scoped = c.run("orchestra_get", {}, SECTION_COMMANDER, query=True)
@@ -317,8 +320,8 @@ def act(c):
           ["Motoko"] * 3 + ["Python"] * 3 + ["Rust"] * 3)
     check("unclaimed code claims its stand", c.run("grant_claim", {"code": CODE}, CLAIMER).get("claimed"),
           ["stand:Rust"])
-    check("claimer may snapshot in Rust", sorted(c.run("grant_list", {}, CLAIMER, query=True).get("grants", [{}])[0]
-                                                 .get("permissions", [])), ["canister.lifecycle"])
+    check("claimer holds what the 0.6 slot carried: nothing wider", sorted(c.run(
+        "grant_list", {}, CLAIMER, query=True).get("grants", [{}])[0].get("permissions", [])), [])
     check("the monitor reads", c.run("orchestra_get", {}, FIXTURE["settings"]["monitor_principal"], query=True)
           .get("ok"), True)
     check("contacts carried", c.run("orchestra_get", {}, ADMIN, query=True).get("email"),
@@ -351,7 +354,9 @@ def main():
     check("what the migrated event reports", {k: v for k, v in (migrated[0]["payload"] if migrated else {}).items()
                                              if k != "instructions"},
           {"from": "0.6", "events": EVENTS, "wasms": len(FIXTURE["wasms"]), "grants": 5, "templates_not_carried": [],
-           "pool_not_carried": [FREE]})
+           "pool_not_carried": [FREE], "permissions_not_carried": [
+               {"scope": "section:Demo", "principal": SECTION_COMMANDER, "keys": ["canister.tag"]},
+               {"scope": "stand:Rust", "principal": SLOT, "keys": ["canister.revert", "canister.snapshot"]}]})
     print("instructions per batch:", (migrated[0]["payload"].get("instructions") if migrated else state))
     act(c)
     after_act, events_after_act = export(c), events(c)
