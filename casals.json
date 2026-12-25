@@ -236,6 +236,11 @@
         "sha256": "d79d514b41857546c3da7eba25bae726da647c59633abedc73c036394f59ba03"
       },
       {
+        "family": "hello-world-motoko",
+        "version": "1.2.0",
+        "source": "local:seed/templates/hello-world-motoko@1.2.0.wasm.gz"
+      },
+      {
         "family": "hello-world-rust",
         "version": "1.1.0",
         "source": "local:seed/templates/hello-world-rust@1.1.0.wasm.gz",
@@ -331,7 +336,7 @@
               "name": "motoko-backend",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "hello-world-motoko@1.1.0",
+              "wasm": "hello-world-motoko@1.2.0",
               "controllers": [
                 "$stand.baton",
                 "$deployer"

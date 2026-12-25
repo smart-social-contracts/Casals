@@ -101,8 +101,8 @@
       },
       {
         "family": "hello-world-motoko",
-        "version": "1.0.0",
-        "source": "local:seed/templates/hello-world-motoko.wasm.gz"
+        "version": "1.2.0",
+        "source": "local:seed/templates/hello-world-motoko@1.2.0.wasm.gz"
       },
       {
         "family": "hello-world-rust",
@@ -170,7 +170,7 @@
               "name": "motoko-backend",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "hello-world-motoko@1.0.0",
+              "wasm": "hello-world-motoko@1.2.0",
               "controllers": [
                 "$self",
                 "$multisig"
