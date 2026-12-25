@@ -1,0 +1,89 @@
+"""scripts/build_orchestration.py: the Baton and the committee are named by the versions their sources name, built on
+pinned tools only, and an artifact already committed is never overwritten with other code."""
+
+import gzip
+import importlib.util
+import pathlib
+import re
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("build_orchestration", ROOT / "scripts" / "build_orchestration.py")
+build = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(build)
+
+EMPTY = b"\0asm\x01\0\0\0"
+
+
+def test_the_names_are_the_versions_the_sources_name():
+    assert build.baton_version() == re.search(r'BATON_VERSION = "(.+)"', (
+        ROOT / "packages/orchestration/baton/src/config.py").read_text()).group(1)
+    assert build.multisig_version() == re.search(r'CODE_VERSION : Text = "(.+)"', (
+        ROOT / "packages/orchestration/multisig/src/main.mo").read_text()).group(1)
+
+
+def test_the_committees_tools_are_those_its_mops_toml_names():
+    toml = (ROOT / "packages/orchestration/multisig/mops.toml").read_text()
+    assert f'moc = "{build.MOC_VERSION}"' in toml and f'core = "{build.CORE_VERSION}"' in toml
+
+
+def test_the_batons_template_is_the_one_the_0_6_build_is_checked_against():
+    version, sha = build.template_pins().pin("baton")
+    migration = (ROOT / ".github/workflows/migration-0-6.yml").read_text()
+    assert version == "0.15.1" and f"{sha}  /tmp/cpython-template-0.15.1.wasm" in migration
+
+
+def test_candid_metadata_is_written_once_and_last():
+    custom = lambda name, body: b"\0" + build.leb(len(build.leb(len(name)) + name + body)) + build.leb(len(name)) + name + body  # noqa: E731
+    wasm = EMPTY + custom(b"icp:public candid:service", b"old") + b"\x01\x01\x00" + custom(b"other", b"x")
+    out = build.with_candid(wasm, "service : {}")
+    assert out.count(b"candid:service") == 1 and out.endswith(b"icp:public candid:service" + b"service : {}")
+    assert custom(b"other", b"x") in out and b"\x01\x01\x00" in out
+    with pytest.raises(SystemExit, match="not a wasm"):
+        build.with_candid(b"text", "")
+
+
+@pytest.fixture
+def fake(monkeypatch, tmp_path):
+    made = {"code": EMPTY + b"\0\x02\x01a"}
+    monkeypatch.setitem(build.BUILDS, "baton", ("orchestration-baton", lambda: "9.9.9", lambda work: made["code"]))
+    monkeypatch.setattr(build, "OUT_DIR", tmp_path)
+    return made, tmp_path
+
+
+def test_an_artifact_is_written_once_and_never_over_other_code(fake, capsys):
+    made, out = fake
+    assert build.main(["--only", "baton"]) == 0
+    path = out / "orchestration-baton@9.9.9.wasm.gz"
+    assert gzip.decompress(path.read_bytes()) == made["code"]
+    first = path.read_bytes()
+    assert build.main(["--only", "baton"]) == 0 and path.read_bytes() == first  # the same code: nothing changes
+    made["code"] = EMPTY + b"\0\x02\x01b"
+    assert build.main(["--only", "baton"]) == 1 and path.read_bytes() == first
+    assert "holds other code" in capsys.readouterr().err
+
+
+def test_check_compares_the_committed_artifact_with_what_the_source_builds(fake, capsys):
+    made, out = fake
+    assert build.main(["--check", "--only", "baton"]) == 1
+    assert "has no orchestration-baton@9.9.9.wasm.gz" in capsys.readouterr().err
+    (out / "orchestration-baton@9.9.9.wasm.gz").write_bytes(gzip.compress(EMPTY))
+    assert build.main(["--check", "--only", "baton"]) == 1
+    assert "not what this source builds" in capsys.readouterr().err
+    (out / "orchestration-baton@9.9.9.wasm.gz").write_bytes(gzip.compress(made["code"]))
+    assert build.main(["--check", "--only", "baton"]) == 0
+
+
+def test_the_baton_is_built_on_its_pinned_basilisk_only(monkeypatch, tmp_path):
+    monkeypatch.setattr(build.importlib.metadata, "version", lambda name: "0.14.2")
+    with pytest.raises(SystemExit, match="built on ic-basilisk 0.15.1.*has ic-basilisk 0.14.2"):
+        build.build_baton(tmp_path)
+
+
+def test_the_committee_is_built_with_its_pinned_moc_only(monkeypatch, tmp_path):
+    other = tmp_path / "moc"
+    other.write_bytes(b"another compiler")
+    monkeypatch.setenv("MOC", str(other))
+    with pytest.raises(SystemExit, match="moc 1.9.0 .* is another binary"):
+        build.moc_and_core()

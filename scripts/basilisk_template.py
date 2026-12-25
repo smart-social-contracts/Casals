@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""The CPython canister template the conductor is built on, pinned by sha256.
+"""The CPython canister templates the conductor and the Baton are built on, each pinned by sha256.
 
 basilisk takes its template from a GitHub release asset and checks it only against a ``.sha256`` file beside it,
 which that release does not carry. The builds here hand it a copy checked against TEMPLATE_SHA256 instead, as
 ``BASILISK_TEMPLATE_WASM``: basilisk builds on that path as it is when the file exists, and otherwise falls back to
 its own download without saying so, so a build checks that the file is there first.
 
-    export BASILISK_TEMPLATE_WASM="$(python3 scripts/basilisk_template.py)"
+    export BASILISK_TEMPLATE_WASM="$(python3 scripts/basilisk_template.py)"         # the conductor's
+    export BASILISK_TEMPLATE_WASM="$(python3 scripts/basilisk_template.py baton)"   # the Baton's
 
 prints the path of the checked copy, fetching it into the cache first when it is not there. A copy that does not
-match, fetched or cached, is refused.
+match, fetched or cached, is refused. The Baton is built on another ic-basilisk than the conductor: since 2.2.0 it
+reads its action index with StableBTreeMap.range, which ic-basilisk 0.15.1 brought.
 """
 
 from __future__ import annotations
@@ -29,12 +31,30 @@ TEMPLATE_URL = (f"https://github.com/smart-social-contracts/basilisk/releases/do
 # sha256 of that release's template, 5,029,124 bytes; GitHub reports the same digest for the asset. Change it only
 # together with BASILISK_VERSION, from the new release's checksums.
 TEMPLATE_SHA256 = "97f085cc38dc1ba2d848b65663929802f589ed50ee1e18bc476b7523e7a71e9b"
+# The Baton's: ic-basilisk 0.15.1 and its template, 5,749,834 bytes (the digest migration-0-6.yml checks the 0.6
+# build's template against). scripts/build_orchestration.py refuses any other ic-basilisk.
+BATON_BASILISK_VERSION = "0.15.1"
+BATON_TEMPLATE_SHA256 = "031d7a16cbbc290cd0958769ef5e6651d31511ebd4b6042dff24e8f95479a275"
 
 
-def cache_path() -> Path:
+def pin(which: str = "conductor") -> tuple[str, str]:
+    """(ic-basilisk version, template sha256) that ``which`` ("conductor" or "baton") is built on."""
+    if which == "conductor":
+        return BASILISK_VERSION, TEMPLATE_SHA256
+    if which == "baton":
+        return BATON_BASILISK_VERSION, BATON_TEMPLATE_SHA256
+    raise SystemExit(f"no template is pinned for {which!r}: conductor or baton")
+
+
+def template_url(which: str = "conductor") -> str:
+    version = pin(which)[0]
+    return f"https://github.com/smart-social-contracts/basilisk/releases/download/v{version}/{TEMPLATE_NAME}"
+
+
+def cache_path(which: str = "conductor") -> Path:
     """Where the checked copy is kept, by basilisk version, so that another pin never finds this one."""
     root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    return root / "casals" / "templates" / f"v{BASILISK_VERSION}" / TEMPLATE_NAME
+    return root / "casals" / "templates" / f"v{pin(which)[0]}" / TEMPLATE_NAME
 
 
 def sha256(path: Path) -> str:
@@ -45,32 +65,34 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def check(path: Path) -> None:
+def check(path: Path, which: str = "conductor") -> None:
+    version, want = pin(which)
     got = sha256(path)
-    if got != TEMPLATE_SHA256:
-        raise SystemExit(f"{path} has sha256 {got}, not the pinned {TEMPLATE_SHA256} of ic-basilisk "
-                         f"{BASILISK_VERSION}'s template: refusing to build on it. Delete it to fetch it again; if a "
+    if got != want:
+        raise SystemExit(f"{path} has sha256 {got}, not the pinned {want} of ic-basilisk "
+                         f"{version}'s template: refusing to build on it. Delete it to fetch it again; if a "
                          "fresh download does not match either, the published file has changed: stop and report it.")
 
 
-def ensure(fetch=urllib.request.urlretrieve) -> Path:
-    """The path of a copy that matches TEMPLATE_SHA256. A download lands under a temporary name and reaches the cache
-    only once it matches."""
-    dest = cache_path()
+def ensure(fetch=urllib.request.urlretrieve, which: str = "conductor") -> Path:
+    """The path of a copy that matches the pinned sha256. A download lands under a temporary name and reaches the
+    cache only once it matches."""
+    dest = cache_path(which)
     if not dest.exists():
         dest.parent.mkdir(parents=True, exist_ok=True)
         part = dest.with_name(dest.name + ".part")
-        print(f"fetching {TEMPLATE_URL}", file=sys.stderr)
-        fetch(TEMPLATE_URL, part)
+        url = template_url(which)
+        print(f"fetching {url}", file=sys.stderr)
+        fetch(url, part)
         try:
-            check(part)
+            check(part, which)
         except SystemExit:
             part.unlink()
             raise
         part.replace(dest)
-    check(dest)
+    check(dest, which)
     return dest
 
 
 if __name__ == "__main__":
-    print(ensure())
+    print(ensure(which=sys.argv[1] if len(sys.argv) > 1 else "conductor"))
