@@ -5,7 +5,7 @@ import chain
 import locks
 import progress
 import store
-from auth import find, reader_scopes, readable
+from auth import Unauthorized, find, holds, reader_scopes, readable
 from model import Canister, Event, orchestra, resolve
 from op import op
 from rounds import schedule, step
@@ -30,6 +30,23 @@ def bundle_hash(want):
     return sha(text.encode())
 
 
+def checked_props(p, key):
+    """A file's asset properties as the store's Candid takes them: max_age a whole number, headers text to text, the
+    two flags true or false. They come from the store's .casals-assets.json, outside the bundle hash, so they are
+    checked before any goes into a call."""
+    def flag(v):
+        return v is None or isinstance(v, bool)
+    if not isinstance(p, dict):
+        p = {"max_age": "not an object"}  # refused below, with the same sentence
+    age, headers = p.get("max_age"), p.get("headers") or {}
+    if not (age is None or (isinstance(age, int) and not isinstance(age, bool) and 0 <= age < 2 ** 64)) or \
+            not isinstance(headers, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in headers.items()) or \
+            not flag(p.get("enable_aliasing")) or not flag(p.get("allow_raw_access")):
+        raise ValueError(f"the asset properties of {key} are not max_age (a whole number), headers (text to text), "
+                         "enable_aliasing and allow_raw_access (true or false)")
+    return p
+
+
 def wanted(c, content=None):
     content = c.content if content is None else content
     prefix = f"/{content}"
@@ -37,6 +54,9 @@ def wanted(c, content=None):
     props = {}
     if prefix + "/" + PROPERTIES in published:
         props = json.loads((yield from store.read(orchestra().store_id, prefix + "/" + PROPERTIES)))
+        if not isinstance(props, dict):
+            raise ValueError(f"{prefix}/{PROPERTIES} is not an object of files' asset properties")
+        props = {k: checked_props(v, k) for k, v in props.items()}
     want = {k[len(prefix):]: v for k, v in published.items() if not k.endswith((MANIFEST, PROPERTIES))}
     if content and not want:
         raise ValueError(f"store namespace {content} is empty: upload the bundle first (casals upgrade --content {content})")
@@ -145,9 +165,24 @@ def may_write(c):
         pass  # not a controller; it may hold Commit all the same, and if not the first write says so
 
 
+def check_deploy_target(c, principal):
+    """Content goes onto a stand's own frontend (canisters.own), not onto one somebody registered, whose replies a
+    content round would wait on; onto the conductor's page for whoever deploys across the whole orchestra; anywhere
+    for a controller of the conductor."""
+    from canisters import own  # here: canisters imports this module
+
+    if chain.is_controller(principal) or own(c):
+        return
+    if c.canister_id and c.canister_id == orchestra().frontend_id and holds(principal, "canister.deploy", "orchestra"):
+        return
+    raise Unauthorized(f"'{c.name}' is not its stand's own (one somebody registered, or one of the conductor's): only "
+                       "a controller of the conductor deploys content onto it")
+
+
 @op("canister.deploy", at="canister")
 def content_deploy(principal, args):
     c = find(Canister, args["canister"])
+    check_deploy_target(c, principal)
     if deploys.get(c.name, {}).get("status") == "running":
         raise ValueError(f"a content deploy of '{c.name}' is already running")
     pin = check_hash(args.get("bundle_sha256", ""))

@@ -117,9 +117,14 @@ def read(store_id, key):
     return b"".join(pieces)
 
 
+MAX_LISTED = 100_000  # keys a listing follows: a canister that answers full pages without end is not followed
+
+
 def files(canister_id, prefix=""):
     entries, page = [], None
     while page is None or len(page) == 100:  # the asset canister lists 100 keys a page
+        if len(entries) >= MAX_LISTED:
+            raise ValueError(f"{canister_id} lists more than {MAX_LISTED} files")
         page = chain.ok((yield Assets(Principal.from_str(canister_id)).list({"start": len(entries), "length": None})))
         entries += page
     return {e["key"]: {"sha256": bytes(enc["sha256"]).hex(), "type": e["content_type"]}
@@ -152,7 +157,9 @@ def some(value, show=lit):
 
 
 def new_asset(f):
-    p = f["props"]
+    from content import checked_props  # here: content imports this module
+
+    p = checked_props(f["props"], f["key"])
     headers = "vec { " + "; ".join(f"record {{ {lit(k)}; {lit(v)} }}" for k, v in sorted((p.get("headers") or {}).items())) + " }"
     return (f'(record {{ key = {lit(f["key"])}; content_type = {lit(f["type"])}; '
             f'max_age = {some(p.get("max_age"), lambda n: f"({n} : nat64)")}; headers = {some(p.get("headers") or None, lambda _: headers)}; '
