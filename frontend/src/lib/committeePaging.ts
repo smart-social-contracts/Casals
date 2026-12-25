@@ -54,3 +54,12 @@ const LEFT_OUT = 'left out of this listing';
 export function leftOutOfListing(result: string | null | undefined): boolean {
   return (result ?? '').startsWith(LEFT_OUT);
 }
+
+/**
+ * What a signer may do with a pending proposal on the committee list. Approving happens on the proposal's own page,
+ * where every field of the action is shown: the list only links there. Rejecting may happen on the list.
+ */
+export function listChoices(p: { approvals: string[] }, me: string, isSigner: boolean): { review: boolean; approved: boolean; reject: boolean } {
+  const approved = !!me && p.approvals.includes(me);
+  return { review: isSigner && !approved, approved: isSigner && approved, reject: isSigner };
+}

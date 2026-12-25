@@ -6,7 +6,6 @@
   import { resolveMultisigCanisterId } from '$lib/resolveMultisigId';
   import {
     multisigLoadSnapshot,
-    multisigApprove,
     multisigReject,
     actionSummary,
     type MultisigEvent,
@@ -16,7 +15,7 @@
   import { identity, isAuthenticated, principal, loginInternetIdentity } from '$lib/auth';
   import { toasts } from '$lib/stores/toast';
   import MultisigProposeForm from '$lib/components/MultisigProposeForm.svelte';
-  import { leftOutOfListing } from '$lib/committeePaging';
+  import { leftOutOfListing, listChoices } from '$lib/committeePaging';
   import GovernanceMapCard from '$lib/components/GovernanceMapCard.svelte';
   import GovernanceReferenceList from '$lib/components/GovernanceReferenceList.svelte';
   import { describeMultisigSignerStatus, MULTISIG_PROPOSAL_REFERENCE } from '$lib/governanceUx';
@@ -98,22 +97,6 @@
     }
   }
 
-  async function approve(proposalId: bigint) {
-    const id = get(identity);
-    if (!id || !canisterId) return;
-    const key = proposalId.toString();
-    busyProposal = key;
-    try {
-      await multisigApprove(canisterId, proposalId, id);
-      toasts.success('Approved');
-      await load();
-    } catch (e: unknown) {
-      toasts.error(e instanceof Error ? e.message : String(e));
-    } finally {
-      busyProposal = null;
-    }
-  }
-
   async function reject(proposalId: bigint) {
     const id = get(identity);
     if (!id || !canisterId) return;
@@ -128,10 +111,6 @@
     } finally {
       busyProposal = null;
     }
-  }
-
-  function alreadyApproved(p: MultisigProposal): boolean {
-    return p.approvals.includes($principal);
   }
 
   // What the committee answers depends on who asks, so signing in or out reloads.
@@ -259,6 +238,7 @@
           <ul class="space-y-2">
             {#each pending as p (p.id.toString())}
               {@const pid = p.id.toString()}
+              {@const choices = listChoices(p, $principal, isSigner)}
               <li class="rounded-lg border border-[var(--color-border-primary)] bg-white p-3 space-y-2">
                 <div class="flex flex-wrap items-start justify-between gap-2">
                   <a href={proposalPagePath(p.id, committeeQuery)} class="min-w-0 group">
@@ -270,18 +250,14 @@
                       <p class="text-xs text-amber-800 mt-1">Too large for the list: its module, arguments and texts are not shown here. Open it to read it whole before deciding.</p>
                     {/if}
                   </a>
-                  {#if isSigner && leftOutOfListing(p.result)}
-                    <a class="btn-ghost btn-sm shrink-0" href={proposalPagePath(p.id, committeeQuery)}>Open to review</a>
-                  {:else if isSigner}
+                  {#if isSigner}
+                    <!-- Approving happens on the proposal's page, where every field of the action is shown. -->
                     <div class="flex gap-2 shrink-0">
-                      <button
-                        class="btn-primary btn-sm"
-                        type="button"
-                        disabled={busyProposal === pid || alreadyApproved(p)}
-                        onclick={() => approve(p.id)}
-                      >
-                        {alreadyApproved(p) ? 'Approved' : 'Approve'}
-                      </button>
+                      {#if choices.review}
+                        <a class="btn-primary btn-sm" href={proposalPagePath(p.id, committeeQuery)}>Review to approve</a>
+                      {:else if choices.approved}
+                        <span class="btn-ghost btn-sm pointer-events-none text-emerald-700">Approved</span>
+                      {/if}
                       <button
                         class="btn-ghost btn-sm"
                         type="button"

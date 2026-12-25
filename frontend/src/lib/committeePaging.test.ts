@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { collectPages, isMissingMethod, leftOutOfListing, listWithFallback, type Page } from './committeePaging.ts';
+import { collectPages, isMissingMethod, leftOutOfListing, listChoices, listWithFallback, type Page } from './committeePaging.ts';
 
 /** A committee holding proposals 0..total-1, whose pages end early after `perPage` (large proposals fill them). */
 function committee(total: number, perPage: number) {
@@ -53,5 +53,13 @@ describe('the committee list follows next', () => {
     assert.equal(leftOutOfListing('left out of this listing: this proposal takes about 2100000 bytes, more than a reply holds; its module, arguments and texts are not shown here'), true);
     assert.equal(leftOutOfListing('the call ran'), false);
     assert.equal(leftOutOfListing(''), false);
+  });
+});
+
+describe('deciding from the committee list', () => {
+  it('a signer approves only on the proposal\'s own page; the list links there, and may reject', () => {
+    assert.deepEqual(listChoices({ approvals: ['other'] }, 'me', true), { review: true, approved: false, reject: true });
+    assert.deepEqual(listChoices({ approvals: ['me'] }, 'me', true), { review: false, approved: true, reject: true });
+    assert.deepEqual(listChoices({ approvals: [] }, 'me', false), { review: false, approved: false, reject: false });
   });
 });
