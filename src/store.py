@@ -21,6 +21,10 @@ class RevokeArg(Record):
     permission: Permission
 
 
+class ListPermitted(Record):
+    permission: Permission
+
+
 class ListArgs(Record):
     start: Opt[nat]
     length: Opt[nat]
@@ -84,6 +88,9 @@ class Assets(Service):
     def revoke_permission(self, arg: RevokeArg) -> void: ...
 
     @service_update
+    def list_permitted(self, arg: ListPermitted) -> Vec[Principal]: ...
+
+    @service_update
     def create_chunk(self, arg: ChunkIn) -> ChunkOut: ...
 
     @service_update
@@ -99,22 +106,48 @@ class Assets(Service):
     def get_chunk(self, arg: ChunkArg) -> Chunk: ...
 
 
-def read(store_id, key):
+class Changed(ValueError):
+    """The store holds ``key`` with another sha256 than the one asked for (``found``, "" for none)."""
+
+    def __init__(self, key, found):
+        super().__init__(f"store file {key} is {found[:12] or 'without a sha256'}")
+        self.key, self.found = key, found
+
+
+def read(store_id, key, sha256=None):
+    """``key``'s bytes as the store holds them. With ``sha256`` (hex), only the file of that hash: the store gives its own
+    sha256 of the file with the first chunk, and refuses each later chunk asked for under another (get_chunk), so a
+    file that changed in between is never put together. Nothing is hashed here: hashlib costs some 85,000 instructions a
+    byte on the canister, and the asset canister that takes the bytes checks them against the sha256 it is given."""
     svc = Assets(Principal.from_str(store_id))
     got = chain.ok((yield svc.get({"key": key, "accept_encodings": ["identity"]})))
+    if sha256 is not None and (bytes(got["sha256"]).hex() if got["sha256"] else "") != sha256:
+        raise Changed(key, bytes(got["sha256"]).hex() if got["sha256"] else "")
     pieces, size = [bytes(got["content"])], len(got["content"])
     while size < got["total_length"]:
         arg = {"key": key, "content_encoding": "identity", "index": len(pieces), "sha256": got["sha256"]}
         pieces.append(bytes(chain.ok((yield svc.get_chunk(arg)))["content"]))
+        if not pieces[-1]:
+            raise ValueError(f"{key}: the store sent an empty chunk {len(pieces) - 1} of {got['total_length']} bytes")
         size += len(pieces[-1])
     return b"".join(pieces)
 
 
+MAX_LISTED = 20_000  # keys a listing of a canister the conductor does not run follows: one that never ends is not followed
+
+
 def files(canister_id, prefix=""):
+    """Every key of an asset canister, then those under ``prefix``. The orchestra's own store, which keeps the bundles
+    of every version shipped, is listed to its end; any other canister to MAX_LISTED keys."""
+    from model import orchestra  # here: model's modules import this one
+
+    most = None if canister_id == orchestra().store_id else MAX_LISTED
     entries, page = [], None
     while page is None or len(page) == 100:  # the asset canister lists 100 keys a page
         page = chain.ok((yield Assets(Principal.from_str(canister_id)).list({"start": len(entries), "length": None})))
         entries += page
+        if most is not None and len(entries) > most:
+            raise ValueError(f"{canister_id} lists more than {most} files")
     return {e["key"]: {"sha256": bytes(enc["sha256"]).hex(), "type": e["content_type"]}
             for e in entries if e["key"].startswith(prefix)
             for enc in e["encodings"] if enc["content_encoding"] == "identity" and enc["sha256"]}
@@ -145,7 +178,9 @@ def some(value, show=lit):
 
 
 def new_asset(f):
-    p = f["props"]
+    from content import checked_props  # here: content imports this module
+
+    p = checked_props(f["props"], f["key"])
     headers = "vec { " + "; ".join(f"record {{ {lit(k)}; {lit(v)} }}" for k, v in sorted((p.get("headers") or {}).items())) + " }"
     return (f'(record {{ key = {lit(f["key"])}; content_type = {lit(f["type"])}; '
             f'max_age = {some(p.get("max_age"), lambda n: f"({n} : nat64)")}; headers = {some(p.get("headers") or None, lambda _: headers)}; '
@@ -178,6 +213,12 @@ def apply(canister_id, puts, deletes):
     yield from chain.gather([put(canister_id, batch, f) for f in puts])
     for key in deletes:
         chain.ok((yield svc.delete_asset({"key": key})))
+
+
+def permitted(store_id):
+    """Who holds Commit on the store."""
+    got = chain.ok((yield Assets(Principal.from_str(store_id)).list_permitted({"permission": {"Commit": None}})))
+    return [p.to_str() for p in got]
 
 
 def permit(store_id, principal, allow):

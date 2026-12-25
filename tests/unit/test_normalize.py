@@ -191,3 +191,49 @@ def test_create_tc_sets_the_deposit_a_new_canister_gets():
     assert not any("create_tc" in e for e in validate(sheet))
     low = {**sheet, "cycles": {"backend": {"create_tc": 0.5}}}
     assert any("cycles.backend.create_tc must be at least 0.6" in e for e in validate(low))
+
+
+def test_the_sheet_sets_what_a_stand_may_create_without_a_controller():
+    from casals_cli.sheetv2 import validate
+
+    tmpl = {"name_pattern": "*", "created_by": "aaaaa-aa", "canisters": [{"name": "{stand}-backend", "wasm": "w"}],
+            "limits": {"stand_canisters": 20}}
+    sheet = {"version": 2, "name": "t", "environments": {"local": {"network": "local"}},
+             "limits": {"$comment": "ours", "stand_creations_per_day": 5},
+             "sections": [{"name": "Deployments", "arrangements": {"stand_template": tmpl},
+                           "stands": [{"name": "s1", "limits": {"stand_canisters": 3}, "canisters": []}]}]}
+    doc = normalize(sheet, "local", deployer="2vxsx-fae", ids={}, uploads=[])
+    sec = next(s for s in doc["sections"] if s["name"] == "Deployments")
+    assert doc["limits"] == {"stand_creations_per_day": 5} and sec["limits"] == {"stand_canisters": 20}
+    assert sec["stands"][0]["limits"] == {"stand_canisters": 3}
+    assert normalize({**sheet, "limits": None}, "local", deployer="2vxsx-fae", ids={}, uploads=[])["limits"] == {}
+    assert not any("limits" in e for e in validate(sheet))
+    tmpl["limits"] = {"stand_cycles": 1}
+    sheet["sections"][0]["stands"][0]["limits"] = {"stand_canisters": -1}
+    errors = [e for e in validate({**sheet, "limits": []}) if "limit" in e]
+    assert errors == ["limits must be an object",
+                      "sections[0].arrangements.stand_template.limits.stand_cycles: unknown limit "
+                      "(known: stand_canisters, stand_creations_per_day, canister_topups_per_day, "
+                      "notification_addresses)",
+                      "sections[0].stands[0].limits.stand_canisters must be a whole number from 0"]
+
+
+def test_a_checksum_whose_code_is_public_opens_nothing_off_a_local_network():
+    from casals_cli.access_code import is_published_code
+    from casals_cli.sheetv2 import validate
+
+    public = "sha256:0ee72a3fff6256024f93326689d0ac6e371020c41cfa925c30e4dfa63b4d9980"
+    assert is_published_code(public) and is_published_code(public.upper().replace("SHA256", "sha256"))
+    fresh = "sha256:" + "5" * 64
+    for network, refused in (("ic", True), ("local", False)):
+        sheet = {"version": 2, "name": "t", "environments": {"remote": {"network": network, "principals": {
+                     "admin": public, "new": fresh}}},
+                 "conductor": {"commanders": [{"principal": "$principal:admin", "permissions": "*"},
+                                              {"principal": "$principal:new", "permissions": "*"},
+                                              {"principal": public, "permissions": "*"}]},
+                 "sections": []}
+        errors = [e for e in validate(sheet, "remote") if "access-code checksum is of a code that is public" in e]
+        assert [e.split(":")[0] for e in errors] == ([
+            "environments.remote.principals.admin", "conductor.commanders[0].principal",
+            "conductor.commanders[2].principal"] if refused else []), network
+        assert all("casals code new" in e for e in errors)

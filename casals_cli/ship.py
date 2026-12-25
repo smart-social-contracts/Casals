@@ -20,6 +20,7 @@ from casals_cli.ic import IcClient
 from casals_cli.meter import ProgressMeter
 from casals_cli.multisig import ensure_control
 from casals_cli.upgrade import run_upgrade
+from casals_cli.util import command_line
 
 UI_NAMESPACE = "frontend/casals-ui/main"
 # One opaque `icp canister install` — no per-chunk callback. Weighted like a
@@ -141,7 +142,7 @@ def resolve_identity(explicit: str | None, *, now_ns: int | None = None) -> str:
 
 
 def _run(cmd: list[str], cwd: str) -> None:
-    print(f"== {' '.join(cmd)}", flush=True)
+    print(f"== {command_line(*cmd)}", flush=True)
     result = subprocess.run(cmd, cwd=cwd)
     if result.returncode != 0:
         raise SystemExit(result.returncode)

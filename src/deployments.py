@@ -9,9 +9,9 @@ import chain
 import locks
 import snapshots
 from auth import find, readable, reader_scopes
-from canisters import install, install_mode, record_running, went_in
+from canisters import check_deployable, install, install_mode, record_running, went_in
 from content import check_page
-from model import Canister, Deployment, Event, Wasm, first
+from model import Canister, Deployment, Event, Wasm, clip, first, keep_row
 from op import op
 from rounds import schedule, step
 
@@ -26,7 +26,7 @@ def enter(d, name):
 
 def event(d, kind, error=""):
     Event(type=kind, caller=d.undone_by or d.caller, canister_id=d.canister_id, ts=chain.now(),
-          payload={"canister": d.canister, "wasm": d.wasm, "deployment": int(d._id), **({"error": error[:1000]} if error else {})})
+          payload={"canister": d.canister, "wasm": d.wasm, "deployment": int(d._id), **({"error": clip(error, 1000)} if error else {})})
 
 
 def close(d, name, kind, error=""):
@@ -43,24 +43,24 @@ def failed(id, error):
         return  # it had ended; only what came after it (pruning snapshots) failed
     c = first(Canister, "canister_id", d.canister_id)
     if d.step in ("install", "check"):
-        d.error = error[:ERROR_MAX]
+        d.error = clip(error, ERROR_MAX)
         enter(d, "restore")
         schedule("deploy", id, first=True)
     elif d.step == "restore" and [s for s, _ in d.log].count("restore") < RESTORE_TRIES:
         enter(d, "restore")
         schedule("deploy", id)  # behind the others: one that hangs would otherwise hold them up for an hour
     elif d.step == "restore":
-        d.error = f"{d.error}\nPutting the previous version back failed too: {error}"[:ERROR_MAX]
+        d.error = clip(f"{d.error}\nPutting the previous version back failed too: {error}", ERROR_MAX)
         if c:
             snapshots.taken(c, d.snapshot, f"before the failed upgrade to {d.wasm}")
         close(d, "failed", "canister_upgrade_failed", d.error)
     elif d.step == "undo":
-        d.error = f"Undo failed: {error}"[:ERROR_MAX]
+        d.error = clip(f"Undo failed: {error}", ERROR_MAX)
         event(d, "canister_undo_failed", error)
         d.undone_by, d.active = "", None
         enter(d, "done")
     else:
-        d.error, d.untouched = error[:ERROR_MAX], True
+        d.error, d.untouched = clip(error, ERROR_MAX), True
         close(d, "failed", "canister_upgrade_failed", d.error)
 
 
@@ -78,6 +78,7 @@ def put_in(d, c, w):
         if d.step == "install":
             enter(d, "check")
         c.wasm, c.wasm_hash = w.key, w.sha256
+        keep_row(c)
         return
     d.resumed, d.step = True, "install"
     yield from install(c, w, d.mode, lambda: d.step == "install" and enter(d, "check"))
@@ -88,6 +89,7 @@ def put_back(d, c):
     if changed:
         yield from chain.snapshot(d.canister_id, "load", d.snapshot)
     c.wasm, c.wasm_hash = d.previous, d.previous_hash
+    keep_row(c)
     d.restored, d.untouched = changed, not changed
     close(d, "failed", "canister_upgrade_failed", d.error)
     yield from chain.snapshot(d.canister_id, "delete", d.snapshot)
@@ -118,7 +120,7 @@ def advance(id):
         except Exception as e:
             if Deployment.load(id).step not in ("install", "check"):
                 return True  # the watchdog has given this round up and put the previous version back
-            d.error = str(e)[:ERROR_MAX]
+            d.error = clip(str(e), ERROR_MAX)
             enter(d, "restore")
         else:
             if Deployment.load(id).step != "check":
@@ -135,6 +137,7 @@ def advance(id):
             raise ValueError("another version runs now, or the snapshot is gone")
         yield from chain.snapshot(d.canister_id, "load", d.snapshot)
         c.wasm, c.wasm_hash = d.previous, d.previous_hash
+        keep_row(c)
         close(d, "undone", "canister_upgrade_undone")
     return True
 
@@ -156,8 +159,7 @@ def start(d):
 def deployment_start(principal, args):
     """Queue an upgrade (or, with ``reinstall``, a fresh install) of ``canister`` to ``wasm``; returns its ``id``."""
     c, w = find(Canister, args["canister"]), find(Wasm, args["wasm"])
-    if not c.canister_id or c.canister_id == chain.self_id():
-        raise ValueError(f"'{c.name}' cannot be deployed from here")
+    check_deployable(c, principal, w)
     locks.check_free(c)
     check_page(c)
     d = Deployment(canister=c.name, canister_id=c.canister_id, wasm=w.key, wasm_hash=w.sha256, previous=c.wasm,

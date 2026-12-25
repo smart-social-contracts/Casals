@@ -1,18 +1,41 @@
 import hashlib
-import json
 
 import chain
 from auth import KEYS, Unauthorized, chain_of, check_delegation, find, grants, holds, keys, reader_scopes, readable
-from model import Canister, Grant, matching, page_of
+from model import Canister, Grant, clip, fitted, loads, matching, orchestra, page_of, size, wire
+import wasms
 from op import op
 
 CLAIM_LIMIT, CLAIM_WINDOW = 5, 3600
-REPLY_MAX = 4096
+# Checksums of access codes that have been public: off a local network they open nothing. The same list as
+# casals_cli/access_code.py PUBLISHED_ACCESS_CODE_CHECKSUMS (test_grants.py checks that they agree).
+PUBLIC_CODES = frozenset({
+    "sha256:ccadbf8d475e57765abdd4150b80abaa1cf0467e2c79b2f7f4adebc53d9b0e31",
+    "sha256:0ee72a3fff6256024f93326689d0ac6e371020c41cfa925c30e4dfa63b4d9980",
+})
+REPLY_MAX = 4096  # UTF-8 bytes of a call_canister reply shown
+REPLY_BYTES = 1_000_000  # UTF-8 bytes of a canister_browse reply passed on
 failures = {}
 
 
 def checksum(code):
     return "sha256:" + hashlib.sha256(code.strip().encode()).hexdigest()
+
+
+def local():
+    """Whether the orchestra runs on a local replica, as its sheet's network says (`casals up` stores it). A conductor
+    that cannot tell, one carried over from an earlier release say, is not local."""
+    return orchestra().network == "local"
+
+
+def grantee(text):
+    """A grant goes to a principal in its canonical text, or to the slot of an access code's checksum."""
+    if text.startswith("sha256:") and len(text) == 71 and set(text[7:]) <= set("0123456789abcdef"):
+        if text in PUBLIC_CODES and not local():
+            raise ValueError("that access code has been public, so it opens nothing here: mint a new one with "
+                             "`casals code new`")
+        return text
+    return chain.canonical(text, "principal")
 
 
 def upsert(scope, principal):
@@ -44,14 +67,16 @@ def grant_list(principal, args):
     """One page of grants (``grants_from``, ``count``); ``next`` continues it."""
     scopes = reader_scopes(principal)
     got, nxt = page_of(Grant, args, "grants")
-    return {"grants": [view(g, principal) for g in got if readable(scopes, g.scope)], "next": {"grants": nxt}}
+    grants, nxt = fitted(got, nxt, lambda g: view(g, principal) if readable(scopes, g.scope) else None)
+    return {"grants": grants, "next": {"grants": nxt}}
 
 
 @op("grant.assign", at="scope")
 def grant_set(principal, args):
-    scope, target = args["scope"], args["principal"].strip()
+    scope, target = args["scope"], grantee(args["principal"].strip())
     perms = sorted(set(args.get("permissions", [])))
-    calls = [{"canister_id": c["canister_id"], "method": c["method"]} for c in args.get("calls", [])]
+    calls = [{"canister_id": chain.canonical(c["canister_id"], "canister_id"), "method": c["method"]}
+             for c in args.get("calls", [])]
     unknown = set(perms) - KEYS - {"*"}
     if unknown:
         raise ValueError(f"unknown permissions: {', '.join(sorted(unknown))}")
@@ -61,6 +86,12 @@ def grant_set(principal, args):
         raise Unauthorized("cannot grant calls you do not hold")
     g = upsert(scope, target)
     g.permissions, g.calls = perms, calls
+    yield from ended(target)
+
+
+def ended(target):
+    """What ``target`` holds of the store ends with the grant that let it upload."""
+    yield from wasms.drop(target)
 
 
 @op("grant.assign", at="scope")
@@ -71,14 +102,23 @@ def grant_remove(principal, args):
     if g is None:
         raise ValueError(f"no grant for '{target}' at {scope}")
     g.delete()
+    yield from ended(target)
+
+
+CODE_MAX = 256  # characters of an access code: anyone signed in sends one, and it is hashed
 
 
 @op("signed")
 def grant_claim(principal, args):
+    code = args["code"]
+    if not isinstance(code, str) or len(code) > CODE_MAX:
+        raise ValueError(f"an access code is text of at most {CODE_MAX} characters")
     now = chain.now()
     recent = [t for t in failures.get(principal, []) if now - t < CLAIM_WINDOW]
     if len(recent) >= CLAIM_LIMIT:
         raise Exception("too many wrong access codes; try again later")
+    if checksum(args["code"]) in PUBLIC_CODES and not local():
+        raise Exception("this access code has been public, so it opens nothing here; ask for a new one")
     slots = grants(checksum(args["code"]))
     if not slots:
         if len(failures) > 2000:
@@ -96,20 +136,36 @@ def grant_claim(principal, args):
     return {"claimed": scopes}
 
 
+def check_callable(c, principal, what="call"):
+    """The conductor calls a canister as itself only for a controller of the conductor when it is a Baton, a multisig,
+    an adopted canister, a system canister or one of the conductor's own (canisters.check_reached): anyone else reaches
+    a Baton or a multisig through its proposals."""
+    from canisters import check_reached  # here: canisters imports snapshots, which imports batons, which imports this
+
+    check_reached(c, principal, what)
+
+
 @op("canister.call", at="canister")
 def call_canister(principal, args):
     c, method = find(Canister, args["canister"]), args["method"]
     if method.startswith("__"):
         raise Unauthorized("__ methods cannot be called here")
+    check_callable(c, principal)
     wanted = {"canister_id": c.canister_id, "method": method}
     if not chain.is_controller(principal) and wanted not in held_calls(principal, f"stand:{c.stand.name}"):
         raise Unauthorized(f"no grant to call {method} on {c.name}")
     reply = yield from chain.call_text(c.canister_id, method, args.get("arg", ""))
-    return {"canister_id": c.canister_id, "reply": reply[:REPLY_MAX], "truncated": len(reply) > REPLY_MAX}
+    return {"canister_id": c.canister_id, "reply": clip(reply, REPLY_MAX), "truncated": len(reply.encode()) > REPLY_MAX}
 
 
 @op("canister.browse", at="canister")
 def canister_browse(principal, args):
     c = find(Canister, args["canister"])
-    reply = yield from chain.call_text(c.canister_id, "__browse__", json.dumps(args.get("query", {"action": "schema"})))
-    return {"canister_id": c.canister_id, "result": json.loads(reply)}
+    check_callable(c, principal, "browse")
+    reply = yield from chain.call_text(c.canister_id, "__browse__", wire(args.get("query", {"action": "schema"})))
+    if size(reply) > REPLY_BYTES:
+        raise ValueError(f"{c.name} answered more than {REPLY_BYTES} bytes")
+    try:
+        return {"canister_id": c.canister_id, "result": loads(reply)}
+    except ValueError:
+        raise ValueError(f"{c.name} did not answer JSON: {clip(reply, 300)}") from None

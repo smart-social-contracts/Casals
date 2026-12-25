@@ -7,7 +7,9 @@ The sheet builds the orchestra once (`casals up`); a release is an operation.
                                 running that family (`canister_upgrade`), or
                                 files a baton proposal when the baton controls it;
   --content <namespace>         deploys the bundle to every frontend whose
-                                `content` is that namespace (`content_deploy`).
+                                `content` is that namespace (`content_deploy`),
+                                and writes its hash into every stand template
+                                that names the namespace, so new stands ship it.
 """
 
 from __future__ import annotations
@@ -22,13 +24,13 @@ from casals_cli.sheetv2 import CONDUCTOR_NAMES, WASM_NAMESPACE, iter_canisters, 
 from casals_cli.bindings import load_bindings, resolve_new_access_codes, resolve_orchestra_refs
 from casals_cli.multisig import propose
 from casals_cli.registry import ensure_registry_uploads
-from casals_cli.util import emit_error, load_json_file
+from casals_cli.util import command_line, emit_error, load_json_file, shown
 from casals_cli.wasm_store import ensure_commit
 from casals_cli.ic import query_all
 
 
 def _progress(msg: str) -> None:
-    print(msg, file=sys.stderr, flush=True)
+    print(shown(msg, lines=True), file=sys.stderr, flush=True)
 
 
 def _ok(res: Any) -> bool:
@@ -67,16 +69,144 @@ def _upload_rows(ic, sheet: dict, *, sheet_path: str, project_root: str, store_i
     return slice_
 
 
+def templates_naming(view: dict, ns: str, stands: list[str], sections: list[str]) -> list[dict]:
+    """The sections whose stand template ships ``ns`` to a member: they pin its bundle hash (`content_sha256`), so a
+    new upload of ``ns`` is shipped to new stands only once the template carries the new hash. Narrowed to
+    ``--section``; with ``--stand`` only, none: that run is meant for a few stands."""
+    if stands and not sections:
+        return []
+    return [s for s in view.get("sections") or [] if (not sections or s["name"] in sections)
+            and any((m.get("content") or "") == ns for m in ((s.get("template") or {}).get("canisters") or []))]
+
+
+def sections_not_editable(ic, backend_id: str, principal: str, names: list[str]) -> list[str]:
+    """Of ``names``, the sections ``principal`` may not write the template of (section.edit there or on the whole
+    orchestra, or a controller of the conductor)."""
+    if not names or principal in (ic.read_controllers(backend_id) or []):
+        return []
+    held = query_all(ic, backend_id, "grant_list").get("grants") or []
+    scopes = {g["scope"] for g in held if g.get("principal") == principal
+              and {"section.edit", "*"} & set(g.get("permissions") or [])}
+    return [n for n in names if not {"orchestra", f"section:{n}"} & scopes]
+
+
+def repin_templates(ic, backend_id: str, sections: list[dict], ns: str, sha: str) -> list[dict]:
+    """Write ``sha`` as the `content_sha256` of every member of these templates that ships ``ns``."""
+    rows = []
+    for sec in sections:
+        template = json.loads(json.dumps(sec["template"]))
+        members = [m for m in template.get("canisters") or [] if (m.get("content") or "") == ns]
+        if not sha or all(m.get("content_sha256") == sha for m in members):
+            rows.append({"content": ns, "canister": f"section {sec['name']}", "result": "skipped",
+                         "detail": "its stand template already pins this bundle" if sha else "no bundle hash"})
+            continue
+        for m in members:
+            m["content_sha256"] = sha
+        res = ic.call_update(backend_id, "section_set", json.dumps({"section": sec["name"], "template": template}))
+        rows.append({"content": ns, "canister": f"section {sec['name']}", "result": "pinned" if _ok(res) else "failed",
+                     "detail": f"new stands ship bundle {sha[:12]}" if _ok(res) else _err_text(res)})
+    return rows
+
+
+def _clip(text: Any, n: int = 200) -> str:
+    text = text if isinstance(text, str) else json.dumps(text, sort_keys=True)
+    return text if len(text) <= n else text[:n] + "…"
+
+
+def template_review(template: dict) -> list[str]:
+    """What a controller vouches for when it saves ``template`` as its own: the commanders it gives on every stand it
+    builds, and each member's code, install argument, controllers and config calls (the conductor runs those as
+    itself)."""
+    lines = []
+    for g in template.get("commanders") or []:
+        g = g if isinstance(g, dict) else {}
+        lines.append(f"commander {g.get('principal')}: {', '.join(map(str, g.get('permissions') or [])) or 'nothing'}")
+    for m in template.get("canisters") or []:
+        name = m.get("name") if isinstance(m, dict) else "?"
+        m = m if isinstance(m, dict) else {}
+        lines.append(f"{name}: {m.get('wasm') or 'no wasm'}"
+                     + (f", install argument {_clip(m['install_arg'])}" if m.get("install_arg") else ""))
+        if m.get("controllers"):
+            lines.append(f"{name} controllers: {', '.join(map(str, m['controllers']))}")
+        for call in m.get("config") or []:
+            call = call if isinstance(call, dict) else {}
+            lines.append(f"{name} config call: {call.get('canister') or '$this'} {call.get('method')} "
+                         f"{_clip(call.get('arg', ''))}")
+    return lines or ["no commanders and no members"]
+
+
+def resave_templates(ic, backend_id: str, view: dict, sections: list[str], controllers: list[str],
+                     save: list[str] = (), ask=None) -> list[dict]:
+    """Save again, unchanged and as the caller, the stand templates written before the conductor kept their writer
+    (``template_by`` empty), or those of ``sections``: a controller of the conductor is the writer whose templates
+    configure their stands' Batons and give their commanders. Each is shown first (template_review) and saved only when
+    ``ask`` (a terminal) says yes, or without one when ``save`` names its section. A template a controller wrote is left
+    as it is; one written by anyone else is listed and never saved here: whoever vouches for it writes it with
+    section_set."""
+    rows = []
+    for sec in sorted(view.get("sections") or [], key=lambda s: s["name"]):
+        if not sec.get("template") or (sections and sec["name"] not in sections):
+            continue
+        name, by = sec["name"], sec.get("template_by") or ""
+        row = {"canister": f"section {name}"}
+        if by:
+            if by in controllers:
+                rows.append({**row, "result": "skipped", "detail": f"written by {by}, a controller of the conductor"})
+            elif sec.get("template_by_controller") == "yes":
+                rows.append({**row, "result": "listed", "detail": f"written by {by} while a controller of the conductor, "
+                             f"and {by} is no longer one: it still configures its stands' Batons and gives their "
+                             "commanders; to withdraw it, save it again as yours (section_set) or delete the section"})
+            else:
+                rows.append({**row, "result": "listed", "detail": f"written by {by}, not a controller of the conductor: "
+                             "not saved here; read it (orchestra_get) and write it with section_set if you vouch for it"})
+            continue
+        _progress(f"section {name}: its template, from before the conductor kept who wrote it:")
+        for line in template_review(sec["template"]):
+            _progress(f"    {line}")
+        if name not in save and not (ask and ask(f"Save the template of section {name} as yours? [y/N] ")):
+            rows.append({**row, "result": "not saved", "detail": "not confirmed" if ask else
+                         f"no terminal to ask: pass {command_line('--save-template', name)} once you have read it"})
+            continue
+        res = ic.call_update(backend_id, "section_set", json.dumps({"section": name, "template": sec["template"]}))
+        rows.append({**row, "result": "saved" if _ok(res) else "failed",
+                     "detail": "was written by nobody known" if _ok(res) else _err_text(res)})
+    return rows
+
+
+def terminal_ask(question: str) -> bool:
+    sys.stderr.write(question)
+    sys.stderr.flush()
+    return sys.stdin.readline().strip().lower() in ("y", "yes")
+
+
+def unvouched(view: dict, env: str, backend_id: str) -> list[dict]:
+    """The canisters adopted by a conductor that did not keep who adopted them, or by someone not a controller: no
+    stand's own until a controller registers them again, so the treasury and the monitor send them no cycles. The
+    conductor's own canisters are left out: no stand holds them."""
+    infra = {view.get(k) for k in ("canister_id", "store_id", "frontend_id", "multisig_id")} - {None, ""}
+    rows = []
+    for c in sorted(view.get("canisters") or [], key=lambda c: (c.get("stand", ""), c["name"])):
+        if c.get("adopted") and not c.get("vouched") and c.get("canister_id") not in infra:
+            again = command_line("casals", "-e", env, "--conductor", backend_id, "register", c.get("stand", ""), c["name"],
+                                 c["canister_id"], c.get("kind") or "backend")
+            rows.append({"canister": shown(c["name"]), "result": "not vouched",
+                         "detail": f"gets no top-ups, and no template's $canister:<name> resolves to it, until a "
+                                   f"controller registers it again: {again}"})
+    return rows
+
+
 def run_upgrade(ic, sheet_path: str, env: str, *, wasms: list[str], contents: list[str],
                 stands: list[str], sections: list[str], conductor_override: str | None = None,
-                project_root: str, yes: bool = False, meter=None) -> dict:
+                project_root: str, yes: bool = False, meter=None, templates: bool = False,
+                save_templates: list[str] = (), ask=None) -> dict:
     sheet = resolve_orchestra_refs(ic, load_json_file(sheet_path), env)
     sheet, _ = resolve_new_access_codes(ic, sheet, env, conductor_override=conductor_override)
     errors = validate(sheet, env)
     if errors:
         raise RuntimeError("sheet validation failed:\n  " + "\n  ".join(errors))
-    if not wasms and not contents:
-        raise RuntimeError("nothing to ship: pass --wasm <family>[@version] and/or --content <namespace>")
+    if not wasms and not contents and not templates:
+        raise RuntimeError("nothing to ship: pass --wasm <family>[@version] and/or --content <namespace>, or "
+                           "--templates")
     sheet_name = str(sheet.get("name") or "")
     bindings = load_bindings(sheet_name, env)
     backend_id = conductor_override or (bindings.casals_backend_id if bindings else "")
@@ -104,14 +234,37 @@ def run_upgrade(ic, sheet_path: str, env: str, *, wasms: list[str], contents: li
         if ns not in bundles:
             raise RuntimeError(f"--content {ns}: no registry.bundles row for it in {sheet_path}")
 
+    view = query_all(ic, backend_id, "orchestra_get")
+    if not _ok(view):
+        raise RuntimeError(f"orchestra_get failed: {view}")
+    if templates and not wasms and not contents:
+        controllers = ic.read_controllers(backend_id) or []
+        if deployer not in controllers:
+            raise RuntimeError(f"--templates: {deployer} is not a controller of the conductor {backend_id}, so the "
+                               "templates it saves would configure no Baton: run it as a controller")
+        if ask is None and sys.stdin.isatty():
+            ask = terminal_ask
+        rows = resave_templates(ic, backend_id, view, sections, controllers, list(save_templates), ask) \
+            + unvouched(view, env, backend_id)
+        for row in rows:
+            _progress(f"  {row['result']:9} {row['canister']}: {row['detail']}")
+        failed = [r for r in rows if r["result"] in ("failed", "not saved")]
+        return {"ok": not failed, "sheet_name": sheet_name, "env": env, "backend_id": backend_id, "rows": rows,
+                **({"error": f"{len(failed)} section(s) failed or not saved"} if failed else {})}
+    # Before anything is uploaded: every stand template that pins one of these bundles is written again.
+    templates = {ns: templates_naming(view, ns, stands, sections) for ns in contents}
+    refused = sections_not_editable(ic, backend_id, deployer, sorted({s["name"] for ss in templates.values() for s in ss}))
+    if refused:
+        raise RuntimeError(
+            f"the stand templates of section(s) {', '.join(refused)} ship {', '.join(contents)}, and {deployer} may "
+            "not write them (section.edit). Nothing was uploaded. Run this as someone who may, or have them call "
+            "section_set {section, template} with the member's content_sha256 set to the new bundle hash after the "
+            "upload (`casals bundle <source> --verify` prints it)")
+
     # 1. the artifacts are in the store (each row's sha256 written back into `sheet`)
     _progress("upgrade: store upload")
     _upload_rows(ic, sheet, sheet_path=sheet_path, project_root=project_root, store_id=store_id, deployer=deployer,
                  wasm_families={f for f, _v in wanted}, namespaces=set(contents), meter=meter)
-
-    view = query_all(ic, backend_id, "orchestra_get")
-    if not _ok(view):
-        raise RuntimeError(f"orchestra_get failed: {view}")
     canisters = {c["name"]: c for c in view["canisters"] if c.get("canister_id") and _in_selection(c, stands, sections)}
     rows: list[dict] = []
     for family, version in wanted:
@@ -164,6 +317,9 @@ def run_upgrade(ic, sheet_path: str, env: str, *, wasms: list[str], contents: li
         for c in sorted(targets, key=lambda t: t["name"]):
             rows.append(_ship_content(ic, backend_id, c["name"], ns, store_hash))
             _progress(f"  {rows[-1]['result']:9} {c['name']}: {rows[-1]['detail']}")
+        for row in repin_templates(ic, backend_id, templates[ns], ns, store_hash):
+            rows.append(row)
+            _progress(f"  {row['result']:9} {row['canister']}: {row['detail']}")
 
     failed = [r for r in rows if r["result"] == "failed"]
     return {"ok": not failed, "sheet_name": sheet_name, "env": env, "backend_id": backend_id,
@@ -240,12 +396,14 @@ def cmd_upgrade(ic, args, project_root: str) -> None:
         conductor_override=getattr(args, "conductor", None),
         project_root=project_root,
         yes=bool(getattr(args, "yes", False)),
+        templates=bool(getattr(args, "templates", False)),
+        save_templates=list(getattr(args, "save_template", None) or []),
     )
     if getattr(args, "json", False):
         print(json.dumps(result, indent=2))
     else:
         for r in result["rows"]:
             what = r.get("wasm") or r.get("content") or ""
-            print(f"{r['result']:9} {what:40} {r['canister']:30} {r.get('detail') or ''}")
+            print(f"{shown(r['result']):9} {shown(what):40} {shown(r['canister']):30} {shown(r.get('detail') or '')}")
     if not result["ok"]:
         emit_error(result.get("error") or "upgrade failed", rows=result["rows"])

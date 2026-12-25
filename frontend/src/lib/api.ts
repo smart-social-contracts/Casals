@@ -10,6 +10,7 @@ import { idlFactory } from './conductor';
 import { icHost, isLocalHost } from './ic-host';
 import { governanceConsoleUrl } from './orchestrationNav';
 import { mergeSections, readAll } from './pages';
+import { parseJsonExact } from './jsonText';
 
 export { icHost } from './ic-host';
 
@@ -36,12 +37,18 @@ export interface CanisterRow {
   controllers: string[];
   cycles: number;
   content: string;
+  /** The bundle hash the conductor ships to it; "" until its next ship pins one. */
+  content_sha256?: string;
   /** id of the last snapshot taken through Casals; `canister_restore` defaults to it */
   snapshot: string;
   stand: string;
   section: string;
   stand_built_at: number;
   build_error: string;
+  /** Registered by somebody rather than created by the conductor (absent from conductors before this field). */
+  adopted?: boolean;
+  /** An adopted canister a controller of the conductor vouched for: its stand's own again. */
+  vouched?: boolean;
 }
 
 export interface StandRow {
@@ -53,6 +60,19 @@ export interface StandRow {
   members: string[];
   /** The stand release the stand's members last moved to together (`baton_release_settle`). */
   release?: string;
+  /** What the stand may create without a controller, from its own rung, its section's or the orchestra's. */
+  limits?: Limits;
+  /** Canisters created on it since midnight UTC. */
+  created_today?: number;
+}
+
+/** What a stand may take from the treasury without a controller of the conductor (src/limits.py). */
+export interface Limits {
+  stand_canisters: number;
+  stand_creations_per_day: number;
+  canister_topups_per_day: number;
+  /** Orchestra-wide only: how many notification addresses `me_set` keeps. */
+  notification_addresses?: number;
 }
 
 export interface SectionRow {
@@ -60,6 +80,8 @@ export interface SectionRow {
   description: string;
   /** Resolved stand template for stands minted in this section. */
   template: Record<string, any> | null;
+  /** The section's own limits for its stands; the orchestra's fill in the rest. */
+  limits?: Partial<Limits>;
 }
 
 export interface Orchestra {
@@ -68,6 +90,9 @@ export interface Orchestra {
   currency: string;
   reserve: number;
   policy: Policy;
+  /** Orchestra-wide, defaults filled in; a section or stand may set its own. Only a controller changes them. */
+  limits: Limits;
+  limit_defaults: Limits;
   subnets: string[];
   creatable_subnets: string[];
   subnets_at: number;
@@ -142,6 +167,9 @@ export interface CanisterCycles {
   /** The conductor itself: it holds the treasury, so it has a reserve instead of a policy. */
   treasury?: boolean;
   reserve?: number;
+  /** Top-ups since midnight UTC, and how many a day it may get without a controller (not on the treasury). */
+  topups_today?: number;
+  topups_per_day?: number;
 }
 
 export interface Cycles {
@@ -257,7 +285,7 @@ function _actor(update: boolean, as?: Identity): Promise<any> {
 }
 
 async function _call<T>(method: string, args: object = {}, update = true, as?: Identity): Promise<T> {
-  const reply = JSON.parse(await (await _actor(update, as))[method](JSON.stringify(args)));
+  const reply = parseJsonExact(await (await _actor(update, as))[method](JSON.stringify(args))) as { ok?: boolean; error?: string } | null;
   if (reply?.ok === false) throw new Error(reply.error || `${method} failed`);
   return reply as T;
 }
@@ -279,15 +307,21 @@ const queryAll = <T>(method: string, args: object = {}, as?: Identity) =>
 export const orchestraGet = (as?: Identity) => queryAll<Orchestra>('orchestra_get', {}, as);
 export const orchestraEvents = (args: { take?: number; type?: string; canister_id?: string } = {}) =>
   query<{ events: OrchestraEvent[] }>('orchestra_events', args).then((r) => r.events);
+/** One page of the audit log, newest first: `more` when the conductor cut the reply (1.5 MB); `before` reads older ones. */
+export const orchestraEventsPage = (args: { take?: number; type?: string; canister_id?: string; before?: number } = {}) =>
+  query<{ events: OrchestraEvent[]; more?: boolean }>('orchestra_events', args)
+    .then((r) => ({ events: r.events, more: r.more === true }));
 export const orchestraResolve = (args: { name: string } | { path: string }) =>
   query<{ name: string; canister_id: string; stand: string; section: string }>('orchestra_resolve', args);
 /** The whole orchestra as an `orchestra_up` document (readers of everything only). */
 export const orchestraExport = () =>
   queryAll<ExportDoc>('orchestra_export').then((doc) => ({ ...doc, sections: mergeSections(doc.sections) as ExportDoc['sections'] }));
-export const orchestraSet = (patch: Partial<Pick<Orchestra, 'name' | 'description' | 'currency' | 'subnets' | 'reserve' | 'policy' | 'monitor' | 'snapshots_keep'>>) =>
+export const orchestraSet = (patch: Partial<Pick<Orchestra, 'name' | 'description' | 'currency' | 'subnets' | 'reserve' | 'policy' | 'monitor' | 'snapshots_keep'>> & { limits?: Partial<Limits> }) =>
   update('orchestra_set', patch);
 export const aliasSet = (principal: string, name: string | null) => update('alias_set', { principal, name });
 export const meSet = (email: string) => update('me_set', { email });
+/** Controllers only: remove anyone's notification address. */
+export const contactRemove = (principal: string) => update('contact_remove', { principal });
 
 export const sectionCreate = (args: { name: string; description?: string; template?: unknown; policy?: Policy; subnet?: string }) =>
   update('section_create', args);

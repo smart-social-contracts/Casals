@@ -5,10 +5,11 @@
   import { canDo, isAuthenticated } from '$lib/auth';
   import { toasts } from '$lib/stores/toast';
   import { copyText } from '$lib/clipboard';
+  import { aliasRows, filterAliasRows, sortAliasRows, type AliasRow } from '$lib/aliasRows';
 
   const canManageAliases = canDo('alias.manage');
 
-  type Alias = { principal: string; name: string };
+  type Alias = AliasRow;
 
   let aliases = $state<Alias[]>([]);
   let tree = $state<OrchestraView | null>(null);
@@ -26,7 +27,7 @@
     error = '';
     try {
       tree = await loadView();
-      aliases = Object.entries(tree.orchestra.aliases).map(([principal, name]) => ({ principal, name }));
+      aliases = aliasRows(tree.orchestra.aliases);
     } catch (e: any) {
       error = e?.message ?? 'Failed to load aliases';
     } finally {
@@ -38,18 +39,8 @@
     void load();
   });
 
-  const sortedAliases = $derived.by(() =>
-    [...aliases].sort((a, b) => a.name.localeCompare(b.name) || a.principal.localeCompare(b.principal)),
-  );
-
-  const filteredAliases = $derived.by(() => {
-    const q = filterQuery.trim().toLowerCase();
-    if (!q) return sortedAliases;
-    return sortedAliases.filter((row) =>
-      [row.name, row.principal]
-        .some((v) => v.toLowerCase().includes(q)),
-    );
-  });
+  const sortedAliases = $derived(sortAliasRows(aliases));
+  const filteredAliases = $derived(filterAliasRows(sortedAliases, filterQuery));
 
   /** Grant holders and canister controllers not yet aliased. */
   const unaliasedPrincipals = $derived.by(() => {
@@ -70,7 +61,7 @@
 
   function openEdit(row: Alias) {
     formPrincipal = row.principal;
-    formName = row.name;
+    formName = row.rawName ? '' : row.name;
     modalOpen = true;
   }
 
@@ -200,7 +191,12 @@
             <tbody class="divide-y divide-primary-50">
               {#each filteredAliases as row (row.principal)}
                 <tr class="hover:bg-primary-50/40">
-                  <td class="px-4 py-3 font-medium text-primary-900">{row.name}</td>
+                  <td class="px-4 py-3 font-medium text-primary-900 break-all">
+                    {#if row.rawName}
+                      <span class="font-mono text-xs text-amber-800">{row.name}</span>
+                      <span class="block text-[11px] font-normal text-amber-700">Not a text name (written before names were checked): rename it or delete it.</span>
+                    {:else}{row.name}{/if}
+                  </td>
                   <td class="px-4 py-3">
                     <div class="flex items-center gap-2 min-w-0">
                       <span class="font-mono text-xs text-primary-600 truncate max-w-[14rem] sm:max-w-[20rem]" title={row.principal}>{row.principal}</span>

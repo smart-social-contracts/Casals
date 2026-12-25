@@ -48,6 +48,7 @@ class HttpResponse(Record):
 def start():
     rounds.resume(content.deploy_round, deployments.advance, migrate06.carry, orchestra.reindex, stands.build, up.build_all)
     chain.set_timer(0, cycles.refresh_subnets)
+    chain.set_timer(0, wasms.sweep)  # upload grants end after an upgrade too
 
 
 @init
@@ -138,6 +139,8 @@ def canister_start(args: text) -> Async[text]: return (yield from dispatch(canis
 def canister_stop(args: text) -> Async[text]: return (yield from dispatch(canisters.canister_stop, args))
 @update
 def canister_upgrade(args: text) -> Async[text]: return (yield from dispatch(canisters.canister_upgrade, args))
+@update
+def contact_remove(args: text) -> Async[text]: return (yield from dispatch(orchestra.contact_remove, args))
 @update
 def content_deploy(args: text) -> Async[text]: return (yield from dispatch(content.content_deploy, args))
 @query

@@ -1,15 +1,15 @@
 import { orchestraEvents, type OrchestraEvent } from '$lib/api';
+import { isCutValue, payloadShortening, payloadValueText } from '$lib/eventPayload';
 
 export function eventToLogLine(ev: OrchestraEvent): string {
   const tid = ev.canister_id ? ` [${ev.canister_id.slice(0, 8)}…]` : '';
-  const payload =
-    ev.payload && typeof ev.payload === 'object'
-      ? Object.entries(ev.payload as Record<string, unknown>)
-          .filter(([k]) => k !== 'stand')
-          .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
-          .join(' ')
-      : '';
-  return `${ev.type}${tid}${payload ? '  ' + payload : ''}`;
+  const raw = ev.payload && typeof ev.payload === 'object' ? (ev.payload as Record<string, unknown>) : {};
+  const payload = Object.entries(raw)
+    .filter(([k]) => k !== 'stand' && k !== '(dropped)')
+    .map(([k, v]) => `${k}=${isCutValue(v) ? payloadValueText(v) : JSON.stringify(v)}`)
+    .join(' ');
+  const short = payloadShortening(raw);
+  return `${ev.type}${tid}${payload ? '  ' + payload : ''}${short ? `  (${short})` : ''}`;
 }
 
 export function createOrchestrationLogPoll(onLines: (lines: string[]) => void) {

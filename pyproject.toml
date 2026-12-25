@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ic-casals"
-version = "0.8.1rc4"
+version = "0.8.1rc5"
 description = "CLI for querying and commanding a deployed Casals canister orchestrator"
 readme = "README.md"
 license = "MIT"
@@ -55,4 +55,4 @@ testpaths = ["tests/unit"]
 omit = ["src/main.py", "src/chain.py", "src/store.py"]
 
 [tool.setuptools.package-data]
-casals_cli = ["examples/*.json"]
+casals_cli = ["examples/*.json", "release-key.asc"]

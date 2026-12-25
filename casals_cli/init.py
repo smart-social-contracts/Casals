@@ -13,7 +13,7 @@ from importlib import resources
 
 from casals_cli import __version__
 from casals_cli.catalog import is_catalog
-from casals_cli.util import emit_error, emit_json, load_json_file
+from casals_cli.util import command_line, emit_error, emit_json, load_json_file, shown
 
 EXAMPLES = ("minimal", "hello-world")
 # Examples that are stored as a named orchestra inside casals.json.
@@ -77,16 +77,16 @@ def cmd_init(args) -> None:
     tag = release_tag(args.release)
     if args.example in CATALOG_EXAMPLES or (os.path.exists(path) and is_catalog(load_json_file(path))):
         name = _write_catalog(path, args.example, tag, force=bool(args.force))
-        next_cmd = f"casals up {name} --yes --local"
+        next_cmd = command_line("casals", "up", name, "--yes", "--local")
     else:
         if os.path.exists(path) and not args.force:
             emit_error(f"{path} already exists; pass --force to overwrite it")
         name = args.example
         with open(path, "w", encoding="utf-8") as f:
             f.write(example_sheet(args.example, tag))
-        next_cmd = f"casals up {path} --yes --local"
+        next_cmd = command_line("casals", "up", path, "--yes", "--local")
     if getattr(args, "json", False):
         emit_json({"ok": True, "sheet": path, "example": args.example, "orchestra": name, "release": tag})
         return
-    print(f"wrote {path}: orchestra {name}, installing Casals {tag} from GitHub releases", file=sys.stderr)
+    print(shown(f"wrote {path}: orchestra {name}, installing Casals {tag} from GitHub releases"), file=sys.stderr)
     print(f"next:  {next_cmd}", file=sys.stderr)

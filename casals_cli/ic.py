@@ -13,7 +13,7 @@ import time
 from typing import Any, Iterator, Protocol
 
 from casals_cli.replica import icp_project_args, network_url as replica_network_url, replica_home
-from casals_cli.util import candid_text_arg, parse_icp_output, run_icp_cmd
+from casals_cli.util import candid_text_arg, command_line, parse_icp_output, run_icp_cmd, shown
 
 NETWORK_URLS = {
     "local": "http://127.0.0.1:8000",
@@ -49,8 +49,8 @@ def icp_failure_detail(argv: list[str], stdout: str, stderr: str) -> str:
     tail = err[-800:]
     head = f"{marker}\n" if marker and marker not in tail else ""
     return (
-        f"icp {' '.join(argv)} failed:\n"
-        f"stdout: {(stdout or '')[-400:]}\nstderr: {head}{tail}"
+        f"{command_line('icp', *argv)} failed:\n"
+        f"stdout: {shown((stdout or '')[-400:], lines=True)}\nstderr: {shown(head + tail, lines=True)}"
     )
 
 
@@ -274,7 +274,7 @@ class IcClient:
                 delay = min(60, 5 * 2 ** (attempt - 1))
                 first = next((ln.strip() for ln in (result.stderr or result.stdout).splitlines() if ln.strip()), "")
                 print(
-                    f"  icp {' '.join(argv[:4])}: transient IC error ({first[:120]}); "
+                    f"  {command_line('icp', *argv[:4])}: transient IC error ({shown(first[:120])}); "
                     f"retry {attempt}/{attempts - 1} in {delay}s",
                     file=sys.stderr, flush=True,
                 )
@@ -438,8 +438,8 @@ class IcClient:
             )
         if check and result.returncode != 0:
             raise RuntimeError(
-                f"icp {' '.join(argv)} failed (project={project_dir}):\n"
-                f"stdout: {result.stdout[-800:]}\nstderr: {result.stderr[-800:]}"
+                f"{command_line('icp', *argv)} failed (project={project_dir}):\n"
+                f"stdout: {shown(result.stdout[-800:], lines=True)}\nstderr: {shown(result.stderr[-800:], lines=True)}"
             )
         return result
 

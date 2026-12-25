@@ -198,6 +198,13 @@
             Nothing is deployed yet. <a class="underline hover:text-primary-800" href="/artifacts">See them in Artifacts</a>, deploy a WASM from
             <a class="underline hover:text-primary-800" href="/">Orchestra</a>, or <a class="underline hover:text-primary-800" href="/artifacts/upload/new">upload more</a>.
           </p>
+          {#if record?.items.some((it) => it.kind === 'bundle' && it.state === 'done')}
+            <p class="text-xs text-primary-500">
+              A stand template that ships one of these bundles keeps the hash it pins: new stands refuse the new upload until the
+              template carries its hash. <span class="font-mono">casals upgrade --content &lt;namespace&gt;</span> writes it; so does
+              <span class="font-mono">section_set</span> with the template's <span class="font-mono">content_sha256</span>.
+            </p>
+          {/if}
         {/if}
         {#if job.error}<p class="text-xs text-red-700">{job.error}</p>{/if}
       </section>

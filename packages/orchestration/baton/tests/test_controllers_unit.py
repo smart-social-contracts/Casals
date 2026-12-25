@@ -252,3 +252,9 @@ def test_no_accelerant_for_a_controller_grant():
     record = {"action_type": ACTION_TYPE_CONTROLLER_GRANT, "status": STATUS_PENDING, "proposed_at": 0}
     assert not accelerant_eligible(record, 7, 10**30)
     assert accelerant_eligible({**record, "action_type": "managed_upgrade"}, 7, 10**30)
+
+
+def test_the_anonymous_principal_is_not_made_a_controller_but_a_grant_of_it_can_still_be_revoked():
+    with pytest.raises(ValueError, match="anonymous principal"):
+        validate_grant_payload({"targets": [A], "principal": "2vxsx-fae"}, {A}, BATON, TOP, 5)
+    assert validate_grant_payload({"targets": [A], "principal": "2vxsx-fae", "revoke": True}, {A}, BATON, TOP, 5) == [A]

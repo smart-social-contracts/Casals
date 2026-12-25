@@ -107,7 +107,28 @@ def parse_icp_output(output: str):
     return text
 
 
-def call(canister: str, method: str, arg=None, cwd=CASALS_ROOT, identity=None):
+INGRESS_REFUSED = "Canister rejected the message"
+
+
+def refused(canister: str, method: str, arg=None, identity=None, *, error: str):
+    """Whether ``identity`` is refused ``method`` in one of exactly two ways: the Baton turns the call away at ingress
+    (inspect_message, for whoever its methods do not answer; icp-cli sends even a query as an update when the canister
+    has no Candid interface), or the method itself replies {ok: false} with ``error`` in its error."""
+    try:
+        res = call(canister, method, arg, identity=identity)
+    except RuntimeError as e:
+        return INGRESS_REFUSED in str(e)
+    return isinstance(res, dict) and res.get("ok") is False and bool(error) and error in res.get("error", "")
+
+
+def query_refused(canister: str, method: str, arg=None, identity=None, *, error: str):
+    """Whether the query ``method`` itself answers ``identity`` with {ok: false} and ``error`` in its error. Sent as a
+    query, as a reader's agent sends it: a query is not inspected at ingress, so the method's own check answers."""
+    res = call(canister, method, arg, identity=identity, query=True)
+    return isinstance(res, dict) and res.get("ok") is False and bool(error) and error in res.get("error", "")
+
+
+def call(canister: str, method: str, arg=None, cwd=CASALS_ROOT, identity=None, query=False):
     cmd = ["canister", "call", canister, method]
     args_file = None
     if arg is not None:
@@ -126,6 +147,8 @@ def call(canister: str, method: str, arg=None, cwd=CASALS_ROOT, identity=None):
         cmd.append("()")
     if identity:
         cmd.extend(["--identity", identity])
+    if query:
+        cmd.append("--query")
     cmd.extend(["-n", "local"])
     try:
         return parse_icp_output(icp(cmd, cwd=cwd).stdout)

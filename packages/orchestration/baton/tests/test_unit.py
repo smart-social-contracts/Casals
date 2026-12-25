@@ -12,7 +12,8 @@ import pytest
 SRC = os.path.join(os.path.dirname(__file__), "..", "src")
 sys.path.insert(0, SRC)
 
-from auth import AuthError, has_capability, is_top_commander, require_capability, require_top_commander
+from auth import (AuthError, has_capability, ingress_refusal, is_top_commander, require_capability,  # noqa: E402
+                  require_top_commander)
 from config import DEFAULT_ACCELERANT_DAYS, DEFAULT_ACTION_EXPIRY_DAYS, DEFAULT_BAKE_WINDOW_SECONDS
 from models import (
     CAP_PROPOSE,
@@ -126,11 +127,25 @@ class TestModels:
         rec["provision"] = {"assets": ["x"] * 100}
         assert "provision" not in action_summary(rec)
 
-    def test_summary_too_big_for_its_slot_is_not_stored(self):
+    def test_a_summary_too_big_for_its_slot_is_cut_to_fit_and_says_so(self):
         rec = _sample_action()
-        assert decode_record(encode_summary(rec))["action_id"] == rec["action_id"]
+        assert "summary_cut" not in decode_record(encode_summary(rec))
         rec["problems"] = ["x" * 1000] * (SUMMARY_MAX_BYTES // 1000 + 1)
-        assert encode_summary(rec) is None
+        cut = decode_record(encode_summary(rec))
+        assert len(encode_summary(rec).encode()) <= SUMMARY_MAX_BYTES and cut["summary_cut"] is True
+        assert (cut["action_id"], cut["status"]) == (rec["action_id"], rec["status"]) and len(cut["problems"]) == 50
+
+    @pytest.mark.parametrize("field,value", [
+        ("release_label", "r" * 240_000),
+        ("problems", ["p" * 70_000]),
+        ("approvals", [f"principal-{i}" for i in range(20_000)]),
+    ])
+    def test_a_summary_always_fits_its_slot_whatever_an_action_was_filed_with(self, field, value):
+        rec = _sample_action()
+        rec[field] = value
+        raw = encode_summary(rec)
+        assert len(raw.encode()) <= SUMMARY_MAX_BYTES
+        assert decode_record(raw)["action_id"] == rec["action_id"] and decode_record(raw)["summary_cut"] is True
 
 
 class TestPayloadValidation:
@@ -166,6 +181,36 @@ class TestPayloadValidation:
         with pytest.raises(ValueError, match="method"):
             validate_payload_targets(payload, ["aaaaa-a00"])
 
+    @pytest.mark.parametrize("arg", ["zz", "abc", 7, ["44"], "44 49"])
+    def test_an_install_argument_that_is_not_an_even_number_of_hex_digits_is_refused(self, arg):
+        payload = _sample_payload(1)
+        payload["targets"][0]["upgrade_args_hex"] = arg
+        with pytest.raises(ValueError, match="upgrade_args_hex"):
+            validate_payload_targets(payload, ["aaaaa-a00"])
+
+    @pytest.mark.parametrize("arg", ["", None, "4449444c0000", "4449444C0000"])
+    def test_an_install_argument_of_hex_digits_or_none_is_taken(self, arg):
+        payload = _sample_payload(1)
+        payload["targets"][0]["upgrade_args_hex"] = arg
+        validate_payload_targets(payload, ["aaaaa-a00"])
+
+    @pytest.mark.parametrize("field,value,match", [
+        ("registry_path", "app/backend-2.0.0.wasm" + " " * 1200, "no spaces"),
+        ("registry_path", "a/" * 300, "at most 512"),
+        ("registry_namespace", " tests", "no spaces"),
+    ])
+    def test_a_targets_registry_names_are_bounded_text(self, field, value, match):
+        payload = _sample_payload(1)
+        payload["targets"][0][field] = value
+        with pytest.raises(ValueError, match=match):
+            validate_payload_targets(payload, ["aaaaa-a00"])
+
+    def test_a_smoke_test_on_a_double_underscore_method_is_refused(self):
+        payload = _sample_payload(1)
+        payload["targets"][0]["smoke_test"] = {"method": "__shell__", "arg": "print(1)"}
+        with pytest.raises(ValueError, match="may not begin with '__'"):
+            validate_payload_targets(payload, ["aaaaa-a00"])
+
     def test_valid_smoke_test(self):
         payload = _sample_payload(1)
         payload["targets"][0]["smoke_test"] = {
@@ -174,6 +219,35 @@ class TestPayloadValidation:
             "must_contain": "Hello",
         }
         validate_payload_targets(payload, ["aaaaa-a00"])
+
+    @pytest.mark.parametrize("secs", [30 * 86400 + 1, 10 ** 20, 2 * 10 ** 10])
+    def test_a_bake_window_longer_than_30_days_is_refused(self, secs):
+        payload = _sample_payload(1)
+        payload["bake_window_seconds"] = secs
+        with pytest.raises(ValueError, match="at most"):
+            validate_payload_bake_window(payload)
+
+    def test_a_bake_window_of_30_days_is_taken(self):
+        payload = _sample_payload(1)
+        payload["bake_window_seconds"] = 30 * 86400
+        validate_payload_bake_window(payload)
+
+    def test_a_bake_window_an_action_stored_before_the_bound_waits_at_most_30_days(self):
+        record = _sample_action(1)
+        record["payload"]["bake_window_seconds"] = 10 ** 20
+        assert action_bake_window_seconds(record, 0) == 30 * 86400
+
+    @pytest.mark.parametrize("not_before,ok", [(None, True), (5 * 10 ** 18, True), (5 * 10 ** 18 + 366 * 86400 * 10 ** 9, False),
+                                               (-1, False), ("soon", False)])
+    def test_not_before_lies_at_most_a_year_ahead(self, not_before, ok):
+        from pipeline import validate_not_before
+
+        payload = {"not_before": not_before}
+        if ok:
+            validate_not_before(payload, 5 * 10 ** 18)
+        else:
+            with pytest.raises(ValueError, match="not_before"):
+                validate_not_before(payload, 5 * 10 ** 18)
 
     def test_invalid_bake_window(self):
         payload = _sample_payload(1)
@@ -361,7 +435,8 @@ class TestReaders:
     def test_readers_are_sorted_principals(self):
         from auth import parse_readers
 
-        assert parse_readers([" 2vxsx-fae ", "aaaaa-aa", "2vxsx-fae", ""]) == ["2vxsx-fae", "aaaaa-aa"]
+        r = "rrkah-fqaaa-aaaaa-aaaaq-cai"
+        assert parse_readers([f" {r} ", "aaaaa-aa", r, ""]) == ["aaaaa-aa", r]
         assert parse_readers([]) == []
 
     @pytest.mark.parametrize("bad", ["aaaaa-aa", [1], ["AAAAA-AA"], ["a a"], ["x" * 64], [f"p{i}" for i in range(17)]])
@@ -380,7 +455,8 @@ class TestReaders:
 
     def test_reader_refusal_admits_readers(self):
         body = TestBatonSourceShape.SRC_MAIN.split("def _reader_refusal(", 1)[1].split("\ndef ", 1)[0]
-        assert "config_readers(_config)" in body
+        named = TestBatonSourceShape.SRC_MAIN.split("def _named_reader(", 1)[1].split("\ndef ", 1)[0]
+        assert "_named_reader()" in body and "config_readers(_config)" in named
 
 
 class TestConcurrencyGuard:
@@ -405,3 +481,45 @@ class TestConfigDefaults:
 
     def test_accelerant_days_default(self):
         assert DEFAULT_ACCELERANT_DAYS == 7
+
+
+
+class Store(dict):
+    def get(self, key, default=None):
+        return dict.get(self, key, default)
+
+    def contains_key(self, key):
+        return key in self
+
+
+def _baton_state():
+    config = Store(top_commander="top", readers=json.dumps(["reader"]), commander_policy=json.dumps(
+        {"delegates": [{"principal": "delegate", "may_grant_capabilities": ["propose:managed_upgrade"]}]}))
+    return config, Store(commander="{}")
+
+
+class TestIngressInspection:
+    @pytest.mark.parametrize("caller", ["top", "commander", "reader", "delegate"])
+    def test_those_the_batons_methods_answer_are_taken(self, caller):
+        config, commanders = _baton_state()
+        assert ingress_refusal(caller, "submit_approval", 100, config, commanders) == ""
+
+    def test_a_controller_is_taken(self):
+        config, commanders = _baton_state()
+        assert ingress_refusal("operator", "list_snapshots", 100, config, commanders, is_controller=True) == ""
+
+    @pytest.mark.parametrize("caller", ["2vxsx-fae", "stranger"])
+    def test_anyone_else_is_refused_before_the_call_runs(self, caller):
+        config, commanders = _baton_state()
+        assert "commanders, readers" in ingress_refusal(caller, "add_commander", 100, config, commanders)
+
+    def test_an_oversized_argument_is_refused_even_from_the_top_commander(self):
+        config, commanders = _baton_state()
+        assert "at most 64000 bytes" in ingress_refusal("top", "add_commander", 2_000_000, config, commanders)
+        assert "at most 520000 bytes" in ingress_refusal("commander", "propose_release", 600_000, config, commanders)
+        assert ingress_refusal("commander", "propose_release", 400_000, config, commanders) == ""
+
+    def test_with_public_read_anyone_may_read_and_no_one_else_may_write(self):
+        config, commanders = _baton_state()
+        assert ingress_refusal("stranger", "list_snapshots", 100, config, commanders, public_read=True) == ""
+        assert ingress_refusal("stranger", "add_commander", 100, config, commanders, public_read=True)

@@ -21,6 +21,8 @@ from conftest import (
     module_hash,
     ok,
     propose_upgrade,
+    query_refused,
+    refused,
     run_execute,
     setup_managed_canister,
     wasm_file_hash,
@@ -38,11 +40,10 @@ class TestBootstrap:
 
     def test_unprivileged_cannot_add_commander(self, baton_env):
         ensure_identity("orch-unprivileged")
-        res = call(baton_env["baton_id"], "add_commander", json.dumps({
+        assert refused(baton_env["baton_id"], "add_commander", json.dumps({
             "principal": "aaaaa-aa",
             "capabilities": ["propose:managed_upgrade"],
-        }), identity="orch-unprivileged")
-        assert res.get("ok") is False
+        }), identity="orch-unprivileged", error="top commander only")
 
 
 class TestCommanderModel:
@@ -565,26 +566,28 @@ class TestBatonV160Hardening:
              ("list_actions", None), ("get_commander_policy", None), ("get_action", "nope")]
 
     def test_state_is_private_until_public_read(self, baton_env):
+        # The reads are queries: an outsider's agent sends them as queries, which are not inspected at ingress, so
+        # each method's own check is what answers here. Sent as updates they are turned away at ingress.
         baton_id = baton_env["baton_id"]
         ensure_identity("baton-outsider")
         try:
             for method, arg in self.READS:
-                res = call(baton_id, method, arg, identity="baton-outsider")
-                assert isinstance(res, dict) and res.get("ok") is False, (method, res)
-                assert "unauthorized" in res.get("error", ""), (method, res)
+                assert query_refused(baton_id, method, arg, identity="baton-outsider", error="unauthorized"), method
+                assert refused(baton_id, method, arg, identity="baton-outsider", error="unauthorized"), method
             assert isinstance(call(baton_id, "list_commanders"), list)
             ok(call(baton_id, "set_config", json.dumps({"public_read": True})))
-            assert call(baton_id, "get_config", identity="baton-outsider")["public_read"] is True
-            assert isinstance(call(baton_id, "list_actions", identity="baton-outsider"), list)
+            assert call(baton_id, "get_config", identity="baton-outsider", query=True)["public_read"] is True
+            assert isinstance(call(baton_id, "list_actions", identity="baton-outsider", query=True), list)
         finally:
             ok(call(baton_id, "set_config", json.dumps({"public_read": False})))
-        assert call(baton_id, "list_actions", identity="baton-outsider").get("ok") is False
+        assert query_refused(baton_id, "get_config", identity="baton-outsider", error="unauthorized")
+        assert query_refused(baton_id, "list_actions", identity="baton-outsider", error="unauthorized")
 
     def test_readers_see_a_private_baton(self, baton_env):
         baton_id = baton_env["baton_id"]
         reader = ensure_identity("baton-reader")
         try:
-            assert call(baton_id, "list_commanders", identity="baton-reader").get("ok") is False
+            assert refused(baton_id, "list_commanders", identity="baton-reader", error="unauthorized")  # not a reader yet
             ok(call(baton_id, "set_config", json.dumps({"readers": [reader]})))
             assert call(baton_id, "get_config", identity="baton-reader")["readers"] == [reader]
             for method, arg in self.READS:
@@ -594,7 +597,7 @@ class TestBatonV160Hardening:
             assert res.get("ok") is False and "top commander" in res.get("error", ""), res
         finally:
             ok(call(baton_id, "set_config", json.dumps({"readers": []})))
-        assert call(baton_id, "list_commanders", identity="baton-reader").get("ok") is False
+        assert refused(baton_id, "list_commanders", identity="baton-reader", error="unauthorized")  # no longer a reader
         res = call(baton_id, "set_config", json.dumps({"readers": "everyone"}))
         assert res.get("ok") is False and "readers must be a list" in res.get("error", ""), res
 
@@ -805,4 +808,4 @@ class TestActionIndex:
                                      "registry_namespace": env["namespace"], "registry_path": env["v1_path"]}]}}))
         assert res.get("ok") is False and "in progress" in res.get("error", ""), res
         cfg = call(baton_id, "get_config")
-        assert (json.loads(cfg) if isinstance(cfg, str) else cfg)["version"] == "2.4.0"
+        assert (json.loads(cfg) if isinstance(cfg, str) else cfg)["version"] == "2.5.0"

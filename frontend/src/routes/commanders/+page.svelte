@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { callCanister, grantRemove, grantSet, loadView, type CallGrant, type Grant, type OrchestraView } from '$lib/api';
+  import { backendCanisterId, callCanister, grantRemove, grantSet, loadView, type CallGrant, type Grant, type OrchestraView } from '$lib/api';
+  import { callRefusal, type RefusalContext } from '$lib/conductorRefusals';
   import { buildPrincipalLabels, controllerLabel } from '$lib/controllerLabels';
   import { allGrants, isUnclaimed } from '$lib/commanderAccess';
   import { codeChecksum, generateAccessCode, shortChecksum } from '$lib/accessCode';
@@ -264,6 +265,21 @@
       .map((c) => ({ ...c, canister_name: names[c.canister_id] ?? c.canister_id })) : [],
   );
 
+  // What the conductor would refuse, in its own words: the call is not offered then, and the page says why.
+  const refusalCtx = $derived<RefusalContext | null>(tree ? {
+    isController: $isController === true,
+    conductorId: tree.orchestra.canister_id || backendCanisterId(),
+    storeId: tree.orchestra.store_id,
+    frontendId: tree.orchestra.frontend_id,
+    multisigId: tree.orchestra.multisig_id,
+  } : null);
+  function refusedCall(call: RunnableCall): string | null {
+    if (!refusalCtx) return null;
+    const row = tree?.orchestra.canisters.find((c) => c.canister_id === call.canister_id)
+      ?? { name: call.canister_name, canister_id: call.canister_id, wasm: '', kind: 'backend' as const };
+    return callRefusal(call.method, row, refusalCtx);
+  }
+
   const refresh = load;
 
   function callKey(call: CallGrant) {
@@ -278,6 +294,11 @@
   }
 
   async function submitCall(call: RunnableCall) {
+    const why = refusedCall(call);
+    if (why) {
+      toasts.error(why);
+      return;
+    }
     const key = callKey(call);
     busy = true;
     runReply[key] = '';
@@ -392,13 +413,16 @@
             <span class="text-primary-400"> · </span>
             <span class="font-mono">{call.method}</span>
           </div>
+          {#if refusedCall(call)}
+            <p class="text-xs text-amber-800">{refusedCall(call)}</p>
+          {/if}
           <textarea
             class="input w-full font-mono text-xs min-h-[4.5rem]"
             placeholder={callArgPlaceholder(call.method)}
             bind:value={runArg[callKey(call)]}
           ></textarea>
           <div class="flex items-center justify-between gap-3">
-            <button class="btn-primary btn-sm" type="submit" disabled={busy}>{busy ? 'Calling…' : 'Call'}</button>
+            <button class="btn-primary btn-sm" type="submit" disabled={busy || !!refusedCall(call)} title={refusedCall(call) ?? undefined}>{busy ? 'Calling…' : 'Call'}</button>
             {#if runReply[callKey(call)]}
               <pre class="text-xs text-primary-700 whitespace-pre-wrap break-all">{runReply[callKey(call)]}</pre>
             {/if}

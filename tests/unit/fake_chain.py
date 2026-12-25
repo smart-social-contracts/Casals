@@ -1,5 +1,8 @@
 import hashlib
 import os
+import re
+
+import ids
 
 ANONYMOUS = "2vxsx-fae"
 SELF = "conductor"
@@ -48,6 +51,23 @@ def caller():
     return state["caller"]
 
 
+def canonical(text, what="principal"):
+    """Test ids are lower-case words joined by dashes, as real principals are; the real rule, from the principal's
+    bytes, is ids.canonical (test_ids.py)."""
+    if not (isinstance(text, str) and re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", text)):
+        raise ValueError(f"{what} {text!r} is not a principal in its canonical text")
+    return text
+
+
+def subnet(value):
+    return ids.subnet(value, canonical)
+
+
+def is_canister_id(text):
+    """The test world's ids are canister ids, but for a user principal (``user-…``) and the anonymous principal."""
+    return text != ANONYMOUS and not text.startswith("user-")
+
+
 def is_controller(principal):
     return principal in state["controllers"]
 
@@ -61,11 +81,17 @@ def now():
 
 
 def instructions():
-    return 0
+    """0, or what a test counts (``state["instructions"]``, a number or a function)."""
+    spent = state.get("instructions", 0)
+    return spent() if callable(spent) else spent
 
 
 def balance():
     return state["balance"]
+
+
+def log(text):
+    state.setdefault("log", []).append(text)
 
 
 def set_timer(secs, cb):
@@ -239,9 +265,21 @@ def assets(cid):
     return state["store"] if cid == "store" else canister(cid).setdefault("assets", {})
 
 
+class Changed(ValueError):
+    """store.Changed, as the fake store raises it."""
+
+    def __init__(self, key, found):
+        super().__init__(f"store file {key} is {found[:12] or 'without a sha256'}")
+        self.key, self.found = key, found
+
+
 @gen
-def read(cid, key):
-    return assets(cid)[key]
+def read(cid, key, sha256=None):
+    """As store.read: with ``sha256``, the store's own hash of the file must be it."""
+    data = assets(cid)[key]
+    if sha256 is not None and sha(data) != sha256:
+        raise Changed(key, sha(data))
+    return data
 
 
 @gen
@@ -264,6 +302,11 @@ def apply(cid, puts, deletes):
         state.setdefault("props", {})[(cid, f["key"])] = f["props"]
     for key in deletes:
         del assets(cid)[key]
+
+
+@gen
+def permitted(store_id):
+    return [p for p, allow in state.get("permits", {}).items() if allow]
 
 
 @gen

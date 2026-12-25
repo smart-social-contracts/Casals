@@ -29,6 +29,7 @@ corpus under [`tests/e2e/orchestras/`](../tests/e2e/orchestras).
 | `domains` | no | Custom domains for frontends. |
 | `cycles` | yes | Orchestra-wide cycle policy (may be `{}`). |
 | `snapshots` | no | `{"keep": N}`: snapshots each canister keeps, newest first, 1 to 9 (default 2). See [RELEASES.md](RELEASES.md#snapshots). |
+| `limits` | no | What one stand may create without a controller of the conductor; see [`limits`](#limits). |
 
 ## `environments.<env>`
 
@@ -48,7 +49,9 @@ placeholder can read (`$env.website_host`, `$env.flags.x`).
 | `dns` | `{"provider": "none" \| "manual" \| "cloudflare", "zone", "token_env", "ttl"}`. `token_env` applies to `cloudflare` only. Read by product CLIs; `casals up` reports domains as unverifiable. |
 
 On any network other than `local`, a `sha256:` slot whose checksum belongs to a
-code published in this repository is refused.
+code that has been public is refused (`PUBLISHED_ACCESS_CODE_CHECKSUMS` in
+`casals_cli/access_code.py`, the example code of this repository among them).
+Mint a new one with `casals code new`.
 
 ## `conductor`
 
@@ -109,6 +112,39 @@ Rules that span keys:
   conductor and gains the multisig.
 - A raw principal anywhere outside `environments.<env>.principals` (or
   `bindings`) is refused: name it as an alias and use `$principal:<alias>`.
+- A stand-template member's `config` calls go to the member itself or another
+  canister of its stand (`$this`, `$stand.<role>`), and its `controllers` are
+  those, `$self` or `$multisig`, unless whoever last wrote the template is a
+  controller of the conductor or holds `*` on the whole orchestra (a sheet's
+  template is the deployer's). The conductor checks it when it hands the member
+  off; a stand whose template breaks it stops with the reason in
+  `build_error`. `canister_create` and `canister_set` hold their `config` and
+  `controllers` to the same rule for any other caller, before anything is
+  created.
+- A canister counts as its stand's own only when the conductor created it or a
+  controller of the conductor adopted it (the sheet's adopted canisters, or
+  `canister_register` by a controller, which also vouches for a row registered
+  before): one another grant holder registered is no target of config calls and
+  no controller. No stand holds the management canister, the ICP or cycles
+  ledger, the cycles minting canister, the conductor, its store, its page or the
+  multisig; `canister_register` refuses them.
+- No `config` call goes to a Baton, a multisig or an adopted canister (whose
+  code the conductor does not know) unless whoever wrote it is a controller of
+  the conductor: they act on their own proposals and approvals. A template last
+  saved by a section editor who is not a controller therefore no longer
+  configures its stands' Batons; a controller saves it again (`section_set`).
+- Whether the writer of a template, or of a canister's `config`, is a controller
+  of the conductor is recorded when they write it (`template_by_controller` in
+  `orchestra_get`), and the rules above ask that, not whether they are one when
+  a stand is built. So a template the deployer wrote through `casals up` keeps
+  configuring its stands after the conductor is handed to its multisig. A
+  controller who is removed leaves their templates working: to withdraw one, a
+  controller saves it again (it becomes theirs) or a section editor changes it
+  (it is then held to the rules as theirs), or the section is deleted.
+  `casals upgrade --templates` lists the templates whose writer is no longer a
+  controller. A row from before this record is asked as before: whether its
+  writer is a controller now. Nobody sets the record: it is not an argument of
+  any call, nor read from a sheet.
 
 ## `sections[]` and `stands[]`
 
@@ -116,7 +152,7 @@ A section: `name`, `description`, `commanders`, `subnet`, `subnet_type`,
 `stands`, and optionally `arrangements.stand_template`.
 
 A stand: `name`, `description`, `commanders`, `subnet`, `subnet_type`, `baton`,
-and `canisters` (canister blocks).
+`limits` (its own, see [`limits`](#limits)) and `canisters` (canister blocks).
 
 New canisters are created on the stand's `subnet` (a principal), else the
 stand's `subnet_type` (a CMC subnet type such as `fiduciary`), else the
@@ -149,6 +185,7 @@ What `create_stand` builds for a stand minted at runtime.
 | `created_by` | Required. The principal that calls `create_stand`; Casals makes it a section commander with `stand.create`. |
 | `canisters` | Required, non-empty. Names use `{stand}` (the stand name) and `{n}` (a number, for optional repeated members). |
 | `baton`, `commanders`, `controllers`, `subnet`, `subnet_type` | As on a stand. |
+| `limits` | The limits of every stand of this section, where a stand has none of its own. |
 
 ## Commanders
 
@@ -192,7 +229,9 @@ Sources:
 A `.gz` source is inflated; downloads and inflated data are capped at 256 MiB.
 `sha256` is optional: the sha256 of the raw wasm, or the bundle hash
 ([BUNDLES.md](BUNDLES.md)). When present, a source that resolves to anything
-else is an error.
+else is an error. `casals pins` checks each `release:` row's sha256 against the
+release's signed checksum file, and for `production` refuses a row without one
+or with `@latest`.
 
 ## `domains[]`
 
@@ -220,9 +259,30 @@ frontend bundle costs it about 0.35 TC), so give the `{stand}-baton` member
 a minimum that covers a release with room to spare:
 
 ```json
-{"name": "{stand}-baton", "wasm": "orchestration-baton@2.2.0", "controllers": ["$multisig"],
+{"name": "{stand}-baton", "wasm": "orchestration-baton@2.5.0", "controllers": ["$multisig"],
  "cycles": {"min_balance_tc": 5}}
 ```
+
+## `limits`
+
+What one stand may take from the treasury when anyone but a controller of the
+conductor asks (its commanders, a stand's backend growing it, an installer, the
+monitor):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `stand_canisters` | 128 | The most canisters one stand holds. |
+| `stand_creations_per_day` | 10 | The most canisters created on one stand in a day (UTC); each takes a creation deposit. |
+| `notification_addresses` | 100 | Top-level only: the most notification addresses (`me_set`, one per person) the orchestra keeps. |
+| `canister_topups_per_day` | 8 | The most top-ups (`cycles_top_up`) each canister of the stand gets in a day (UTC). A top-up counts by its size in the canister's own top-up amount (its `top_up_tc`), rounded up: the monitor's refills count one each, a top-up of three times the amount counts three. On a canister whose policy has no top-up amount, each 1 TC counts one. |
+
+The top-level block sets them for the orchestra, a stand template's for the
+stands of its section, a stand's own for that stand; the nearest one that sets
+a key wins, then the default. Whatever the limits, a creation never takes the
+treasury under its reserve (`cycles.conductor_min_balance_tc`) unless a
+controller asks for it. A refusal names the limit and what to do. After day
+one, a controller changes them with `orchestra_set`, `section_set` or
+`stand_set` `{limits}` (the Settings page for the orchestra's).
 
 ## Placeholders
 

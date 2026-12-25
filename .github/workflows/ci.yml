@@ -54,7 +54,7 @@ jobs:
       # Every op through the dispatcher against tests/unit/fake_chain.py, the
       # auth matrix, and the coverage gate (pyproject.toml). No replica.
       - name: Run unit tests
-        run: pip install pytest-cov ic-python-db==0.12.0 && make unit PYTEST_ARGS=-v
+        run: pip install ic-python-db==0.12.0 && make unit PYTEST_ARGS=-v
 
   backend-did:
     name: casals_backend.did is what a build emits
@@ -72,13 +72,19 @@ jobs:
       - name: Basilisk venv
         run: |
           python3 -m venv .venv-basilisk
-          .venv-basilisk/bin/pip install --upgrade pip
+          .venv-basilisk/bin/pip install pip==26.1.1
           .venv-basilisk/bin/pip install \
             ic-basilisk==0.14.2 ic-basilisk-toolkit==0.5.3 \
             ic-python-db==0.12.0 ic-python-logging==0.3.4
 
+      # The template release.yml builds on (scripts/basilisk_template.py checks its sha256).
+      - name: Pinned CPython template
+        run: echo "BASILISK_TEMPLATE_WASM=$(python3 scripts/basilisk_template.py)" >> "$GITHUB_ENV"
+
       - name: Build the conductor
         run: |
+          [ -f "$BASILISK_TEMPLATE_WASM" ] || { echo "::error::no pinned template: basilisk would fetch its own"; exit 1; }
+          export PYTHONHASHSEED=0  # basilisk orders the method metadata it embeds by Python's hash seed
           export PATH="$PWD/.venv-basilisk/bin:$PATH"
           export CANISTER_CANDID_PATH="$(pwd)/casals_backend.did"
           rm casals_backend.did  # a Basilisk that wrote it elsewhere then shows as a deletion, not a clean diff

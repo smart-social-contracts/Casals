@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 
-from casals_cli import __version__, commands, init, release, up, upgrade
+from casals_cli import __version__, commands, init, pins, release, up, upgrade
 from casals_cli.catalog import resolve_sheet
 from casals_cli.ic import IcClient
 from casals_cli.util import emit_error, emit_json
@@ -61,6 +61,10 @@ def _build_parser() -> argparse.ArgumentParser:
     _common_flags(common, suppress=True)
     sub = ap.add_subparsers(dest="command", required=True, parser_class=_subparser_class(common))
 
+    pins_p = sub.add_parser("pins", help="check every release pin of a sheet against the release's signed checksums "
+                                         "(reads public files only; no identity)")
+    pins_p.add_argument("sheet", help="path to casals.json")
+
     init_p = sub.add_parser("init", help="write an example sheet to start from (installs from a Casals release)")
     init_p.add_argument("example", nargs="?", default="minimal", choices=init.EXAMPLES,
                         help="hello-world adds that orchestra to casals.json; minimal writes one sheet")
@@ -93,6 +97,14 @@ def _build_parser() -> argparse.ArgumentParser:
     upg_p.add_argument("--stand", action="append", default=[], metavar="NAME", help="only canisters on this stand (repeatable)")
     upg_p.add_argument("--section", action="append", default=[], metavar="NAME", help="only canisters in this section (repeatable)")
     upg_p.add_argument("--yes", "-y", action="store_true", help="reserved; upgrades never ask")
+    upg_p.add_argument("--templates", action="store_true",
+                       help="as a controller of the conductor, once after upgrading a conductor that did not keep who "
+                            "wrote a template: show each template written before that (its commanders, controllers "
+                            "and config calls) and save it again as yours when you confirm it; templates written by "
+                            "someone else are listed, never saved; --section limits it")
+    upg_p.add_argument("--save-template", action="append", default=[], metavar="SECTION",
+                       help="with --templates and no terminal to ask: save SECTION's template as yours, once you have "
+                            "read it (repeatable)")
     upg_p.add_argument("--release", metavar="MANIFEST",
                        help="move whole stands (--stand/--section) to this casals-release.json, every member in "
                             "lockstep through the stand's baton: a path, https:// URL or release:owner/repo@tag")
@@ -232,6 +244,12 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
     if args.command == "init":
         init.cmd_init(args)
+        return
+    if args.command == "pins":
+        try:
+            pins.cmd_pins(args)
+        except Exception as exc:
+            emit_error(str(exc))
         return
     args.sheet_name = _sheet_name_from_args(args) if getattr(args, "sheet", None) else ""
     root = project_root()

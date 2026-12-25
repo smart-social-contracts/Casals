@@ -5,10 +5,8 @@ import {
   contentByCanister,
   defaultNamespaceFor,
   deployBundleArgJson,
-  describeDeployBundle,
   knownContentNamespaces,
   namespaceOk,
-  parseDeployBundleCall,
 } from './contentDeploy.ts';
 const canisters = [
   { name: 'website', content: 'frontend/website/main' },
@@ -49,20 +47,3 @@ test('deployBundleArgJson is the exact content_deploy payload; the hash is optio
   assert.equal(deployBundleArgJson({ canister: 'web', namespace: 'ns' }), JSON.stringify({ canister: 'web', namespace: 'ns' }));
 });
 
-test('parseDeployBundleCall recognises only a content_deploy CallCanister and round-trips', () => {
-  const args = { canister: 'casals-frontend', namespace: 'frontend/casals-ui/main', bundle_sha256: 'ab'.repeat(32) };
-  const payload = { method: DEPLOY_CONTENT_METHOD, arg_json: deployBundleArgJson(args) };
-  assert.deepEqual(parseDeployBundleCall(payload), args);
-  assert.equal(parseDeployBundleCall({ method: 'destroy_stand', arg_json: '{"stand":"x"}' }), null);
-  assert.equal(parseDeployBundleCall({ method: DEPLOY_CONTENT_METHOD, arg_json: 'not json' }), null);
-  assert.equal(parseDeployBundleCall({ method: DEPLOY_CONTENT_METHOD, arg_json: '{"namespace":"x"}' }), null, 'no canister → not ours');
-  assert.equal(parseDeployBundleCall(null), null);
-});
-
-test('describeDeployBundle is the proposal summary', () => {
-  assert.equal(
-    describeDeployBundle({ canister: 'casals-frontend', namespace: 'frontend/casals-ui/main', bundle_sha256: '0123456789abcdef' + 'ff'.repeat(24) }),
-    'Deploy frontend bundle → casals-frontend from frontend/casals-ui/main (bundle 0123456789ab…)',
-  );
-  assert.equal(describeDeployBundle({ canister: 'web', namespace: '' }), 'Deploy frontend bundle → web');
-});

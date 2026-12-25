@@ -24,7 +24,7 @@ export {
   uploadEpochMs,
   wasmStorePath,
 } from './wasmStorePath';
-import { hexToBytes, packPieces, storeKey } from './wasmStorePath';
+import { hexToBytes, keysToDelete, packPieces, storeKey } from './wasmStorePath';
 
 // Mirrors certified-assets assets.did (a variant with fewer tags than the
 // canister's is a valid Candid subtype, so only the operations we use are listed).
@@ -331,8 +331,8 @@ export async function uploadBundleToStore(opts: BundleUploadOptions): Promise<vo
         },
       });
     });
-    for (const path of opts.deletePaths ?? []) {
-      operations.push({ DeleteAsset: { key: storeKey(opts.namespace, path) } });
+    for (const key of keysToDelete(opts.namespace, opts.deletePaths ?? [], opts.files.map((f) => f.path))) {
+      operations.push({ DeleteAsset: { key } });
     }
     progress.phase = 'commit';
     opts.onProgress?.({ ...progress });

@@ -1,6 +1,8 @@
 from basilisk import Duration, Principal, ic
 from basilisk.canisters.management import management_canister as mgmt
 
+import ids
+
 ANONYMOUS = "2vxsx-fae"
 MGMT = "aaaaa-aa"
 CMC = "rkp4c-7iaaa-aaaaa-aaaca-cai"
@@ -29,6 +31,11 @@ def now():
 
 def balance():
     return int(ic.canister_balance128())
+
+
+def log(text):
+    """A line in the conductor's canister log, which its controllers and log viewer read."""
+    ic.print(text)
 
 
 def instructions():
@@ -90,8 +97,22 @@ def ok(res):
     return getattr(res, "Ok", res)
 
 
+canonical, subnet = ids.canonical, ids.subnet  # the checks every op makes on the ids a caller gives
+is_canister_id = ids.is_canister_id
+
+
+def pid(text):
+    """A principal for a call; only its canonical text gets this far (ids.py)."""
+    return Principal.from_str(canonical(text))
+
+
+def lit(text):
+    """A principal as Candid text."""
+    return f'principal "{canonical(text)}"'
+
+
 def target(cid):
-    return {"canister_id": Principal.from_str(cid)}
+    return {"canister_id": pid(cid)}
 
 
 def blob(data):
@@ -99,7 +120,7 @@ def blob(data):
 
 
 def principals(items):
-    return "vec { " + "; ".join(f'principal "{p}"' for p in items) + " }"
+    return "vec { " + "; ".join(lit(p) for p in items) + " }"
 
 
 def encode(candid):
@@ -107,7 +128,7 @@ def encode(candid):
 
 
 def call(cid, method, candid="()", cycles=0):
-    res = yield ic.call_raw(Principal.from_str(cid), method, ic.candid_encode(candid), cycles)
+    res = yield ic.call_raw(pid(cid), method, ic.candid_encode(candid), cycles)
     return ic.candid_decode(ok(res))
 
 
@@ -144,16 +165,15 @@ def first_principal(text):
     return text[start:text.index('"', start)]
 
 
-def create(controllers, cycles, subnet=""):
-    if not subnet:
-        settings = {"controllers": [Principal.from_str(c) for c in controllers]}
+def create(controllers, cycles, placement=""):
+    placement = subnet(placement)
+    if not placement:
+        settings = {"controllers": [pid(c) for c in controllers]}
         return ok((yield mgmt.create_canister({"settings": settings}).with_cycles(cycles)))["canister_id"].to_str()
-    kind = subnet[5:] if subnet.startswith("type:") else ""
-    if subnet.startswith("type:") and not kind.isalnum():
-        raise ValueError(f"bad subnet type '{kind}'")
-    # Candid text: the subnet comes from callers, so only a parsed principal or an alphanumeric type goes in.
+    kind = placement[5:] if placement.startswith("type:") else ""
+    # Candid text: the subnet comes from callers, so only a canonical principal or an ASCII alphanumeric type goes in.
     selection = (f'Filter = record {{ subnet_type = opt "{kind}" }}' if kind
-                 else f'Subnet = record {{ subnet = principal "{Principal.from_str(subnet).to_str()}" }}')
+                 else f"Subnet = record {{ subnet = {lit(placement)} }}")
     reply = yield from call(CMC, "create_canister", f"(record {{ subnet_selection = opt variant {{ {selection} }}; "
                             f"settings = opt record {{ controllers = opt {principals(controllers)} }} }})", cycles)
     return first_principal(reply)
@@ -177,31 +197,30 @@ def update_settings(cid, controllers=None, freezing=None, viewers=None, log_view
              f"status_visibility = opt variant {{ allowed_viewers = {principals(viewers)} }}" if viewers else "",
              f"log_visibility = opt {log_visibility(log_viewers)}" if log_viewers is not None else ""]
     settings = "; ".join(p for p in parts if p)
-    yield from call(MGMT, "update_settings",
-                    f'(record {{ canister_id = principal "{cid}"; settings = record {{ {settings} }} }})')
+    yield from call(MGMT, "update_settings", f"(record {{ canister_id = {lit(cid)}; settings = record {{ {settings} }} }})")
 
 
 def lifecycle(cid, method):
-    yield from call(MGMT, method, f'(record {{ canister_id = principal "{cid}" }})')
+    yield from call(MGMT, method, f"(record {{ canister_id = {lit(cid)} }})")
 
 
 def install(cid, wasm, wasm_hash, arg, mode):
     yield from lifecycle(cid, "clear_chunk_store")
     hashes = []
     for i in range(0, len(wasm), 1 << 20):
-        up = ok((yield mgmt.upload_chunk({"canister_id": Principal.from_str(cid), "chunk": wasm[i:i + (1 << 20)]})))
+        up = ok((yield mgmt.upload_chunk({"canister_id": pid(cid), "chunk": wasm[i:i + (1 << 20)]})))
         hashes.append(f"record {{ hash = blob {blob(bytes(up['hash']))} }}")
     mode = ("variant { upgrade = opt record { wasm_memory_persistence = opt variant { keep } } }"
             if mode == "keep" else f"variant {{ {mode} }}")
-    yield from call(MGMT, "install_chunked_code", f'(record {{ mode = {mode}; target_canister = principal "{cid}"; '
-                    f'store_canister = opt principal "{cid}"; chunk_hashes_list = vec {{ {"; ".join(hashes)} }}; '
+    yield from call(MGMT, "install_chunked_code", f"(record {{ mode = {mode}; target_canister = {lit(cid)}; "
+                    f'store_canister = opt {lit(cid)}; chunk_hashes_list = vec {{ {"; ".join(hashes)} }}; '
                     f"wasm_module_hash = blob {blob(bytes.fromhex(wasm_hash))}; "
                     f"arg = blob {blob(ic.candid_encode(arg))} }})")
     yield from lifecycle(cid, "clear_chunk_store")
 
 
 def install_code(cid, wasm):
-    ok((yield mgmt.install_code({"mode": {"reinstall": None}, "canister_id": Principal.from_str(cid),
+    ok((yield mgmt.install_code({"mode": {"reinstall": None}, "canister_id": pid(cid),
                                  "wasm_module": wasm, "arg": b""})))
 
 
@@ -221,12 +240,12 @@ def snapshot(cid, action, snap=""):
 
 
 def deposit(cid, cycles):
-    yield from call(MGMT, "deposit_cycles", f'(record {{ canister_id = principal "{cid}" }})', cycles)
+    yield from call(MGMT, "deposit_cycles", f"(record {{ canister_id = {lit(cid)} }})", cycles)
 
 
 def deposit_account(owner, cycles):
     yield from call(CYCLES_LEDGER, "deposit",
-                    f'(record {{ to = record {{ owner = principal "{owner}"; subaccount = null }}; memo = null }})', cycles)
+                    f"(record {{ to = record {{ owner = {lit(owner)}; subaccount = null }}; memo = null }})", cycles)
 
 
 def label(name):

@@ -3,7 +3,7 @@ import json
 
 from fake_chain import run_timers, state
 from kit import call, grant
-from model import Canister, Event, Stand, Wasm, each
+from model import Canister, Event, Stand, Wasm, each, orchestra
 from test_canisters import catalog
 
 
@@ -217,3 +217,75 @@ def test_wasm_upload_end_reads_one_key():
     assert state["permits"]["dev"] is False
     call("wasm_upload_begin", "dev")
     assert call("wasm_upload_end", "dev", key="/wasm/missing@9")["files"] == {}
+
+
+def test_asset_properties_go_into_no_call_unless_they_have_their_types():
+    cid = frontend(2)
+    policy = "/web/v1/.casals-assets.json"
+    for bad in ({"max_age": "60 : nat64); headers = null"}, {"max_age": True}, {"max_age": -1},
+                {"headers": {"x": 1}}, {"headers": ["x"]}, {"enable_aliasing": "yes"}):
+        state["store"][policy] = json.dumps({"/f00.js": bad}).encode()
+        out = call("content_deploy", canister="web", namespace="web/v1")
+        assert "the asset properties of /f00.js are not max_age" in json.dumps(out), bad
+    assert (cid, "/f00.js") not in state.get("props", {})
+
+
+def test_content_goes_onto_a_stands_own_frontend_and_the_page_for_the_whole_orchestra():
+    frontend(2)
+    grant("ann", "stand:d1", "canister.create", "canister.deploy")
+    assert call("canister_register", "ann", stand="d1", name="theirs", canister_id="t-id", kind="frontend")["ok"]
+    out = call("content_deploy", "ann", canister="theirs", namespace="web/v1")
+    assert "'theirs' is not its stand's own" in out["error"]
+    orchestra().frontend_id = Canister["web"].canister_id  # the conductor's page, say
+    assert "is not its stand's own" in call("content_deploy", "ann", canister="web", namespace="web/v1")["error"]
+    grant("ops", "orchestra", "canister.deploy")
+    assert call("content_deploy", "ops", canister="web", namespace="web/v1")["ok"]
+
+
+def test_content_goes_onto_a_frontend_and_odd_arguments_leave_no_lock():
+    import locks
+
+    frontend(2)
+    created_backend = call("canister_create", stand="d1", name="be", wasm="app@1", controllers=["conductor"])
+    assert created_backend["ok"]
+    Canister["be"].kind = "backend"
+    assert "'be' is a backend: content goes onto a frontend" in call("content_deploy", canister="be",
+                                                                     namespace="web/v1")["error"]
+    for bad in (["web/v1"], {"a": 1}):
+        assert "namespace and bundle_sha256 are text" in call("content_deploy", canister="web", namespace=bad)["error"]
+    assert locks.upgrading == {}
+    assert call("content_deploy", canister="web", namespace="web/v1")["ok"]
+
+
+def test_a_round_hashes_no_files_bytes(monkeypatch):
+    """hashlib costs some 85,000 instructions a byte on the canister: a round that hashed 1.7 MB of files would trap.
+    The store's own sha256 of each file, and the target's check of what it is sent, stand in for it."""
+    import content
+
+    hashed = []
+    real = content.sha
+    monkeypatch.setattr(content, "sha", lambda data: hashed.append(len(data)) or real(data))
+    cid = frontend(3)
+    big = bytes(range(256)) * 8192  # 2 MiB
+    state["store"]["/web/v1/big.bin"] = big
+    out = call("content_deploy", canister="web", namespace="web/v1")
+    assert out["status"] == "done", out
+    assert state["canisters"][cid]["assets"]["/big.bin"] == big
+    assert hashed and max(hashed) < 1000, hashed  # the bundle's list of hashes and the per-deployment text, no file
+
+
+def test_a_file_changed_in_the_store_between_two_rounds_is_refused(monkeypatch):
+    import content
+
+    monkeypatch.setattr(content, "MAX_FILES", 1)
+    cid = frontend(3)
+    out = call("content_deploy", canister="web", namespace="web/v1")
+    assert (out["status"], out["remaining"]) == ("running", 3), out
+    assert set(state["canisters"][cid]["assets"]) == {"/f00.js"}
+    state["store"]["/web/v1/f01.js"] = b"other bytes"  # under the same key, after the bundle was listed
+    run_timers()
+    done = call("content_status")["deploys"][0]
+    changed = hashlib.sha256(b"other bytes").hexdigest()
+    assert done["status"] == "failed" and f"store file /web/v1/f01.js is {changed[:12]}, not the " in done["error"]
+    assert "it changed in the store since; deploy the bundle again" in done["error"]
+    assert "/f01.js" not in state["canisters"][cid]["assets"]

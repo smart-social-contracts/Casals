@@ -10,7 +10,8 @@ export function buildPrincipalLabels(view: OrchestraView | null | undefined): Ma
   const o = view.orchestra;
   if (o.canister_id) map.set(o.canister_id, CASALS_BACKEND_LABEL);
   for (const c of o.canisters) if (c.canister_id) map.set(c.canister_id, c.name);
-  for (const [principal, name] of Object.entries(o.aliases ?? {})) if (name) map.set(principal, name);
+  // Only a text name labels a principal: aliases written before names were checked may hold other values.
+  for (const [principal, name] of Object.entries(o.aliases ?? {})) if (typeof name === 'string' && name) map.set(principal, name);
   return map;
 }
 

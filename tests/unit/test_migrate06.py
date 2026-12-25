@@ -126,9 +126,9 @@ def test_a_06_conductor_is_carried_over():
         ("hello@1", "/wasm/hello@1.wasm.gz", "h2", "backend", "", "true")]
     assert {g.key: (g.permissions, g.calls) for g in each(Grant)} == {
         "orchestra|boss": (["*"], []),
-        "section:Demo|lead": (["canister.config", "canister.deploy"], []),
+        "section:Demo|lead": (["canister.deploy"], []),  # canister.tag would be all of canister.config
         "stand:Motoko|op": ([], []),
-        "stand:Motoko|sha256:abc": (["canister.lifecycle"], []),
+        "stand:Motoko|sha256:abc": ([], []),  # snapshot and revert would be all of canister.lifecycle
         "stand:Motoko|caller": (["canister.call"], [{"canister_id": "motoko-backend-id", "method": "greet"},
                                                     {"canister_id": "$canister:gone", "method": "x"},
                                                     {"canister_id": "raw-id", "method": "y"}]),
@@ -151,7 +151,10 @@ def test_a_06_conductor_is_carried_over():
     done = [e for e in each(Event) if e.type == "migrated"]
     assert len(done) == 1 and {k: v for k, v in done[0].payload.items() if k != "instructions"} == {
         "from": "0.6", "events": 3, "wasms": 2, "grants": 5, "templates_not_carried": ["Demo"],
-        "pool_not_carried": ["idle"]}
+        "pool_not_carried": ["idle"], "permissions_not_carried": [
+            {"scope": "section:Demo", "principal": "lead", "keys": ["canister.tag"]},
+            {"scope": "stand:Motoko", "principal": "sha256:hidden", "keys": ["canister.revert", "canister.snapshot"]}]}
+    assert Grant["stand:Motoko|sha256:abc"] is not None  # the slot keeps its checksum; the event names none
     assert call("migration_get") == {"ok": True, "from": "0.6", "pending": False, "table": None, "next_id": None,
                                      "instructions": []}
 
@@ -238,7 +241,36 @@ def test_a_failed_step_leaves_an_event_and_stays_pending():
 def test_permissions():
     assert migrate06.permissions("") == migrate06.permissions(None) == migrate06.permissions("a,*") == ["*"]
     assert migrate06.permissions("-") == []
-    assert migrate06.permissions(["settings.cycles", "subnet.whitelist", "commander.assign"]) == [
-        "grant.assign", "orchestra.settings"]
+    assert migrate06.permissions(["settings.cycles", "subnet.whitelist", "commander.assign"]) == ["grant.assign"]
+    assert migrate06.permissions("canister.topup,arrangement.edit,canister.rename") == ["cycles.top_up", "section.edit"]
     assert migrate06.install_arg({}) is None and migrate06.install_arg("()") == "()"
     assert migrate06.loads("[1]", {}) == {} and migrate06.member({}, "backend") == ""
+
+
+def test_the_multisig_is_the_one_0_6_recorded_not_a_name_taken_during_the_migration():
+    rows = conductor06()
+    rows["multisig"].delete()  # a 0.6 orchestra without a multisig
+    claimed = Canister(name="multisig", canister_id="mallory-id", adopted=True, status="ready")  # registered since
+    claimed.stand = Stand["Motoko"]
+    migrate()
+    assert orchestra().multisig_id == ""
+
+
+def test_a_0_6_stands_role_stays_a_token_of_that_stand_where_its_member_has_the_stands_name():
+    sheet = {"sections": [{"name": "Demo", "stands": [{"name": "t1", "canisters": [
+        {"name": "t1-backend", "kind": "backend"},
+        {"name": "t1-frontend", "kind": "frontend", "files": {"/ids.js": "b='$stand.backend'"}}]}]}]}
+    raw("SheetDocument", {"key": "singleton", "sheet_json": json.dumps(sheet), "env": "staging", "deployer": "dep"})
+    specs = migrate06.sheet_specs()[3]
+    assert specs["t1-frontend"][1]["files"] == {"/ids.js": "b='$stand.backend'"}  # never another stand's canister
+
+
+def test_0_6_calls_are_carried_only_for_an_entry_that_held_canister_call():
+    migrate06.progress.clear()
+    migrate06.grant("stand:d1", {"principal": "p1", "permissions": "canister.deploy",
+                                 "calls": [{"canister": "raw-id", "method": "y"}]})
+    migrate06.grant("stand:d1", {"principal": "p2", "permissions": "canister.call",
+                                 "calls": [{"canister": "raw-id", "method": "y"}]})
+    assert Grant["stand:d1|p1"].calls == [] and Grant["stand:d1|p2"].calls == [{"canister_id": "raw-id", "method": "y"}]
+    assert migrate06.progress["narrow"] == [{"scope": "stand:d1", "principal": "p1",
+                                             "calls": [{"canister_id": "raw-id", "method": "y"}]}]

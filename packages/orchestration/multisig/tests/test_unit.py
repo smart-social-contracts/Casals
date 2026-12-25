@@ -524,14 +524,14 @@ class TestMultisigV150Source:
         types = (root / "src" / "types.mo").read_text()
         main = (root / "src" / "main.mo").read_text()
         did = (root / "multisig.did").read_text()
-        assert "#ApplySheet" in types
+        assert "#ApplySheet" in types  # kept so that stored proposals load; it no longer runs
         assert "#CallCanister" in types
-        assert "executeApplySheet" in main
+        assert "executeApplySheet" not in main and "apply : shared Text -> async Text" not in main
+        assert "ApplySheet is no longer supported" in main
         assert "executeCallCanister" in main
         assert "IC.call" in main
-        assert 'apply : shared Text -> async Text' in main
         assert "result : ?Text" in types
-        assert 'transient let CODE_VERSION : Text = "1.8.0"' in main  # persistent actor: a plain let is stable (frozen)
+        assert 'transient let CODE_VERSION : Text = "1.9.0"' in main  # persistent actor: a plain let is stable (frozen)
         assert "ApplySheet" in did
         assert "CallCanister" in did
         assert "result : opt text" in did
@@ -585,6 +585,52 @@ class TestMultisigV170Hardening:
     def test_sweep_is_controller_only(self):
         _, _, _, sweeper = self._src()
         assert "Principal.isController(caller)" in sweeper.split("func sweep(", 1)[1]
+
+
+class TestCommitteeTakesOnlyWhatItCanCarryOut:
+    """Checked on the source; tests/test_pocketic.py runs each on a local PocketIC."""
+
+    def _main(self):
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "src" / "main.mo").read_text()
+
+    def _body(self, main, head):
+        return main.split(head, 1)[1].split("\n  };\n", 1)[0]
+
+    def test_ingress_is_inspected_and_each_method_keeps_its_own_check(self):
+        main = self._main()
+        inspect = self._body(main, "system func inspect(")
+        assert "case (#propose _) { isSigner(caller) }" in inspect
+        assert "small and isSigner(caller)" in inspect and "small and Principal.isController(caller)" in inspect
+        assert "assert (isSigner(caller))" in self._body(main, "func propose(")
+
+    def test_actions_are_checked_when_proposed_and_again_when_they_run(self):
+        main = self._main()
+        assert "actionRefusal(action)" in self._body(main, "func propose(")
+        assert "actionRefusal(action)" in self._body(main, "private func executeAction(")
+        refusal = self._body(main, "private func actionRefusal(")
+        for text in ("a.controllers.size() == 0", "Principal.isAnonymous(c)", "validCapability(c)", "#ApplySheet"):
+            assert text in refusal, text
+        assert "openProposalsOf(caller) >= OPEN_PROPOSALS_PER_SIGNER" in self._body(main, "func propose(")
+
+    def test_json_the_committee_sends_is_escaped(self):
+        main = self._main()
+        assert "jsonText(c)" in self._body(main, "private func encodeCaps(")
+        assert '"{\\"stand\\":" # jsonText(a.stand) # "}"' in main
+        assert "stand_destroy : shared Text -> async Text" in main and "destroy_stand :" not in main
+
+    def test_a_trap_or_an_upgrade_ends_a_running_proposal_failed(self):
+        main = self._main()
+        assert "try { await executeAction(p.action) } catch (e)" in self._body(main, "private func runIfApproved(")
+        assert "p.status == #executing" in self._body(main, "system func postupgrade()")
+
+    def test_former_signers_approvals_are_dropped_and_listings_stay_within_a_reply(self):
+        main = self._main()
+        assert "dropApprovalsOfFormerSigners();" in main.split("case (#ManageSigners(a))", 1)[1]
+        assert "LIST_REPLY_BYTES" in self._body(main, "private func proposalsPage(")
+        assert "listable(stored)" in self._body(main, "private func proposalsPage(")
+        assert "proposalBytes(p) > PROPOSAL_MAX_BYTES" in self._body(main, "func propose(")
 
 
 class TestMultisigV160UpgradeCanister:

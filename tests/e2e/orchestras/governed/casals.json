@@ -73,7 +73,7 @@
   },
   "governance": {
     "multisig": {
-      "wasm": "orchestration-multisig@1.8.0",
+      "wasm": "orchestration-multisig@1.9.0",
       "kind": "backend",
       "mode": "managed",
       "signers": [
@@ -102,13 +102,13 @@
       },
       {
         "family": "orchestration-multisig",
-        "version": "1.8.0",
-        "source": "local:seed/templates/orchestration-multisig@1.8.0.wasm.gz"
+        "version": "1.9.0",
+        "source": "local:seed/templates/orchestration-multisig@1.9.0.wasm.gz"
       },
       {
         "family": "hello-world-motoko",
-        "version": "1.0.0",
-        "source": "local:seed/templates/hello-world-motoko.wasm.gz"
+        "version": "1.2.0",
+        "source": "local:seed/templates/hello-world-motoko@1.2.0.wasm.gz"
       }
     ]
   },
@@ -144,7 +144,7 @@
               "name": "motoko-backend",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "hello-world-motoko@1.0.0",
+              "wasm": "hello-world-motoko@1.2.0",
               "controllers": [
                 "$self",
                 "$multisig"

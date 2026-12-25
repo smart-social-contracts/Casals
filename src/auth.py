@@ -60,6 +60,11 @@ def holds(principal, key, scope):
     return chain.is_controller(principal) or bool({key, "*"} & keys(principal, scope))
 
 
+def orchestra_wide(principal):
+    """A controller of the conductor or a holder of `*` on the whole orchestra: who may reach any canister."""
+    return bool(principal) and (chain.is_controller(principal) or "*" in keys(principal, "orchestra"))
+
+
 def covers(have, perms):
     return "*" in have or ("*" not in perms and set(perms) <= have)
 
@@ -98,7 +103,14 @@ def authorize(principal, spec, args):
         if reader_scopes(principal) is not None:
             raise Unauthorized("needs read access to the whole orchestra")
         return
-    if perm == "controller" or not grants(principal) or not holds(principal, perm, scope_of(spec["at"], args)):
+    if perm == "controller" or not grants(principal):
+        raise Unauthorized(f"needs {perm}")
+    scope = scope_of(spec["at"], args)
+    if not holds(principal, perm, scope):
+        at = spec["at"]
+        at = next((a for a in at if a in args), at[0]) if isinstance(at, tuple) else at
+        if at in ("canister", "stand") and not readable(reader_scopes(principal), scope):
+            raise ValueError(f"unknown {at} '{args[at]}'")  # what the caller reads nothing of is not named to it
         raise Unauthorized(f"needs {perm}")
 
 
@@ -111,3 +123,8 @@ def check_delegation(principal, scope, target, perms):
     current = Grant[f"{scope}|{target}"]
     if not covers(have, perms) or (current and not covers(have, current.permissions)):
         raise Unauthorized("a grant cannot exceed your own")
+    if current and current.calls and "*" not in have:  # nor change or remove calls the delegate could not give
+        above = chain_of(scope)
+        mine = [c for g in grants(principal) if g.scope in above for c in g.calls]
+        if any(c not in mine for c in current.calls):
+            raise Unauthorized("a grant cannot exceed your own: it holds calls you do not")

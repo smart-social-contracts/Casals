@@ -182,8 +182,9 @@ it); with a session identity those lines no longer mean a touch.
 | the control graph | `casals -e local graph sheet.json` (Mermaid; `--ascii` for text) |
 | the sheet the conductor runs, with bindings | `casals -e local export sheet.json` |
 | the audit log / cycles / wasm catalog | `casals -e local events\|cycles\|wasms sheet.json` |
+| check every release pin of a sheet against the signed release, before a production proposal is signed | `casals -e production pins sheet.json`: for each `release:` row it downloads the release's checksum file and its `.asc`, checks the signature against the release key that ships with the CLI (`casals_cli/release-key.asc`, fingerprint `6B7B038D…AA09`), and compares the row's sha256 with the release's `(module)` or `(bundle)` line. In `production` a row without sha256 or with `@latest` is refused. Reads public files only (needs `gpg`), no identity, changes nothing; exit 1 on any failure |
 | invite an operator whose principal you don't know yet | `casals code new` → put the `sha256:` checksum in `environments.<env>.principals`, reference it from a `commanders` block, `up`; hand them the code |
-| build the conductor's own release files (no network) | `scripts/release.sh [--version V]` → `release/casals-backend@V.wasm.gz` (module hash in `RELEASE.txt`; upload on *Artifacts*, then *Platform committee → Upgrade canister*) and `release/casals-frontend@V.tgz` (the UI bundle, `casals bundle` format). `V` defaults to the git short sha |
+| build the conductor's own release files (on the pinned CPython template, `scripts/basilisk_template.py`; the release workflow and CI's build use it too) | `scripts/release.sh [--version V]` → `release/casals-backend@V.wasm.gz` (module hash in `RELEASE.txt`; upload on *Artifacts*, then *Platform committee → Upgrade canister*) and `release/casals-frontend@V.tgz` (the UI bundle, `casals bundle` format). `V` defaults to the git short sha |
 | ship a new wasm | build (or bump the `wasm` version in the sheet), then `casals -e <env> upgrade sheet.json --wasm <family>[@<version>]`: uploads the build to the store when missing, authorizes it, and runs `upgrade_to` on every canister that runs the family (`--stand`/`--section` to narrow). Rows print `upgraded` / `skipped` (already at that hash) / `failed`. The Orchestra page's per-canister *Upgrade* does the same for one canister |
 | upgrade a member its baton controls (`hand_off: "sole"`) | same `casals upgrade --wasm`: Casals files the proposal on the baton and votes; the row is `pending` with the `action_id` (`deferred` while the baton is running another action — a baton takes one at a time; run again once it finishes). The other baton commanders (the orchestra multisig alone, or the stand's backend with Casals) call `submit_approval` on the baton; it runs the pipeline on its own timers |
 | checksum an artifact a sheet installs | put its sha256 on the `registry.wasms` / `registry.bundles` row (`sha256sum` for a wasm, `casals bundle --verify <dist\|tgz>` for a bundle). Optional; when present, `up` / `upgrade` refuse a source that resolves to anything else, in every environment. Leave it off a `build:` target or a bundle that changes with every deploy |
@@ -245,6 +246,15 @@ done without touching the sheet from the Operator access page (*Assign* →
 to the conductor. To revoke, remove the alias (or the claimed commander) and
 `up` — the usual path.
 
+A code that has been public (the example code of this repository among them,
+`PUBLISHED_ACCESS_CODE_CHECKSUMS`) opens nothing off a local network: the
+sheet does not validate with it, and the conductor refuses it in `grant_set`
+and `grant_claim`, so an open slot that carries one is worth nothing. The
+conductor counts as local only when its sheet's network is `local`; one that
+cannot tell (carried over from an earlier release) is not. A slot somebody
+claimed before is that principal's own grant and stays: look at who holds it
+on the Operator access page and remove it if it is not who you meant.
+
 ### Moving a pre-store environment onto casals-store
 
 An environment deployed before the wasm store (its conductor block still had
@@ -282,6 +292,60 @@ Only drain fees plus a few billion cycles of dust are lost. To move a
 treasury without deleting the old conductor: `casals treasury-send --to
 <id> --all`.
 
+### Who writes to the store
+
+The store's `Commit` permission belongs to its controllers (the deployer that
+`casals up` makes one) and, for an hour after their last word, to an upload
+page or a `wasm_upload_begin` caller. The conductor keeps those grants in
+stable memory and sweeps them on a timer and when it starts, upgrades
+included: a grant that ran out is revoked, and so is Commit held by anyone
+else who is neither a controller of the store nor uploading. An account that
+was given Commit on the store by hand (a build account, say) loses it at the
+first sweep: make it a controller of the store or let it use the upload
+grant. A revoke the store refuses (stopped, out of cycles) is tried again an
+hour later, with one line in the conductor's log. When a grant is removed or
+changed so that its principal no longer holds `wasm.upload` on the orchestra,
+the store takes its Commit back at once, not when the hour runs out. One
+principal keeps at most 20 uploads open at once.
+
+### Notification addresses
+
+Anyone with a grant saves their own notification address on the Settings page
+(`me_set`): one address of at most 254 bytes (UTF-8), in the form
+`name@domain.tld`. The orchestra keeps at most `notification_addresses` of them
+(default 100, [SHEET.md](SHEET.md#limits)); past that, a new address is refused
+with the limit named. Principals whose grants are on stands or sections only,
+not on the whole orchestra, keep at most 10 addresses per stand or section
+(a new one needs room on one of the stands or sections its grants are on), so
+whoever gives grants on one stand cannot use up everybody's addresses. A controller of the conductor removes anyone's address
+with **Settings → Notification recipients → Remove** (`contact_remove
+{principal}`, recorded in the events), for example one stored before addresses
+were checked.
+
+### Aliases
+
+A holder of `alias.manage` on the orchestra names a principal for the pages
+(`alias_set {principal, name}`; `name` null removes it): the principal in its
+canonical text, the name printable text of at most 64 bytes. The orchestra
+keeps at most 200 aliases; an alias kept from before these checks can still be
+removed.
+
+### Canister ids and principals
+
+The conductor takes a canister id, a principal or a subnet from a caller only in
+its canonical text: the one computed from the principal's bytes (lower case, in
+groups of five), as `icp` and the IC print it. Anything else, the same id in
+upper case or without its dashes included, is refused with the text it should
+be (`src/ids.py`). That holds for `canister_register`, grants and their `calls`,
+`config` and `controllers`, subnets, the monitor and the log viewer, the sheet's
+adopted canisters, and everything the conductor writes into a call.
+
+A canister registered with `canister_register` is its stand's own (a target of config calls, a controller of new
+canisters) only when a controller of the conductor registered it; a controller registering a row again vouches for it.
+No stand holds the management canister, the ledgers, the cycles minting canister or the conductor's own canisters, and
+an adopted canister, like a Baton or a multisig, takes config calls from a controller of the conductor only
+(docs/SHEET.md, stand templates).
+
 ### Stands created at runtime
 
 Products mint stands from a section's `stand_template` with `create_stand`
@@ -301,6 +365,25 @@ A stand grows by its template's optional rows (a name with `{n}`, such as
 is missing. It needs `stand.create` on the stand, which a template's
 `commanders` block can give the stand's own canister (`$stand.backend`), so a
 realm asks for its next quarter itself.
+
+A member's `config` calls run as the conductor, so they reach only the
+member and the canisters of its own stand, and its controllers are those, the
+conductor or the multisig, unless whoever wrote them is a controller or holds
+`*` on the orchestra ([SHEET.md](SHEET.md#canister-block)). The same holds for
+`canister_create` and `canister_set` `config`.
+
+Unless a controller of the conductor asks, a stand is held to its limits
+(`stand_canisters`, `stand_creations_per_day`, [SHEET.md](SHEET.md#limits)) and
+a creation never takes the treasury under its reserve. `stand_create` and
+`stand_grow` refuse such a request at once, with the limit and what to do; a
+build that meets one later (the stand filled up meanwhile) stops with it in
+`build_error`. Each stand row of `orchestra_get` shows its `limits` and
+`created_today`.
+
+The daily count belongs to the stand: a stand deleted and created again the
+same day starts at 0, as any new stand does. Whoever may create stands in a
+section may create more of them, so for that holder (an installer) the bound is
+the reserve, not the per-stand counts.
 
 ## DNS
 
@@ -327,6 +410,8 @@ In **Settings → Cycle operations**, choose **Off-chain monitor**, paste the se
 
 The monitor is an allowed viewer, never a controller. It can read `canister_status`, ask the conductor to top up (the conductor deposits what its own policy says: nothing when the canister is above the floor, and never below the reserve), and have it convert treasury ICP. It cannot install, stop, delete, or reconfigure.
 
+**Top-up limit.** A canister gets at most `canister_topups_per_day` top-ups a day (default 8, [SHEET.md](SHEET.md#limits)) from anyone but a controller of the conductor, the monitor included. A top-up counts by its size in the canister's own top-up amount, rounded up (1 TC where the policy has none), so a manual top-up of a large amount uses the day's top-ups as the monitor's refills would. Whoever may both change a canister's policy (`canister.config`, or `stand.edit` for its stand) and top it up (`cycles.top_up`) also sets the size each counted top-up has: give the two together only to someone trusted with that canister's cycles (the reserve still holds). One past the limit is refused before any cycles move, with the limit named and how much is left today, and the first refusal of the day is an event, `topup_limit_reached`, on the Activity page; the Cycles page marks the canister *top-up limit reached*. The monitor records each refusal as a failed refill, and its *Canister low* mail quotes it once the canister is critical. To keep such a canister running before midnight UTC, a controller tops it up (the limit never refuses a controller) or raises the limit with `stand_set {stand, limits: {canister_topups_per_day: N}}`; first find why it burns cycles that fast.
+
 **Read key.** Setting a monitor makes the conductor draw a random read key (`raw_rand`) and keep it; the monitor fetches it with the monitor-only query `monitor_key_get` on each poll and requires it as `Authorization: Bearer <key>` on its per-instance routes (`/status`, `/cycles`, `/history`, …). The operator token still works there. Readers of the whole orchestra may ask for it too, with the same query: the Casals frontend does so on each use and never stores it, and it is in no `orchestra_get` view or export, so it is in no browser cache; scoped readers are refused. **Settings → Monitor → Rotate read key** (`monitor_key_rotate`, `orchestra.settings`) replaces it, and the monitor takes the new one on its next poll; switching the monitor off removes it. A conductor that predates read keys has none until you rotate the key once, or save the monitor setting again with a changed value; that is how an existing conductor gets its first key. Roll out in this order: this conductor and frontend, then the monitor with `TENANT_READ_ENFORCE=false`, then `TENANT_READ_ENFORCE=true`.
 
 Every orchestra canister lets the conductor read its status, plus the monitor named at that time: `casals up` sets it on the conductor's own canisters before handing them over, the conductor on every canister it creates, before any baton or multisig hand-off, and on adopted canisters at the end of the build. A monitor set later is added where the conductor is still a controller (`orchestra_set` returns the rest as `unreachable`). For those, the monitor uses the balance the conductor read instead of its own `canister_status`.
@@ -347,6 +432,16 @@ Declare it on a fresh orchestra so the first canisters are created with the gran
 `url` is the service base; the conductor appends `/v1/<its canister id>`. The block's URL and principal are used only while the conductor has none yet; a later deploy keeps whatever Settings holds. The block itself is not a one-off: while it stays in the sheet, every `set_sheet` (a `casals up` with a changed sheet) switches off-chain mode back on, which also sets `cycles_sampling` and `cycles_autopilot` to false. Registering with the service is still **Register / check status** (or `POST /v1/instances`). Switching back to **On-chain** and saving stops top-ups on the monitor's next pass; the instance is disabled after 24 hours, and the next **Sync monitor access** drops the viewer grant. Remove the sheet's `monitor` block as well, or the next changed-sheet `up` turns the monitor back on.
 
 Each signed-in user can save a **Notification email** under Settings → Your settings. The monitor mails operational notices (treasury cannot fund a top-up, consent withdrawn, and later notices of the same kind). `scripts/examples/wire_monitor.py` does the same wiring from a JSON config.
+
+**Who sets the monitor.** Holders of `orchestra.settings` on the whole orchestra choose the monitor (its principal
+and URL), the reserve and the orchestra's policy: they are trusted with what the treasury funds and with where the read
+key goes. When you remove such a holder, check **Settings → Cycle operations** first: the monitor URL and principal
+they left stay, and a rotated read key goes to that URL on the next use. Set the monitor you mean, then rotate the key.
+
+**Who names the code.** Holders of `wasm.authorize` on the whole orchestra write the catalog's rows, any key and over
+an existing one, so they decide which code the names `orchestration-baton@…`, `orchestration-multisig@…` and
+`casals-maintenance@…` stand for. The conductor's rules for Batons, multisigs and the maintenance page go by those
+names, and so trust whoever holds `wasm.authorize` there.
 
 ## Canister logs
 

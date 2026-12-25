@@ -133,6 +133,9 @@ class TestValidate:
         ({"targets": [{"canister_id": A, "snapshot_id": "zz"}]}, "hex"),
         ({"targets": [{"canister_id": A, "snapshot_id": ""}]}, "required"),
         ({"targets": [{"canister_id": A, "snapshot_id": "00"}, {"canister_id": A, "snapshot_id": "01"}]}, "twice"),
+        ({"targets": [{"canister_id": A, "snapshot_id": "00"}], "label": "x" * 201}, "at most 200"),
+        ({"targets": [{"canister_id": A, "snapshot_id": "00"}], "label": "before" + " " * 900}, "no spaces"),
+        ({"targets": [{"canister_id": A, "snapshot_id": "00"}], "label": 7}, "must be text"),
         ({"targets": [{"canister_id": A, "snapshot_id": "00"}], "snapshots_keep": 0}, "between"),
     ])
     def test_rejects(self, payload, match):

@@ -9,7 +9,12 @@ upgrading = {}  # canister id -> when a direct upgrade or page deploy of it bega
 
 
 def active():
-    return Deployment.find_by("active", "yes", from_id=1, count=200)[0]
+    """Every deployment still running, however many: 200 a page of the field's index."""
+    out, start = [], 1
+    while start:
+        got, start = Deployment.find_by("active", "yes", from_id=start, count=200)
+        out += got
+    return out
 
 
 def check_free(c):

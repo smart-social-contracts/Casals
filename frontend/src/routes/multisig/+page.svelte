@@ -2,11 +2,10 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
   import { get } from 'svelte/store';
-  import { candidUiUrl } from '$lib/api';
+  import { backendCanisterId, candidUiUrl } from '$lib/api';
   import { resolveMultisigCanisterId } from '$lib/resolveMultisigId';
   import {
     multisigLoadSnapshot,
-    multisigApprove,
     multisigReject,
     actionSummary,
     type MultisigEvent,
@@ -16,6 +15,7 @@
   import { identity, isAuthenticated, principal, loginInternetIdentity } from '$lib/auth';
   import { toasts } from '$lib/stores/toast';
   import MultisigProposeForm from '$lib/components/MultisigProposeForm.svelte';
+  import { leftOutOfListing, listChoices } from '$lib/committeePaging';
   import GovernanceMapCard from '$lib/components/GovernanceMapCard.svelte';
   import GovernanceReferenceList from '$lib/components/GovernanceReferenceList.svelte';
   import { describeMultisigSignerStatus, MULTISIG_PROPOSAL_REFERENCE } from '$lib/governanceUx';
@@ -33,6 +33,8 @@
   let busyProposal = $state<string | null>(null);
 
   const pending = $derived(proposals.filter((p) => p.status === 'pending'));
+  /** The caller's own pending, unexpired proposals: the committee takes at most 20 at a time from one signer. */
+  const openByMe = $derived(pending.filter((p) => p.proposed_by === $principal && p.expires_at > BigInt(Date.now()) * 1_000_000n).length);
   const history = $derived(proposals.filter((p) => p.status !== 'pending'));
   const isSigner = $derived($isAuthenticated && signers.includes($principal));
   const signerStatus = $derived(describeMultisigSignerStatus($principal, signers, threshold));
@@ -95,22 +97,6 @@
     }
   }
 
-  async function approve(proposalId: bigint) {
-    const id = get(identity);
-    if (!id || !canisterId) return;
-    const key = proposalId.toString();
-    busyProposal = key;
-    try {
-      await multisigApprove(canisterId, proposalId, id);
-      toasts.success('Approved');
-      await load();
-    } catch (e: unknown) {
-      toasts.error(e instanceof Error ? e.message : String(e));
-    } finally {
-      busyProposal = null;
-    }
-  }
-
   async function reject(proposalId: bigint) {
     const id = get(identity);
     if (!id || !canisterId) return;
@@ -125,10 +111,6 @@
     } finally {
       busyProposal = null;
     }
-  }
-
-  function alreadyApproved(p: MultisigProposal): boolean {
-    return p.approvals.includes($principal);
   }
 
   // What the committee answers depends on who asks, so signing in or out reloads.
@@ -241,6 +223,7 @@
             <MultisigProposeForm
               {canisterId}
               compact
+              openProposalsByMe={openByMe}
               onsuccess={async (proposalId) => {
                 toasts.success('Proposal submitted');
                 await goto(proposalPagePath(proposalId, committeeQuery));
@@ -255,24 +238,26 @@
           <ul class="space-y-2">
             {#each pending as p (p.id.toString())}
               {@const pid = p.id.toString()}
+              {@const choices = listChoices(p, $principal, isSigner)}
               <li class="rounded-lg border border-[var(--color-border-primary)] bg-white p-3 space-y-2">
                 <div class="flex flex-wrap items-start justify-between gap-2">
                   <a href={proposalPagePath(p.id, committeeQuery)} class="min-w-0 group">
-                    <p class="text-sm font-medium text-primary-800 group-hover:underline">{actionSummary(p.action)}</p>
+                    <p class="text-sm font-medium text-primary-800 group-hover:underline">{actionSummary(p.action, { conductorId: backendCanisterId() })}</p>
                     <p class="text-xs text-primary-400 mt-0.5">
                       #{p.id.toString()} · {p.approvals.length}/{threshold} · expires {fmtNs(p.expires_at)}
                     </p>
+                    {#if leftOutOfListing(p.result)}
+                      <p class="text-xs text-amber-800 mt-1">Too large for the list: its module, arguments and texts are not shown here. Open it to read it whole before deciding.</p>
+                    {/if}
                   </a>
                   {#if isSigner}
+                    <!-- Approving happens on the proposal's page, where every field of the action is shown. -->
                     <div class="flex gap-2 shrink-0">
-                      <button
-                        class="btn-primary btn-sm"
-                        type="button"
-                        disabled={busyProposal === pid || alreadyApproved(p)}
-                        onclick={() => approve(p.id)}
-                      >
-                        {alreadyApproved(p) ? 'Approved' : 'Approve'}
-                      </button>
+                      {#if choices.review}
+                        <a class="btn-primary btn-sm" href={proposalPagePath(p.id, committeeQuery)}>Review to approve</a>
+                      {:else if choices.approved}
+                        <span class="btn-ghost btn-sm pointer-events-none text-emerald-700">Approved</span>
+                      {/if}
                       <button
                         class="btn-ghost btn-sm"
                         type="button"
@@ -300,7 +285,7 @@
                 <div class="flex flex-wrap items-center gap-2 text-sm">
                   <span class="text-xs font-mono text-primary-400">#{p.id.toString()}</span>
                   <span class="text-xs px-1.5 py-0.5 rounded {proposalStatusClass(p.status)}">{p.status}</span>
-                  <span class="text-primary-700 truncate min-w-0 flex-1">{actionSummary(p.action)}</span>
+                  <span class="text-primary-700 truncate min-w-0 flex-1">{actionSummary(p.action, { conductorId: backendCanisterId() })}</span>
                   <span class="text-xs text-primary-400 shrink-0">{fmtNs(p.created_at)}</span>
                 </div>
                 {#if p.status === 'failed'}

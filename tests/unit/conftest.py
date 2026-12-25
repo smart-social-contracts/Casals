@@ -8,6 +8,7 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "..", "..", "src")
 sys.path[:0] = [HERE, SRC]
+sys.path.append(os.path.join(HERE, "..", ".."))  # casals_cli, for the tests that hold the CLI and the conductor together
 
 import fake_chain  # noqa: E402
 
@@ -36,5 +37,5 @@ def fresh():
     Database.get_instance().clear()
     model._system("indexes", len(model.INDEXES))
     fake_chain.reset()
-    for heap in (locks.upgrading, grants.failures, rounds.queue, rounds.armed, rounds.running, content.deploys, content.bundles, progress.builds, wasms.holds, migrate06.progress):
+    for heap in (locks.upgrading, grants.failures, rounds.queue, rounds.armed, rounds.running, content.deploys, content.bundles, progress.builds, migrate06.progress, wasms.armed):
         heap.clear()

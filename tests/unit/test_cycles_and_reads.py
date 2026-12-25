@@ -4,7 +4,7 @@ import cycles
 from batons import READS
 from fake_chain import ANONYMOUS, state
 from kit import call, grant
-from model import Canister, Event, Stand, orchestra, each
+from model import Canister, Event, Stand, each, orchestra, wire
 from op import run
 from test_canisters import catalog, created
 
@@ -136,6 +136,70 @@ def test_events_are_filtered_and_scoped():
     assert len(call("orchestra_events", take=1)["events"]) == 1
 
 
+def test_an_event_is_read_where_its_canister_was_when_it_was_written():
+    funded()
+    cid = Canister["api"].canister_id
+    grant("ann", "stand:d1", "canister.lifecycle")
+    call("canister_stop", "ann", canister="api")
+    stop = Event[str(Event.max_id())]
+    assert stop.stand_id == Stand["d1"]._id
+    old = Event(type="canister_create", canister_id=cid, payload={"install_arg": "secret of d1"})  # from before stands
+    assert call("canister_delete", canister="api")["ok"]
+    grant("eve", "stand:d2", "canister.create")
+    assert call("canister_register", "eve", stand="d2", name="probe", canister_id=cid)["ok"]
+    seen = lambda who: {e["idx"] for e in call("orchestra_events", who, canister_id=cid)["events"]}  # noqa: E731
+    assert stop._id not in seen("eve") and old._id not in seen("eve")  # only its own register on d2
+    assert call("canister_register", stand="d2", name="probe", canister_id=cid)["vouched"]  # a controller vouches
+    assert old._id in seen("eve") and stop._id not in seen("eve")  # the older event follows the vouched row
+    assert stop._id in seen("ann")
+
+
+def test_an_event_follows_its_stand_through_a_rename_and_not_its_old_name():
+    funded()
+    grant("ann", "stand:d1", "canister.config")
+    assert call("canister_set", "ann", canister="api", tags=["x"])["ok"]
+    event = Event[str(Event.max_id())]
+    assert call("stand_set", stand="d1", name="old1")["ok"]
+    new = Stand(name="d1")
+    new.section = Stand["old1"].section
+    grant("nina", "stand:d1", "canister.lifecycle")  # a reader of the new d1
+    assert event._id not in {e["idx"] for e in call("orchestra_events", "nina")["events"]}
+    assert event._id in {e["idx"] for e in call("orchestra_events", "ann")["events"]}  # ann's grant moved to old1
+    assert call("stand_delete", stand="old1")["ok"] and Stand["old1"] is None
+    assert event._id not in {e["idx"] for e in call("orchestra_events", "nina")["events"]}
+    assert event._id in {e["idx"] for e in call("orchestra_events")["events"]}  # a stand gone: the whole orchestra's
+
+
+def test_who_last_wrote_a_template_shows_to_readers_of_the_whole_orchestra():
+    from test_stands import tenants
+
+    tenants()
+    grant("rob", "orchestra", "canister.lifecycle")
+    grant("ann", "section:Tenants", "section.edit")
+    assert [s.get("template_by") for s in call("orchestra_get", "rob")["sections"] if s["name"] == "Tenants"] == ["ctl"]
+    assert all("template_by" not in s for s in call("orchestra_get", "ann")["sections"])
+    from model import Section
+
+    Section["Tenants"].template_by = ""  # from a conductor before it kept the writer
+    assert [s.get("template_by") for s in call("orchestra_get", "rob")["sections"] if s["name"] == "Tenants"] == [""]
+
+
+def test_the_audit_keeps_no_notification_address_and_hides_a_slot_from_who_may_not_assign():
+    funded()
+    grant("ann", "stand:d1", "canister.lifecycle")
+    grant("rob", "orchestra", "canister.lifecycle")  # a whole-orchestra reader
+    assert call("me_set", "ann", email="ann@example.org")["ok"]
+    assert Event[str(Event.max_id())].payload == {}
+    Event(type="me_set", caller="bob", payload={"email": "bob@example.org"})  # kept by an earlier conductor
+    slot = "sha256:" + "ab" * 32
+    assert call("grant_set", scope="stand:d1", principal=slot, permissions=["canister.deploy"])["ok"]
+    events = call("orchestra_events", "rob")["events"]
+    assert not any("email" in e["payload"] for e in events)
+    assert [e["payload"]["principal"] for e in events if e["type"] == "grant_set"] == ["sha256:hidden"]
+    grant("ops", "orchestra", "grant.assign")
+    assert [e["payload"]["principal"] for e in call("orchestra_events", "ops")["events"] if e["type"] == "grant_set"] == [slot]
+
+
 def test_resolve_public_or_insider():
     cid = funded()
     assert "no resolvable" in call("orchestra_resolve", ANONYMOUS, name="api")["error"]
@@ -219,3 +283,105 @@ def test_call_canister_and_browse():
     assert "__ methods" in call("call_canister", canister="c1", method="__shell__")["error"]
     assert call("canister_browse", "ann", canister="c1")["result"] == {"tables": []}
     assert list(each(Event))[-1].type == "canister_browse"
+
+
+def test_only_a_stands_own_rows_make_their_canisters_insiders_and_only_canisters_are_registered():
+    funded()
+    grant("ann", "stand:d1", "canister.create")
+    for cid in ("2vxsx-fae", "user-ann"):
+        out = call("canister_register", "ann", stand="d1", name="me", canister_id=cid)
+        assert "is not a canister id" in out["error"], cid
+    assert call("canister_register", "ann", stand="d1", name="theirs", canister_id="t-id")["ok"]
+    assert "no resolvable" in call("orchestra_resolve", "t-id", name="api")["error"]  # registered, not vouched
+    assert call("canister_register", stand="d1", name="theirs", canister_id="t-id")["vouched"]
+    assert call("orchestra_resolve", "t-id", name="api")["canister_id"] == Canister["api"].canister_id
+
+
+def test_a_refresh_reads_what_its_caller_reads_and_converts_icp_for_the_whole_orchestra_only():
+    funded()
+    call("canister_create", stand="d2", name="other", wasm="app@1")
+    grant("ann", "stand:d1", "canister.lifecycle")
+    state["calls"].clear()
+    state["now"] += 120
+    assert call("cycles_refresh", "ann")["converted"] == 0
+    asked = {c[1] for c in state["calls"] if c[0] == "status"}
+    assert asked == {Canister["api"].canister_id}  # not d2's canister
+    state["calls"].clear()
+    call("cycles_refresh", "ann")  # again within the minute: no reads
+    assert not [c for c in state["calls"] if c[0] == "status"]
+    call("cycles_refresh")  # a controller: every canister
+    assert {c[1] for c in state["calls"] if c[0] == "status"} >= {Canister["api"].canister_id, Canister["other"].canister_id}
+
+
+def test_a_policy_kept_in_another_shape_counts_for_nothing():
+    funded()
+    Stand["d1"].policy = ["min"]  # written by a conductor before policies were checked
+    Canister["api"].policy = {"min": "5"}
+    assert call("cycles_get")["ok"]
+    assert "a policy is an object" in call("orchestra_set", policy={"min": -1})["error"]
+
+
+def test_a_top_up_writes_nothing_to_a_row_deleted_during_it(monkeypatch):
+    import fake_chain
+
+    funded()
+    grant("ann", "stand:d1", "cycles.top_up", "canister.delete")
+    real = fake_chain.deposit
+
+    def deposit(cid, cycles):
+        Canister["api"].delete()  # canister_delete while the deposit is in flight
+        return (yield from real(cid, cycles))
+
+    monkeypatch.setattr(fake_chain, "deposit", deposit)
+    assert call("cycles_top_up", "ann", canister="api", amount=10**11)["ok"]
+    assert Canister["api"] is None
+
+
+def test_no_event_shows_a_slot_at_any_depth_to_who_may_not_assign_it():
+    funded()
+    grant("rob", "orchestra", "canister.lifecycle")  # reads every event, assigns nothing
+    grant("sam", "stand:d1", "grant.assign")  # assigns on stand d1 only
+    slot, other = "sha256:" + "ab" * 32, "sha256:" + "cd" * 32
+    Event(type="migrated", stand_id=Stand["d1"]._id, payload={"permissions_not_carried": [{"scope": "stand:d1", "principal": slot},
+                                                                {"scope": "section:s2", "principal": other}],
+          "note": f"left {other} as it was", "cut": {"cut": f'[{{"p": "{slot[:40]}'}})  # an event on d1, as one kept before
+    seen = {who: wire(next(e["payload"] for e in call("orchestra_events", who)["events"] if e["type"] == "migrated"))
+            for who in ("rob", "sam", "ctl")}
+    assert "ab" * 8 not in seen["rob"] and "cd" * 8 not in seen["rob"] and seen["rob"].count("sha256:hidden") == 4
+    assert slot in seen["sam"] and "cd" * 8 not in seen["sam"]  # its own stand's slot, not another section's
+    assert slot in seen["ctl"] and other in seen["ctl"]
+
+
+def test_the_audit_of_orchestra_up_keeps_no_slot():
+    from op import Args, kept
+
+    slot = "sha256:" + "ab" * 32
+    grants = [{"scope": "section:App", "principal": slot, "permissions": ["*"]}]
+    assert wire(kept(Args({"name": "demo", "grants": grants}))).count("sha256:hidden") == 1
+    big = Args({"name": "demo", "grants": grants * 40, "sections": [{"name": "x" * 3000}]})
+    big["grants"]
+    assert "ab" * 4 not in wire(kept(big))  # nor in the cut of a list too long to keep whole
+    assert kept(Args({"scope": "stand:d1", "principal": slot}))["principal"] == slot  # a grant op's own slot
+
+
+def test_a_slot_under_a_scope_that_names_nothing_now_is_hidden_and_the_events_still_read():
+    from model import Section
+
+    funded()
+    grant("ann", "orchestra", "cycles.top_up")  # reads every event, assigns nothing
+    gone_section = Section(name="gone-section")
+    gone_stand = Stand(name="gone-stand")
+    gone_stand.section = Section["s1"]
+    gone_stand.delete()
+    gone_section.delete()
+    slot = "sha256:" + "ef" * 32
+    scopes = ["stand:gone-stand", "section:gone-section", "zzz", "stand:"]
+    Event(type="orchestra_up", payload={"grants": [{"scope": s, "principal": slot} for s in scopes]})
+    for s in scopes:
+        Event(type="grant_set", payload={"scope": s, "principal": slot})
+    out = call("orchestra_events", "ann")
+    assert out["ok"], out
+    shown = wire([e["payload"] for e in out["events"] if e["type"] in ("orchestra_up", "grant_set")])
+    assert "ef" * 8 not in shown and shown.count("sha256:hidden") == 2 * len(scopes)
+    shown = wire([e["payload"] for e in call("orchestra_events")["events"]])  # a controller sees them
+    assert shown.count(slot) == 2 * len(scopes)

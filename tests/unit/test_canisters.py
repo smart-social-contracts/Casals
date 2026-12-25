@@ -160,15 +160,18 @@ def test_a_canister_is_registered_once():
     """Registered again under another stand, it would answer to whoever may deploy there."""
     cid = created()
     grant("mallory", "stand:d2", "canister.create", "canister.deploy")
+    out = call("canister_register", "mallory", stand="d2", name="mine", canister_id=cid)["error"]
+    assert out == f"{cid} is already in the orchestra"  # the row is named only to whoever reads its stand
+    grant("mallory", "stand:d1", "canister.tag")
     assert "already in the orchestra as 'api'" in call("canister_register", "mallory", stand="d2", name="mine", canister_id=cid)["error"]
-    assert "already in the orchestra" in call("canister_register", "mallory", stand="d2", name="me", canister_id="conductor")["error"]
+    assert "no stand holds it" in call("canister_register", "mallory", stand="d2", name="me", canister_id="conductor")["error"]
 
 
 def test_a_stand_policy_cannot_spend_the_reserve():
     catalog()
     orchestra().reserve = state["balance"] - 10 * 10**12
     Canister["c1"].stand.policy = {"create": 50 * 10**12}
-    assert "more than the treasury can spend" in call("canister_create", stand="d1", name="big", wasm="app@1")["error"]
+    assert "under its reserve" in call("canister_create", stand="d1", name="big", wasm="app@1")["error"]
     Canister["c1"].stand.policy = {"create": 9 * 10**12}
     assert call("canister_create", stand="d1", name="ok", wasm="app@1")["ok"]
 

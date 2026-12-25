@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { readCallError } from '$lib/callError';
-  import { formatCycles, loadView, orchestraEvents, shortPrincipal, type OrchestraEvent } from '$lib/api';
+  import { formatCycles, loadView, orchestraEventsPage, shortPrincipal, type OrchestraEvent } from '$lib/api';
+  import { olderCursor, withOlder } from '$lib/activityPaging';
+  import { payloadShortening, readablePayload } from '$lib/eventPayload';
 
   let events = $state<OrchestraEvent[]>([]);
   let canisterNames = $state<Record<string, string>>({});
@@ -12,22 +14,42 @@
   let filter = $state('');
   let typeFilter = $state('');
   let kindFilter = $state<'all' | 'failures'>('all');
+  /** The conductor cut its last reply (at most 1.5 MB of events): older events were not loaded. */
+  let more = $state(false);
+  let loadingOlder = $state(false);
 
   async function load() {
     loading = true;
     error = '';
     try {
-      const [evs, view] = await Promise.all([
-        orchestraEvents({ take, ...(typeFilter ? { type: typeFilter } : {}) }),
+      const [page, view] = await Promise.all([
+        orchestraEventsPage({ take, ...(typeFilter ? { type: typeFilter } : {}) }),
         loadView().catch(() => null),
       ]);
-      events = evs;
+      events = page.events;
+      more = page.more;
       monitorPrincipal = view?.orchestra.monitor.principal ?? '';
       canisterNames = Object.fromEntries((view?.orchestra.canisters ?? []).map((c) => [c.canister_id, c.name]));
     } catch (e: any) {
       error = e?.message ?? String(e);
     } finally {
       loading = false;
+    }
+  }
+
+  async function loadOlder() {
+    const before = olderCursor(events);
+    if (before === null) return;
+    loadingOlder = true;
+    error = '';
+    try {
+      const page = await orchestraEventsPage({ take, before, ...(typeFilter ? { type: typeFilter } : {}) });
+      events = withOlder(events, page.events);
+      more = page.more;
+    } catch (e: any) {
+      error = e?.message ?? String(e);
+    } finally {
+      loadingOlder = false;
     }
   }
 
@@ -57,7 +79,7 @@
 
   /** Update events carry the op's arguments; a few get a sentence, the rest their target. */
   function describe(e: OrchestraEvent): string {
-    const p = e.payload ?? {};
+    const p = readablePayload(e.payload);
     const subject = p.canister ?? p.stand ?? p.section ?? p.key ?? p.name ?? p.principal ?? '';
     switch (e.type) {
       case 'canister_upgrade': return `Upgraded ${p.canister ?? `stand ${p.stand}`} → ${p.wasm}`;
@@ -164,6 +186,18 @@
     </div>
   {/if}
 
+  {#if more && !loading}
+    <div class="card border-amber-200 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <p class="text-sm text-amber-900">
+        Older events were not loaded: one reply from the conductor carries at most 1.5 MB of events. Read on, or pick
+        fewer events or one event type above.
+      </p>
+      <button class="btn-secondary btn-sm" type="button" disabled={loadingOlder} onclick={loadOlder}>
+        {loadingOlder ? 'Loading…' : 'Load older events'}
+      </button>
+    </div>
+  {/if}
+
   {#if loading && !events.length}
     <div class="card p-6 space-y-4">
       {#each [1, 2, 3, 4, 5] as n (n)}
@@ -182,6 +216,7 @@
           <span class="badge {badgeClass[severity(e.type)]} shrink-0 mt-0.5">{e.type}</span>
           <div class="min-w-0 flex-1">
             <p class="text-sm text-primary-800 break-words">{describe(e)}</p>
+            {#if payloadShortening(e.payload)}<p class="text-xs text-amber-800 mt-0.5 break-words">{payloadShortening(e.payload)}</p>{/if}
             <p class="text-xs text-primary-400 mt-0.5 font-mono">
               {#if e.ts}<span class="text-primary-500">{fmtTime(e.ts)}</span> · {/if}{#if targetLabel(e)}{targetLabel(e)} · {/if}by {shortPrincipal(e.caller)}
             </p>

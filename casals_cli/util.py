@@ -5,8 +5,10 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import shlex
 import subprocess
 import sys
+import unicodedata
 from typing import Any
 
 # Official install docs — do not embed a command here; the repo is the source.
@@ -23,6 +25,31 @@ def gunzip(data: bytes, limit: int = MAX_ARTIFACT_BYTES) -> bytes:
     if len(out) > limit:
         raise ValueError(f"gzip data inflates past the {limit}-byte limit")
     return out
+
+
+# Control and format characters (escape sequences, bidi overrides, zero-width ones) and line separators: text that
+# comes from a conductor or a canister shows them written out, so that it cannot rewrite or hide what a terminal shows.
+HIDDEN = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
+
+def shown(text: Any, lines: bool = False) -> str:
+    """``text`` as a terminal may show it: each control or format character written as an escape (``\\x1b``,
+    ``\\u202e``). ``lines`` keeps line breaks and tabs, for a message of several lines."""
+    out = []
+    for ch in str(text):
+        if lines and ch in "\n\t":
+            out.append(ch)
+        elif unicodedata.category(ch) in HIDDEN:
+            out.append(f"\\x{ord(ch):02x}" if ord(ch) < 0x100 else f"\\u{ord(ch):04x}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def command_line(*fields: Any) -> str:
+    """A command line to copy into a shell: every field quoted for the shell (shlex.quote) and shown with no control
+    character, whatever a conductor put in it."""
+    return " ".join(shlex.quote(shown(f)) for f in fields)
 
 
 def missing_icp_cli_message() -> str:
@@ -70,8 +97,21 @@ def parse_icp_output(output: str):
         return text
 
 
+def raw_json(text: str) -> str:
+    """JSON text with its non-ASCII as it is, not as \\u escapes, which is how the conductor's runtime reads it
+    (escaped surrogate pairs, which json.dumps writes for an emoji, are not). Text that is not JSON is left as it is."""
+    if "\\u" not in text:
+        return text
+    try:
+        raw = json.dumps(json.loads(text), ensure_ascii=False)
+        raw.encode("utf-8")  # a lone surrogate stays escaped
+    except (ValueError, UnicodeError):
+        return text
+    return raw
+
+
 def candid_text_arg(json_str: str) -> str:
-    escaped = json_str.replace("\\", "\\\\").replace('"', '\\"')
+    escaped = raw_json(json_str).replace("\\", "\\\\").replace('"', '\\"')
     return f'("{escaped}")'
 
 

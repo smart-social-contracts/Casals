@@ -1,5 +1,6 @@
 -r requirements.txt
-pytest
-cbor2>=5.4.0
-ic-py>=1.0.0
-pyyaml>=6.0
+pytest==8.4.0
+pytest-cov==6.2.1
+cbor2==6.1.4
+ic-py==1.0.1
+pyyaml==6.0.3

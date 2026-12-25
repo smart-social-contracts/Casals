@@ -1,7 +1,7 @@
 from fake_chain import ANONYMOUS
 from grants import checksum
 from kit import call, grant, world
-from model import Event, each
+from model import Event, Grant, each
 
 
 def test_controller_sets_and_lists_a_grant():
@@ -78,3 +78,34 @@ def test_scoped_reader_sees_only_its_scope():
     # the hosted monitor reads this reply of orchestra_get as a withdrawn consent (casals-monitor NOT_A_READER)
     assert call("orchestra_get", "zed") == {"ok": False, "error": "unauthorized: not a reader of this orchestra"}
     assert "sign in" in call("grant_claim", ANONYMOUS, code="x")["error"]
+
+
+def test_a_code_that_has_been_public_opens_nothing_off_a_local_network():
+    import grants
+    from casals_cli.access_code import PUBLISHED_ACCESS_CODE_CHECKSUMS, code_checksum
+    from model import Grant, orchestra
+
+    assert grants.PUBLIC_CODES == PUBLISHED_ACCESS_CODE_CHECKSUMS
+    world()
+    public = code_checksum("casals")  # the example code this repository publishes
+    Grant(key=f"section:s1|{public}", scope="section:s1", principal=public, permissions=["*"])  # an open slot
+    Grant(key="section:s1|ann", scope="section:s1", principal="ann", permissions=["*"])  # claimed before
+    for network in ("ic", ""):  # "": a conductor that cannot tell
+        orchestra().network = network
+        assert "has been public" in call("grant_claim", "bob", code="casals")["error"]
+        assert "has been public" in call("grant_set", scope="section:s1", principal=public, permissions=["*"])["error"]
+    assert Grant[f"section:s1|{public}"] and not Grant["section:s1|bob"] and Grant["section:s1|ann"]
+    orchestra().network = "local"
+    assert call("grant_claim", "bob", code="casals")["claimed"] == ["section:s1"]
+
+
+def test_a_delegate_does_not_change_or_remove_call_grants_it_cannot_give():
+    world()
+    grant("lead", "section:s1", "grant.assign", "canister.call")
+    grant("ann", "stand:d1", "canister.call", calls=[{"canister_id": "c1-id", "method": "admin"}])
+    out = call("grant_set", "lead", scope="stand:d1", principal="ann", permissions=["canister.call"])
+    assert "it holds calls you do not" in out["error"]
+    assert "it holds calls you do not" in call("grant_remove", "lead", scope="stand:d1", principal="ann")["error"]
+    assert Grant["stand:d1|ann"].calls == [{"canister_id": "c1-id", "method": "admin"}]
+    grant("lead", "section:s1", "grant.assign", "canister.call", calls=[{"canister_id": "c1-id", "method": "admin"}])
+    assert call("grant_remove", "lead", scope="stand:d1", principal="ann")["ok"]  # calls it holds itself

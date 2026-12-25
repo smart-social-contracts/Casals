@@ -8,11 +8,17 @@ on:
 permissions:
   contents: read
 
+# The build has a read-only token; only the job that drafts the release may write, and it builds nothing: it
+# takes the files the build job made, as they are.
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+    # The jobs after it take the release files by this id, not by their name: an artifact uploaded again under the
+    # same name (by any job of the run) has another id, and download-artifact then finds none and fails.
+    outputs:
+      release-files-id: ${{ steps.release-files.outputs.artifact-id }}
 
     steps:
       - name: Checkout code
@@ -26,7 +32,7 @@ jobs:
       - name: Basilisk venv
         run: |
           python3 -m venv .venv-basilisk
-          .venv-basilisk/bin/pip install --upgrade pip
+          .venv-basilisk/bin/pip install pip==26.1.1
           .venv-basilisk/bin/pip install \
             ic-basilisk==0.14.2 ic-basilisk-toolkit==0.5.3 \
             ic-python-db==0.12.0 ic-python-logging==0.3.4
@@ -50,8 +56,15 @@ jobs:
             src/main.py
           echo "Stamped /version: canister=casals_backend sha=${COMMIT} built_at=${BUILT_AT_ISO} version=${TAG}"
 
+      # basilisk builds on BASILISK_TEMPLATE_WASM when that file exists: a copy checked against the sha256 in
+      # scripts/basilisk_template.py, not the copy it would download itself.
+      - name: Pinned CPython template
+        run: echo "BASILISK_TEMPLATE_WASM=$(python3 scripts/basilisk_template.py)" >> "$GITHUB_ENV"
+
       - name: Build conductor WASM
         run: |
+          [ -f "$BASILISK_TEMPLATE_WASM" ] || { echo "::error::no pinned template: basilisk would fetch its own"; exit 1; }
+          export PYTHONHASHSEED=0  # basilisk orders the method metadata it embeds by Python's hash seed
           export PATH="$PWD/.venv-basilisk/bin:$PATH"
           export CANISTER_CANDID_PATH="$(pwd)/casals_backend.did"
           python -m basilisk casals_backend src/main.py
@@ -67,10 +80,23 @@ jobs:
           # The page stand frontends serve during a stand release (`casals upgrade --release`).
           cp seed/templates/casals-maintenance@1.0.0.wasm.gz ./casals-maintenance@1.0.0.wasm.gz
           cp seed/templates/orchestration-multisig@1.8.0.wasm.gz ./orchestration-multisig@1.8.0.wasm.gz
+          # This source's Baton and committee, beside the older ones consumer sheets still name. The orchestration
+          # job checks that they are what this source builds.
+          cp seed/templates/orchestration-baton@2.5.0.wasm.gz ./orchestration-baton@2.5.0.wasm.gz
+          cp seed/templates/orchestration-multisig@1.9.0.wasm.gz ./orchestration-multisig@1.9.0.wasm.gz
           # The store canister, and the asset-canister module stand frontends install
           # as certified-assets@1.0.0 (same bytes as hello-world-frontend.wasm.gz).
           cp seed/templates/certified-assets@0.3.0.wasm.gz ./certified-assets@0.3.0.wasm.gz
           cp seed/templates/hello-world-frontend.wasm.gz ./certified-assets@1.0.0.wasm.gz
+
+      # A Baton or a committee is named by the version its source names (BATON_VERSION, CODE_VERSION): the conductor
+      # files a Baton under orchestration-baton@<the version it reports>.
+      - name: The Baton and the committee shipped are the ones the source names
+        run: |
+          for f in "orchestration-baton@$(python3 scripts/build_orchestration.py --version baton).wasm.gz" \
+                   "orchestration-multisig@$(python3 scripts/build_orchestration.py --version multisig).wasm.gz"; do
+            [ -f "$f" ] || { echo "::error::the source at this tag is $f, and this release stages no such file"; exit 1; }
+          done
 
       - name: Set up Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -94,15 +120,37 @@ jobs:
             mv "$f" "${stem//_/-}-${GITHUB_REF_NAME}.${f#*.}"
           done
 
+      # The wheel and sdist PyPI gets are these: listed in checksums.txt and signed with the release, then
+      # uploaded as they are by release-verify.yml.
+      - name: Build the Python package
+        run: |
+          python -m venv .venv-package
+          .venv-package/bin/pip install pip==26.1.1 build==1.4.0 twine==6.2.0
+          PYPROJECT_VERSION=$(grep -Po '^version = "\K[^"]*' pyproject.toml)
+          INIT_VERSION=$(grep -Po '^__version__ = "\K[^"]*' casals_cli/__init__.py)
+          [ "$PYPROJECT_VERSION" = "$INIT_VERSION" ] || {
+            echo "::error::pyproject.toml says $PYPROJECT_VERSION, casals_cli/__init__.py says $INIT_VERSION"; exit 1; }
+          .venv-package/bin/python -c "import sys; from packaging.version import Version; sys.exit(0 if Version(sys.argv[1]) == Version(sys.argv[2]) else f'version.txt says {sys.argv[1]}, pyproject.toml {sys.argv[2]}')" \
+            "$(tr -d '[:space:]' < version.txt)" "$PYPROJECT_VERSION"
+          # From the commit's files alone: this job's tree holds the wasm, bundle and venv builds by now.
+          git archive HEAD | (mkdir -p "$RUNNER_TEMP/package-src" && tar -x -C "$RUNNER_TEMP/package-src")
+          .venv-package/bin/python -m build --outdir "$PWD/package" "$RUNNER_TEMP/package-src"
+          .venv-package/bin/twine check package/*
+          .venv-package/bin/python -c "import sys, zipfile; n = zipfile.ZipFile(sys.argv[1]).namelist(); bad = [x for x in n if not x.startswith(('casals_cli/', 'ic_casals-'))]; sys.exit(f'outside casals_cli/: {bad}' if bad else 0)" package/*.whl
+          # Installed and run in the package-check job, from the uploaded release files: no dependency's code runs
+          # in this job, beside the files, before checksums.txt lists them.
+          mv package/ic_casals-*.whl package/ic_casals-*.tar.gz .
+
       - name: Compute release asset checksums
         run: |
           echo "# SHA-256 checksums for release assets" > checksums.txt
-          for f in "casals-backend-$GITHUB_REF_NAME.wasm.gz" "casals-backend-$GITHUB_REF_NAME.did" \
+          for f in ic_casals-*.whl ic_casals-*.tar.gz "casals-backend-$GITHUB_REF_NAME.wasm.gz" "casals-backend-$GITHUB_REF_NAME.did" \
                    "casals-frontend-$GITHUB_REF_NAME.tar.gz" "casals-frontend-$GITHUB_REF_NAME.manifest.json" \
                    certified-assets@0.3.0.wasm.gz \
                    certified-assets@1.0.0.wasm.gz \
-                   orchestration-baton@1.6.1.wasm.gz orchestration-baton@2.2.0.wasm.gz \
-                   casals-maintenance@1.0.0.wasm.gz orchestration-multisig@1.8.0.wasm.gz; do
+                   orchestration-baton@1.6.1.wasm.gz orchestration-baton@2.2.0.wasm.gz orchestration-baton@2.5.0.wasm.gz \
+                   casals-maintenance@1.0.0.wasm.gz orchestration-multisig@1.8.0.wasm.gz \
+                   orchestration-multisig@1.9.0.wasm.gz; do
             sha256sum "$f" >> checksums.txt
           done
           python3 - << 'PY' >> checksums.txt
@@ -115,8 +163,10 @@ jobs:
               "certified-assets@1.0.0.wasm.gz",
               "orchestration-baton@1.6.1.wasm.gz",
               "orchestration-baton@2.2.0.wasm.gz",
+              "orchestration-baton@2.5.0.wasm.gz",
               "casals-maintenance@1.0.0.wasm.gz",
               "orchestration-multisig@1.8.0.wasm.gz",
+              "orchestration-multisig@1.9.0.wasm.gz",
           ):
               data = gzip.decompress(pathlib.Path(name).read_bytes())
               print(f"{hashlib.sha256(data).hexdigest()}  {name} (module)")
@@ -125,6 +175,106 @@ jobs:
           print(f"{man['bundle_sha256']}  casals-frontend-{tag}.tar.gz (bundle)")
           PY
           cat checksums.txt
+
+      - id: release-files
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-files
+          if-no-files-found: error
+          path: |
+            ic_casals-*.whl
+            ic_casals-*.tar.gz
+            casals-backend-${{ github.ref_name }}.wasm.gz
+            casals-backend-${{ github.ref_name }}.did
+            casals-frontend-${{ github.ref_name }}.tar.gz
+            casals-frontend-${{ github.ref_name }}.manifest.json
+            certified-assets@0.3.0.wasm.gz
+            certified-assets@1.0.0.wasm.gz
+            orchestration-baton@1.6.1.wasm.gz
+            orchestration-baton@2.2.0.wasm.gz
+            orchestration-baton@2.5.0.wasm.gz
+            casals-maintenance@1.0.0.wasm.gz
+            orchestration-multisig@1.8.0.wasm.gz
+            orchestration-multisig@1.9.0.wasm.gz
+            checksums.txt
+
+  # The Baton and the committee this release ships are what the source at this tag builds, on the pinned tools of
+  # scripts/build_orchestration.py: it builds both from scratch and compares them with the committed artifacts named
+  # by the sources' versions, and fails when one differs or is missing.
+  orchestration:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.10"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22"
+
+      - name: Pinned tools
+        run: |
+          # The Baton's ic-basilisk is the one scripts/basilisk_template.py pins with its template, so that the two
+          # cannot drift.
+          BATON_BASILISK="$(python3 -c "import sys; sys.path.insert(0, 'scripts'); import basilisk_template as t; print(t.pin('baton')[0])")"
+          python3 -m venv .venv-baton
+          .venv-baton/bin/pip install -q pip==26.1.1
+          .venv-baton/bin/pip install -q "ic-basilisk==$BATON_BASILISK" ic-basilisk-toolkit==0.5.3 \
+            ic-python-db==0.12.0 ic-python-logging==0.3.4
+          npm install -g ic-mops@3.4.2
+          export PATH="$(npm config get prefix)/bin:$PATH"
+          cd packages/orchestration/multisig
+          mops install
+          echo "MOC=$(mops toolchain bin moc)" >> "$GITHUB_ENV"
+          echo "MOTOKO_CORE=$PWD/.mops/core@2.5.0/src" >> "$GITHUB_ENV"
+
+      - name: The committed Baton and committee are what this source builds
+        run: .venv-baton/bin/python scripts/build_orchestration.py --check
+
+  # The wheel the release ships, installed with its dependencies from PyPI and run, in a job of its own: it takes the
+  # release files only once the build job has listed and uploaded them, and its own steps write nothing they keep.
+  package-check:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.11"
+
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          artifact-ids: ${{ needs.build.outputs.release-files-id }}
+          path: release-files
+
+      - name: The wheel installs and runs
+        run: |
+          python -m venv "$RUNNER_TEMP/ic-casals-wheel"
+          "$RUNNER_TEMP/ic-casals-wheel/bin/pip" install release-files/ic_casals-*.whl
+          "$RUNNER_TEMP/ic-casals-wheel/bin/casals" -V
+          "$RUNNER_TEMP/ic-casals-wheel/bin/python" -c "import importlib, pkgutil, casals_cli; [importlib.import_module('casals_cli.' + m.name) for m in pkgutil.iter_modules(casals_cli.__path__)]; print('imports ok', casals_cli.__version__)"
+
+  release:
+    needs: [build, orchestration, package-check]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          artifact-ids: ${{ needs.build.outputs.release-files-id }}
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
@@ -137,6 +287,8 @@ jobs:
           draft: true
           fail_on_unmatched_files: true
           files: |
+            ic_casals-*.whl
+            ic_casals-*.tar.gz
             casals-backend-${{ github.ref_name }}.wasm.gz
             casals-backend-${{ github.ref_name }}.did
             casals-frontend-${{ github.ref_name }}.tar.gz
@@ -145,6 +297,8 @@ jobs:
             certified-assets@1.0.0.wasm.gz
             orchestration-baton@1.6.1.wasm.gz
             orchestration-baton@2.2.0.wasm.gz
+            orchestration-baton@2.5.0.wasm.gz
             casals-maintenance@1.0.0.wasm.gz
             orchestration-multisig@1.8.0.wasm.gz
+            orchestration-multisig@1.9.0.wasm.gz
             checksums.txt

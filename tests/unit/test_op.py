@@ -15,10 +15,10 @@ def test_missing_arg_and_event():
     assert (ev.type, ev.caller, ev.payload["principal"]) == ("grant_set", "ctl", "ann")
 
 
-def test_large_payload_is_reduced_to_keys():
+def test_a_large_payload_keeps_what_the_op_read():
     world()
     call("grant_set", scope="stand:d1", principal="ann", note="x" * 3000)
-    assert list(each(Event))[0].payload == {"keys": ["note", "principal", "scope"]}
+    assert list(each(Event))[0].payload == {"scope": "stand:d1", "principal": "ann", "(dropped)": 1}
 
 
 def test_reads_are_not_audited_and_bad_json_fails():

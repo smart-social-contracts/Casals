@@ -5,9 +5,9 @@ state machine with automatic rollback. Never upgrades itself — the multisig
 does that externally.
 """
 
+import hashlib
 import json
 import traceback
-import uuid
 
 from basilisk import (
     Async,
@@ -18,6 +18,7 @@ from basilisk import (
     StableBTreeMap,
     ic,
     init,
+    inspect_message,
     post_upgrade,
     query,
     text,
@@ -28,10 +29,14 @@ from ic_python_logging import get_logger
 
 from action_index import LIST_LATEST, PAGE_MAX, newest, open_ids, track
 from auth import (
+    INGRESS_ARG_MAX,
     AuthError,
     config_readers,
+    get_top_commander,
+    ingress_refusal,
     has_capability,
     parse_readers,
+    refuse_anonymous,
     require_capability,
     require_top_commander,
 )
@@ -47,6 +52,9 @@ from approval_policy import (
     quorum_met,
 )
 from config import (
+    FILED_RECORD_MAX,
+    MAX_BAKE_WINDOW_SECONDS,
+    MAX_TIMER_DELAY_SECONDS,
     BATON_VERSION,
     DEFAULT_ACCELERANT_DAYS,
     DEFAULT_ACTION_EXPIRY_DAYS,
@@ -100,16 +108,20 @@ from models import (
     is_terminal,
     new_action_record,
     new_commander,
+    kept_problems,
     phase_entry,
+    record_bytes,
 )
 from policy import (
     apply_add_commander,
+    find_delegate,
     parse_policy,
     policy_allows_add,
     validate_policy,
 )
 from assets import (
     asset_provision_step_gen,
+    content_types_from_listing,
     manifest_from_listing,
     pin_manifests_gen,
     validate_asset_payload,
@@ -131,6 +143,7 @@ from release import (
     new_release_state,
     release_step_gen,
     rollback_gen,
+    staged_bundle_bytes,
     validate_release_payload,
 )
 from pipeline import (
@@ -147,6 +160,9 @@ from pipeline import (
     phase_verify_gen,
     restart_canisters_gen,
     revert_upgraded_gen,
+    refuse_not_before,
+    rollback_outcome_gen,
+    unsnapshotted,
     validate_payload_targets,
     action_bake_window_seconds,
     validate_targets_in_managed,
@@ -189,9 +205,12 @@ GRANT_RETRY_SECS = 60
 # timer, and an operator (or a test loop) may call execute_action meanwhile;
 # without this guard two executors run the same phase concurrently — the second
 # UPGRADE step then finds the chunk store the first one already cleared. The
-# marker is in main memory only (a trapped phase must not wedge the action
-# forever), and it expires so a lost reply cannot either.
-_inflight: dict[str, int] = {}
+# claim is in main memory only (a trapped phase must not wedge the action
+# forever), and it expires so a lost reply cannot either. Each claim carries a
+# token and is renewed after every await; a run whose claim expired and passed
+# to another run stops at its next await and saves nothing (see _claimed_gen).
+_inflight: dict[str, tuple] = {}  # action id -> (claim ends at ns, token)
+_inflight_seq = [0]
 INFLIGHT_TTL_NS = 5 * 60 * 1_000_000_000
 
 
@@ -227,12 +246,20 @@ def _save_action(record: dict) -> None:
     _store_summary(record)
 
 
+def _file_action(record: dict) -> str:
+    """Store a new action; "" once stored, else why its record leaves too little room to run in."""
+    need = record_bytes(record)
+    if record.get("action_type") == ACTION_TYPE_RELEASE:
+        need += staged_bundle_bytes(record["payload"])
+    if need > FILED_RECORD_MAX:
+        return (f"the proposal is too large to run: it needs about {need} bytes, "
+                f"at most {FILED_RECORD_MAX} (fewer targets, members or bundle files)")
+    _save_action(record)
+    return ""
+
+
 def _store_summary(record: dict) -> None:
-    summary = encode_summary(record)
-    if summary is None:
-        _summary.remove(record["action_id"])
-    else:
-        _summary.insert(record["action_id"], summary)
+    _summary.insert(record["action_id"], encode_summary(record))  # it always fits its slot
 
 
 def _load_action(action_id: str) -> dict | None:
@@ -262,7 +289,15 @@ def _active_action_id() -> str | None:
 
 
 def _new_action_id(params: dict) -> str:
-    action_id = str(params.get("action_id") or "").strip() or str(uuid.uuid4())
+    """The proposer's ``action_id``, or one made from this canister's id, the time and a counter kept in stable memory,
+    hashed: unique, and needing no randomness, which a canister does not have in the first messages after an install
+    or an upgrade. It is not secret: every method that acts on an action checks who calls it."""
+    action_id = str(params.get("action_id") or "").strip()
+    if not action_id:
+        n = int(_config.get("action_id_counter") or 0) + 1
+        _config.insert("action_id_counter", str(n))
+        h = hashlib.sha256(f"{ic.id().to_str()}|{ic.time()}|{n}".encode()).hexdigest()
+        action_id = f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
     if len(action_id) > 128:
         raise ValueError("action_id is longer than 128 characters")
     if _actions.contains_key(action_id):
@@ -274,20 +309,38 @@ def _public_read() -> bool:
     return _config.get("public_read") == "1"
 
 
+@inspect_message
+def inspect_message_() -> void:
+    """Take an ingress call only from someone the Baton's methods answer, with an argument they take
+    (auth.ingress_refusal); every method checks its caller again."""
+    if not ingress_refusal(_caller(), ic.method_name(), ic.arg_data_raw_size(), _config, _commanders,
+                           ic.is_controller(ic.caller()), _public_read()):
+        ic.accept_message()
+
+
 def _reader_refusal() -> text | None:
     """With public_read off (the default) the baton's state — commanders,
     managed canisters, config, actions — is readable only by its commanders,
     the top commander, the ``readers`` it names and the baton's controllers."""
-    if _public_read():
-        return None
-    caller = _caller()
-    if caller == (_config.get("top_commander") or "") or _commanders.contains_key(caller):
-        return None
-    if caller in config_readers(_config):
-        return None
-    if ic.is_controller(ic.caller()):
+    if _public_read() or _named_reader():
         return None
     return _err("unauthorized: this baton is readable by its commanders and controllers only")
+
+
+def _named_reader() -> bool:
+    """The caller reads the baton as one it names: its top commander, a commander, a reader, or a controller."""
+    caller = _caller()
+    if caller == (_config.get("top_commander") or "") or _commanders.contains_key(caller):
+        return True
+    if caller in config_readers(_config):
+        return True
+    return bool(ic.is_controller(ic.caller()))
+
+
+# What list_snapshots answers callers who may read only because public_read is on: each canister's listing is asked
+# of the IC at most once a minute for all of them (in main memory: an upgrade starts it afresh).
+PUBLIC_SNAPSHOTS_TTL_NS = 60 * 1_000_000_000
+_public_snapshots: dict[str, tuple] = {}  # canister id -> (listed at ns, snapshots or None, error)
 
 
 def _persist_config_defaults() -> None:
@@ -310,7 +363,7 @@ def _persist_config_defaults() -> None:
 
 def _arm_resume_timer(action_id: str, delay_secs: int = 0) -> None:
     global _active_timer
-    secs = max(0, delay_secs)
+    secs = min(max(0, int(delay_secs)), MAX_TIMER_DELAY_SECONDS)  # a longer wait is armed again when this one ends
 
     def _tick():
         # The callback itself must be the generator: returning a generator
@@ -331,18 +384,41 @@ def _arm_resume_timer(action_id: str, delay_secs: int = 0) -> None:
     _active_timer = ic.set_timer(Duration(secs), _tick)
 
 
-def _phase_begin(action_id: str) -> bool:
-    """Claim the action for one phase; False when another executor holds it."""
+def _phase_begin(action_id: str) -> int:
+    """Claim the action for one phase: the claim's token, or 0 when another executor holds it."""
     now = _now()
-    until = _inflight.get(action_id)
-    if until is not None and until > now:
-        return False
-    _inflight[action_id] = now + INFLIGHT_TTL_NS
-    return True
+    held = _inflight.get(action_id)
+    if held is not None and held[0] > now:
+        return 0
+    _inflight_seq[0] += 1
+    token = _inflight_seq[0]
+    _inflight[action_id] = (now + INFLIGHT_TTL_NS, token)
+    return token
 
 
-def _phase_end(action_id: str) -> None:
-    _inflight.pop(action_id, None)
+def _phase_end(action_id: str, token: int) -> None:
+    """Release this run's claim; a claim another run has taken since stays."""
+    held = _inflight.get(action_id)
+    if held is not None and held[1] == token:
+        _inflight.pop(action_id, None)
+
+
+def _claimed_gen(action_id: str, token: int, steps) -> Async[text]:
+    """Drive ``steps`` while this run holds the action. After every await the
+    claim is renewed; if it was taken by another run meanwhile, this run ends
+    there, before it writes anything, and the other run's record stands."""
+    reply = None
+    while True:
+        try:
+            call = steps.send(reply)
+        except StopIteration as done:
+            return done.value
+        reply = yield call
+        held = _inflight.get(action_id)
+        if held is None or held[1] != token:
+            steps.close()
+            return _err(f"action {action_id}: another run took this step over; its result stands")
+        _inflight[action_id] = (_now() + INFLIGHT_TTL_NS, token)
 
 
 def _execute_action_gen(action_id: str) -> Async[text]:
@@ -359,12 +435,13 @@ def _execute_action_gen(action_id: str) -> Async[text]:
     if is_terminal(record.get("status", "")):
         return _ok(action_id=action_id, status=record["status"])
 
-    if not _phase_begin(action_id):
+    token = _phase_begin(action_id)
+    if not token:
         return _err(f"action {action_id} is already in progress")
     try:
-        return (yield from _run_phase_gen(action_id, record))
+        return (yield from _claimed_gen(action_id, token, _run_phase_gen(action_id, record)))
     finally:
-        _phase_end(action_id)
+        _phase_end(action_id, token)
 
 
 def _run_phase_gen(action_id: str, record: dict) -> Async[text]:
@@ -404,8 +481,8 @@ def _run_phase_gen(action_id: str, record: dict) -> Async[text]:
         if status == STATUS_STOPPING:
             ok, stopped, detail = yield from phase_stop_gen(record)
             if not ok:
-                yield from restart_canisters_gen(stopped)
-                record["status"] = STATUS_FAILED_STOP
+                problems = yield from restart_canisters_gen(stopped)
+                record["status"] = yield from rollback_outcome_gen(record, STATUS_FAILED_STOP, problems)
                 _save_action(record)
                 return _err(detail)
             record["status"] = STATUS_SNAPSHOTTING
@@ -416,8 +493,8 @@ def _run_phase_gen(action_id: str, record: dict) -> Async[text]:
         if status == STATUS_SNAPSHOTTING:
             ok, detail = yield from phase_snapshot_gen(record)
             if not ok:
-                yield from restart_canisters_gen(record["affected_canisters"])
-                record["status"] = STATUS_FAILED_SNAPSHOT
+                problems = yield from restart_canisters_gen(record["affected_canisters"])
+                record["status"] = yield from rollback_outcome_gen(record, STATUS_FAILED_SNAPSHOT, problems)
                 _save_action(record)
                 return _err(detail)
             record["status"] = STATUS_UPGRADING
@@ -428,13 +505,23 @@ def _run_phase_gen(action_id: str, record: dict) -> Async[text]:
 
         if status == STATUS_UPGRADING:
             check_test_trap(_config, STATUS_UPGRADING, int(record.get("upgrade_index") or 0))
-            result, detail = yield from phase_upgrade_step_gen(record, _config)
+            upgraded_count = int(record.get("upgrade_index") or 0)
+            missing = unsnapshotted(record, upgraded_count)
+            if missing:  # a member is upgraded only with a snapshot to go back to
+                result, detail = "failed", f"no snapshot of {', '.join(missing)}: not upgraded"
+                append_phase_log(record, phase_entry("UPGRADE", _now(), "failed", detail))
+            else:
+                result, detail = yield from phase_upgrade_step_gen(record, _config)
             _save_action(record)
             if result == "failed":
                 upgraded_count = int(record.get("upgrade_index") or 0)
-                yield from revert_upgraded_gen(record, upgraded_count)
-                yield from restart_canisters_gen(record["affected_canisters"])
-                record["status"] = STATUS_REVERTED_PARTIAL_FAILURE
+                # The member whose install failed may have taken the new module all the same (an answer can be lost):
+                # it goes back too, unless the action never touched it for want of a snapshot.
+                touched = min(upgraded_count + (0 if missing else 1), len(record["payload"]["targets"]))
+                problems = yield from revert_upgraded_gen(record, touched)
+                problems += yield from restart_canisters_gen(record["affected_canisters"])
+                undone = STATUS_FAILED_SNAPSHOT if missing and not upgraded_count else STATUS_REVERTED_PARTIAL_FAILURE
+                record["status"] = yield from rollback_outcome_gen(record, undone, problems)
                 _save_action(record)
                 return _err(detail)
             if result == "done":
@@ -452,7 +539,8 @@ def _run_phase_gen(action_id: str, record: dict) -> Async[text]:
         if status == STATUS_STARTING:
             ok, detail = yield from phase_start_gen(record)
             if not ok:
-                record["status"] = STATUS_REVERTED_PARTIAL_FAILURE
+                problems = yield from full_revert_and_restart_gen(record)
+                record["status"] = yield from rollback_outcome_gen(record, STATUS_REVERTED_PARTIAL_FAILURE, problems)
                 _save_action(record)
                 return _err(detail)
             record["status"] = STATUS_VERIFYING
@@ -463,8 +551,8 @@ def _run_phase_gen(action_id: str, record: dict) -> Async[text]:
         if status == STATUS_VERIFYING:
             ok, detail = yield from phase_verify_gen(record)
             if not ok:
-                yield from full_revert_and_restart_gen(record)
-                record["status"] = STATUS_REVERTED_FAILED_VERIFY
+                problems = yield from full_revert_and_restart_gen(record)
+                record["status"] = yield from rollback_outcome_gen(record, STATUS_REVERTED_FAILED_VERIFY, problems)
                 _save_action(record)
                 return _err(detail)
             record["status"] = STATUS_FINALIZING
@@ -485,8 +573,8 @@ def _run_phase_gen(action_id: str, record: dict) -> Async[text]:
                 return _ok(action_id=action_id, status=STATUS_FINALIZING, waiting=True)
             ok, _ = finalize_hook_log(record, _post_upgrade_hook)
             if not ok:
-                yield from full_revert_and_restart_gen(record)
-                record["status"] = STATUS_REVERTED_FAILED_VERIFY
+                problems = yield from full_revert_and_restart_gen(record)
+                record["status"] = yield from rollback_outcome_gen(record, STATUS_REVERTED_FAILED_VERIFY, problems)
                 _save_action(record)
                 return _err("post-upgrade validation hook failed")
             yield from _keep_newest_snapshots_gen(record, record["affected_canisters"], record.get("snapshot_refs"))
@@ -587,14 +675,33 @@ def _snapshot_label(record: dict) -> str:
     return f"before upgrading to {', '.join(names)}" if names else "before an upgrade"
 
 
+SNAPSHOT_ORIGIN_MAX = 1024  # the size of an entry of _snapshot_origins
+
+
+def snapshot_origin(cid: str, action_id: str, action_type: str, label: str) -> str:
+    """The entry of _snapshot_origins for a snapshot: its label is cut so that the entry fits, also for an action
+    whose texts were not bounded when it was filed."""
+    def entry(text):
+        return json.dumps({"canister_id": cid, "action_id": action_id, "action_type": action_type, "label": text})
+
+    if len(entry(label).encode()) <= SNAPSHOT_ORIGIN_MAX:
+        return entry(label)
+    kept, longest = 0, len(label)  # the longest start of the label that fits, with "…" after it
+    while kept < longest:
+        middle = (kept + longest + 1) // 2
+        if len(entry(label[:middle] + "…").encode()) <= SNAPSHOT_ORIGIN_MAX:
+            kept = middle
+        else:
+            longest = middle - 1
+    return entry(label[:kept] + "…")
+
+
 def _remember_snapshots(record: dict, refs: dict | None) -> None:
     label = _snapshot_label(record)
     for cid, snap in (refs or {}).items():
         if snap:
-            _snapshot_origins.insert(snap, json.dumps({
-                "canister_id": cid, "action_id": record["action_id"],
-                "action_type": record.get("action_type") or ACTION_TYPE_MANAGED_UPGRADE, "label": label,
-            }))
+            _snapshot_origins.insert(snap, snapshot_origin(
+                cid, record["action_id"], record.get("action_type") or ACTION_TYPE_MANAGED_UPGRADE, label))
 
 
 def _forget_snapshots(ids) -> None:
@@ -706,7 +813,7 @@ def _execute_controller_grant_gen(action_id: str, record: dict) -> Async[text]:
 
     problems = yield from apply_grant_gen(management_canister, _grants, record["payload"], action_id, log)
     _arm_grant_timer()
-    record["problems"] = problems
+    record["problems"] = kept_problems(problems)
     record["status"] = STATUS_NEEDS_ATTENTION if problems else STATUS_COMPLETE
     _save_action(record)
     if problems:
@@ -737,6 +844,7 @@ class InitArgs(Record):
 def init_(args: InitArgs) -> void:
     top = args["top_commander"].to_str() if isinstance(args, dict) else args.top_commander.to_str()
     hooks = args.get("test_hooks") if isinstance(args, dict) else getattr(args, "test_hooks", None)
+    refuse_anonymous(top, "the top commander")  # the install fails; an upgrade reads no argument
     _config.insert("top_commander", top)
     if hooks is True:
         _config.insert("test_hooks", "1")
@@ -812,15 +920,17 @@ def get_commander_policy() -> text:
 def add_commander_via_policy(args: text) -> text:
     """Delegate onboarding under standing policy. JSON: {principal, capabilities}."""
     try:
-        params = json.loads(args)
         caller = _caller()
         policy = parse_policy(_config.get("commander_policy"))
-        if policy is None:
-            return _err("no commander policy configured")
+        if policy is None or find_delegate(caller, policy) is None:  # before the argument is read; one answer for both
+            return _err("caller not in commander policy delegates")
+        if len(args) > INGRESS_ARG_MAX:
+            return _err(f"add_commander_via_policy takes at most {INGRESS_ARG_MAX} characters")
+        params = json.loads(args)
         principal = params["principal"].strip()
         caps = params.get("capabilities") or []
         policy_allows_add(caller, principal, caps, policy)
-        apply_add_commander(_commanders, principal, caps)
+        apply_add_commander(_commanders, principal, caps, get_top_commander(_config))
         return _ok(principal=principal, capabilities=caps, via="policy")
     except AuthError as e:
         return _err(str(e))
@@ -861,10 +971,13 @@ def add_commander(args: text) -> text:
     the policy threshold: an orchestra multisig with weight 2 passes a 2-of
     policy alone, while two weight-1 commanders must agree."""
     try:
-        params = json.loads(args)
         caller = _caller()
-        require_top_commander(caller, _config)
+        require_top_commander(caller, _config)  # before the argument is read
+        if len(args) > INGRESS_ARG_MAX:
+            return _err(f"add_commander takes at most {INGRESS_ARG_MAX} characters")
+        params = json.loads(args)
         principal = params["principal"].strip()
+        refuse_anonymous(principal, "a commander")
         caps = params.get("capabilities") or []
         for c in caps:
             if c not in ALL_CAPABILITIES:
@@ -963,6 +1076,8 @@ def set_config(args: text) -> text:
                 value = int(params[key])
                 if value < 0:
                     return _err(f"{key} must be non-negative")
+                if key == "bake_window_seconds" and value > MAX_BAKE_WINDOW_SECONDS:
+                    return _err(f"bake_window_seconds is at most {MAX_BAKE_WINDOW_SECONDS} (30 days)")
                 _config.insert(key, str(value))
         if "snapshots_keep" in params:
             _config.insert("snapshots_keep", str(parse_snapshots_keep(params["snapshots_keep"])))
@@ -1056,7 +1171,9 @@ def propose_managed_upgrade(args: text) -> text:
             affected_canisters=affected,
             payload=payload,
         )
-        _save_action(record)
+        refused = _file_action(record)
+        if refused:
+            return _err(refused)
         return _ok(action_id=action_id, status=STATUS_PENDING)
     except AuthError as e:
         return _err(str(e))
@@ -1085,6 +1202,7 @@ def propose_asset_provision(args: text) -> Async[text]:
         payload = params["payload"]
         validate_targets_in_managed(affected, _managed)
         validate_asset_payload(payload, affected)
+        refuse_not_before(payload, "an asset provision")
         effective_approval_policy({"payload": payload}, _config)
         action_id = _new_action_id(params)
         yield from pin_manifests_gen(_config, payload)
@@ -1099,7 +1217,9 @@ def propose_asset_provision(args: text) -> Async[text]:
             payload=payload,
             action_type=ACTION_TYPE_ASSET_PROVISION,
         )
-        _save_action(record)
+        refused = _file_action(record)
+        if refused:
+            return _err(refused)
         return _ok(action_id=action_id, status=STATUS_PENDING, action_type=ACTION_TYPE_ASSET_PROVISION)
     except AuthError as e:
         return _err(str(e))
@@ -1129,9 +1249,11 @@ def propose_release(args: text) -> Async[text]:
         action_id = _new_action_id(params)
         for m in payload["members"]:
             bundle = m.get("bundle")
-            if bundle and bundle.get("manifest") is None:
+            if bundle:  # its hashes, unless the proposal names them, and its content types are pinned now
                 files = yield from list_registry_files_gen(_config, bundle["namespace"])
-                bundle["manifest"] = manifest_from_listing(bundle["namespace"], files)
+                if bundle.get("manifest") is None:
+                    bundle["manifest"] = manifest_from_listing(bundle["namespace"], files)
+                bundle["content_types"] = content_types_from_listing(bundle["manifest"], files)
         if _active_action_id() or _actions.contains_key(action_id):
             return _err("another action was filed meanwhile")
         record = new_action_record(
@@ -1146,7 +1268,9 @@ def propose_release(args: text) -> Async[text]:
         record["bake_window_seconds"] = action_bake_window_seconds(
             record, _cfg_int("bake_window_seconds", DEFAULT_BAKE_WINDOW_SECONDS))
         record["release_state"] = new_release_state(payload)
-        _save_action(record)
+        refused = _file_action(record)
+        if refused:
+            return _err(refused)
         return _ok(action_id=action_id, status=STATUS_PENDING, action_type=ACTION_TYPE_RELEASE,
                    steps=len(record["release_state"]["plan"]))
     except AuthError as e:
@@ -1172,6 +1296,7 @@ def propose_snapshot_restore(args: text) -> Async[text]:
         params = json.loads(args)
         payload = params["payload"]
         affected = validate_restore_payload(payload, set(_managed.keys()))
+        refuse_not_before(payload, "a snapshot restore")
         effective_approval_policy({"payload": payload}, _config)
         action_id = _new_action_id(params)
         for t in payload["targets"]:
@@ -1188,7 +1313,9 @@ def propose_snapshot_restore(args: text) -> Async[text]:
             payload=payload,
             action_type=ACTION_TYPE_SNAPSHOT_RESTORE,
         )
-        _save_action(record)
+        refused = _file_action(record)
+        if refused:
+            return _err(refused)
         return _ok(action_id=action_id, status=STATUS_PENDING, action_type=ACTION_TYPE_SNAPSHOT_RESTORE)
     except AuthError as e:
         return _err(str(e))
@@ -1216,6 +1343,7 @@ def propose_controller_grant(args: text) -> text:
         payload = params["payload"]
         affected = validate_grant_payload(
             payload, set(_managed.keys()), ic.id().to_str(), _config.get("top_commander"), _now())
+        refuse_not_before(payload, "a controller grant")
         if payload.get("revoke"):
             ungranted = not_revocable(_grants, payload)
             if ungranted:
@@ -1230,7 +1358,9 @@ def propose_controller_grant(args: text) -> text:
             payload=payload,
             action_type=ACTION_TYPE_CONTROLLER_GRANT,
         )
-        _save_action(record)
+        refused = _file_action(record)
+        if refused:
+            return _err(refused)
         return _ok(action_id=action_id, status=STATUS_PENDING, action_type=ACTION_TYPE_CONTROLLER_GRANT)
     except AuthError as e:
         return _err(str(e))
@@ -1262,17 +1392,24 @@ def list_snapshots(args: text) -> Async[text]:
     wanted = str(params.get("canister_id") or "").strip()
     if wanted and not _managed.contains_key(wanted):
         return _err(f"canister not managed: {wanted}")
+    named = _named_reader()
     out, errors = {}, {}
     for cid in [wanted] if wanted else sorted(_managed.keys()):
-        try:
-            snaps = yield from list_snapshots_gen(management_canister, cid)
-        except Exception as exc:
-            errors[cid] = str(exc)
-            continue
-        for s in snaps:
-            raw = _snapshot_origins.get(s["id"])
-            s["origin"] = json.loads(raw) if raw else None
-        out[cid] = snaps
+        listed = None if named else _public_snapshots.get(cid)
+        if listed is None or _now() - listed[0] >= PUBLIC_SNAPSHOTS_TTL_NS:
+            try:
+                snaps, problem = (yield from list_snapshots_gen(management_canister, cid)), ""
+                for s in snaps:
+                    raw = _snapshot_origins.get(s["id"])
+                    s["origin"] = json.loads(raw) if raw else None
+            except Exception as exc:
+                snaps, problem = None, str(exc)
+            listed = (_now(), snaps, problem)
+            _public_snapshots[cid] = listed
+        if listed[1] is None:
+            errors[cid] = listed[2]
+        else:
+            out[cid] = listed[1]
     return _ok(snapshots=out, errors=errors)
 
 
@@ -1296,25 +1433,30 @@ def abort_action(action_id: text) -> Async[text]:
         return _err("only stand releases can be aborted; reject a pending action instead")
     if is_terminal(record.get("status", "")) or record.get("status") == STATUS_PENDING:
         return _err(f"action is {record.get('status')}")
-    if not _phase_begin(aid):
+    token = _phase_begin(aid)
+    if not token:
         return _err("a step of this action is running; try again in a few seconds")
     try:
-        rel = record["release_state"]
-        if rel.get("window_ended_at") and int(rel["cursor"]) >= len(rel["plan"]) - 1:
-            return _err("the release is cleaning up; it can no longer be rolled back")
-        if int(rel["cursor"]) < int(rel["window_from"]) and not rel.get("touched") and not rel.get("stopped"):
-            yield from abandon_staging_gen(record)
-            record["status"] = STATUS_ABORTED
-        else:
-            problems = yield from rollback_gen(record)
-            rel["problems"] = problems
-            record["status"] = STATUS_NEEDS_ATTENTION if problems else STATUS_ROLLED_BACK
-        record["aborted_by"] = _caller()
-        append_phase_log(record, phase_entry("ABORT", _now(), "ok", f"aborted by {_caller()}"))
-        _save_action(record)
-        return _ok(action_id=aid, status=record["status"])
+        return (yield from _claimed_gen(aid, token, _abort_release_gen(aid, record, _caller())))
     finally:
-        _phase_end(aid)
+        _phase_end(aid, token)
+
+
+def _abort_release_gen(aid: str, record: dict, caller: str) -> Async[text]:
+    rel = record["release_state"]
+    if rel.get("window_ended_at") and int(rel["cursor"]) >= len(rel["plan"]) - 1:
+        return _err("the release is cleaning up; it can no longer be rolled back")
+    if int(rel["cursor"]) < int(rel["window_from"]) and not rel.get("touched") and not rel.get("stopped"):
+        yield from abandon_staging_gen(record)
+        record["status"] = STATUS_ABORTED
+    else:
+        problems = yield from rollback_gen(record)
+        rel["problems"] = kept_problems(problems)
+        record["status"] = STATUS_NEEDS_ATTENTION if problems else STATUS_ROLLED_BACK
+    record["aborted_by"] = caller
+    append_phase_log(record, phase_entry("ABORT", _now(), "ok", f"aborted by {caller}"))
+    _save_action(record)
+    return _ok(action_id=aid, status=record["status"])
 
 
 @query

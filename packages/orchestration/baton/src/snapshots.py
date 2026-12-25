@@ -11,7 +11,8 @@ from typing import Any
 
 from basilisk import Async, Principal
 
-from config import DEFAULT_SNAPSHOTS_KEEP, MAX_SNAPSHOTS_KEEP
+from config import DEFAULT_SNAPSHOTS_KEEP, LABEL_MAX, MAX_SNAPSHOTS_KEEP
+from models import kept_problems, proposal_text
 
 
 def _unwrap(res):
@@ -96,6 +97,7 @@ def validate_restore_payload(payload: dict, managed: set[str]) -> list[str]:
         seen.append(cid)
     if payload.get("snapshots_keep") is not None:
         parse_snapshots_keep(payload["snapshots_keep"])
+    proposal_text(payload.get("label"), "label", LABEL_MAX)
     return seen
 
 
@@ -136,7 +138,7 @@ def restore_gen(mgmt, record: dict, log) -> Async[str]:
             _unwrap((yield mgmt.start_canister(_target(cid))))
         except Exception as exc:
             problems.append(f"start {cid}: {exc}")
-    record["problems"] = problems
+    record["problems"] = kept_problems(problems)
     if failed:
         return "undone" if len(problems) == 1 else "broken"
     if problems:

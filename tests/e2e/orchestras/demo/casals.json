@@ -64,7 +64,7 @@
   },
   "governance": {
     "multisig": {
-      "wasm": "orchestration-multisig@1.8.0",
+      "wasm": "orchestration-multisig@1.9.0",
       "kind": "backend",
       "mode": "managed",
       "signers": [
@@ -91,18 +91,18 @@
       },
       {
         "family": "orchestration-multisig",
-        "version": "1.8.0",
-        "source": "local:seed/templates/orchestration-multisig@1.8.0.wasm.gz"
+        "version": "1.9.0",
+        "source": "local:seed/templates/orchestration-multisig@1.9.0.wasm.gz"
       },
       {
         "family": "orchestration-baton",
-        "version": "1.6.1",
-        "source": "local:seed/templates/orchestration-baton@1.6.1.wasm.gz"
+        "version": "2.5.0",
+        "source": "local:seed/templates/orchestration-baton@2.5.0.wasm.gz"
       },
       {
         "family": "hello-world-motoko",
-        "version": "1.0.0",
-        "source": "local:seed/templates/hello-world-motoko.wasm.gz"
+        "version": "1.2.0",
+        "source": "local:seed/templates/hello-world-motoko@1.2.0.wasm.gz"
       },
       {
         "family": "hello-world-rust",
@@ -158,7 +158,7 @@
               "name": "motoko-baton",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "orchestration-baton@1.6.1",
+              "wasm": "orchestration-baton@2.5.0",
               "install_arg": {
                 "top_commander": "$self"
               },
@@ -170,7 +170,7 @@
               "name": "motoko-backend",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "hello-world-motoko@1.0.0",
+              "wasm": "hello-world-motoko@1.2.0",
               "controllers": [
                 "$self",
                 "$multisig"
@@ -214,7 +214,7 @@
               "name": "rust-baton",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "orchestration-baton@1.6.1",
+              "wasm": "orchestration-baton@2.5.0",
               "install_arg": {
                 "top_commander": "$self"
               },
@@ -270,7 +270,7 @@
               "name": "python-baton",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "orchestration-baton@1.6.1",
+              "wasm": "orchestration-baton@2.5.0",
               "install_arg": {
                 "top_commander": "$self"
               },

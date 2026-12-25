@@ -23,7 +23,15 @@ export function pathUnderNamespace(key: string, namespace: string): string | nul
   const prefix = storeKey(namespace, '');
   const k = key.startsWith('/') ? key : `/${key}`;
   if (!k.startsWith(prefix) || k.length <= prefix.length) return null;
-  return k.slice(prefix.length);
+  const path = k.slice(prefix.length);
+  // Only a key that storeKey gives back exactly is a bundle file: `/ns//x` or `/ns/ x` would come back as `/ns/x`.
+  return storeKey(namespace, path) === k ? path : null;
+}
+
+/** The keys a bundle commit deletes: never one the same commit writes. */
+export function keysToDelete(namespace: string, deletePaths: string[], writtenPaths: string[]): string[] {
+  const written = new Set(writtenPaths.map((p) => storeKey(namespace, p)));
+  return [...new Set(deletePaths.map((p) => storeKey(namespace, p)))].filter((k) => !written.has(k));
 }
 
 /** Candid `()` — what every non-asset canister takes on install/upgrade

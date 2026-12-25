@@ -38,14 +38,13 @@ def code_checksum(code: str) -> str:
     return CODE_CHECKSUM_PREFIX + hashlib.sha256((code or "").strip().encode("utf-8")).hexdigest()
 
 
-# Digest of the example access code this repository publishes in plaintext:
-# ``code_checksum("casals")``. Every access-code slot in casals.json (local),
-# casals_cli/examples/ and tests/e2e/orchestras/ uses it. Hardcoded so
-# validation does not scan the tree. A local network may still use it. Any
-# other network must not put it on a commanders principal or a principals
-# alias: the code is already public.
+# Digests of access codes that have been public, so they open nothing on a real network. The first is the example
+# code this repository publishes, ``code_checksum("casals")``: every access-code slot in casals.json (local),
+# casals_cli/examples/ and tests/e2e/orchestras/ uses it. Hardcoded so validation does not scan the tree. A local
+# network may still use them. Any other network must not put them on a commanders principal or a principals alias.
 PUBLISHED_ACCESS_CODE_CHECKSUMS = frozenset({
     "sha256:ccadbf8d475e57765abdd4150b80abaa1cf0467e2c79b2f7f4adebc53d9b0e31",
+    "sha256:0ee72a3fff6256024f93326689d0ac6e371020c41cfa925c30e4dfa63b4d9980",
 })
 
 

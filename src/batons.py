@@ -1,10 +1,10 @@
 import base64
-import json
 
 import chain
-from auth import find, reader_scopes, readable
-from content import bundle_hash, wanted
-from model import Canister, Stand, Wasm, first, matching, orchestra, page_of, resolve
+from auth import Unauthorized, find, reader_scopes, readable
+from content import checked_hash, wanted
+from grants import held_calls
+from model import Canister, Stand, Wasm, clip, first, install_text, keep_row, loads, matching, orchestra, page_of, wire
 from op import op
 
 BATON = "orchestration-baton@"
@@ -14,10 +14,11 @@ READS = {"config": "get_config", "commanders": "list_commanders", "managed": "li
 
 
 def baton_of(stand):
-    for c in stand.canisters:
-        if c.wasm.startswith(BATON):
-            return c
-    raise ValueError(f"stand '{stand.name}' has no baton")
+    """The stand's Baton: the first it had (the lowest row id), whatever rows took a Baton's code since."""
+    batons = [c for c in stand.canisters if c.wasm.startswith(BATON)]
+    if not batons:
+        raise ValueError(f"stand '{stand.name}' has no baton")
+    return min(batons, key=lambda c: int(c._id))
 
 
 def members(args):
@@ -30,24 +31,25 @@ def members(args):
 
 def propose(baton, method, payload):
     ids = [t["canister_id"] for t in payload]
-    reply = json.loads((yield from chain.call_text(baton.canister_id, method, json.dumps(
+    reply = loads((yield from chain.call_text(baton.canister_id, method, wire(
         {"affected_canisters": ids, "payload": {"targets": payload, "snapshots_keep": orchestra().snapshots_keep}}))))
     if not reply.get("action_id"):
         raise Exception(f"baton {baton.name}: {reply}")
     action = str(reply["action_id"])
     vote = yield from chain.call_text(baton.canister_id, "submit_approval", action)
-    return {"action_id": action, "baton": baton.name, "baton_id": baton.canister_id, "vote": vote[:200]}
+    return {"action_id": action, "baton": baton.name, "baton_id": baton.canister_id, "vote": clip(vote, 200)}
 
 
 def readable_baton(principal, canister_id):
     c = first(Canister, "canister_id", canister_id) if canister_id else None
-    if c is None or not c.wasm.startswith(BATON) or not readable(reader_scopes(principal), f"stand:{c.stand.name}"):
+    if c is None or not c.wasm.startswith(BATON) or not readable(reader_scopes(principal), f"stand:{c.stand.name}") \
+            or baton_of(c.stand).canister_id != c.canister_id:
         raise ValueError(f"no readable baton '{canister_id}'")
     return c
 
 
 def read(baton, method, arg=None):
-    reply = json.loads((yield from chain.call_text(baton.canister_id, method, arg)))
+    reply = loads((yield from chain.call_text(baton.canister_id, method, arg)))
     if isinstance(reply, dict) and reply.get("ok") is False:
         raise Exception(f"baton {baton.name}: {reply.get('error')}")
     return reply
@@ -85,7 +87,7 @@ def baton_failures(principal, args):
         try:
             actions = yield from read(c, "list_actions")
         except Exception as e:
-            unread.append({"baton": c.name, "error": str(e)[:300]})
+            unread.append({"baton": c.name, "error": clip(str(e), 300)})
             continue
         for a in actions:
             last = (a.get("phase_log") or [{}])[-1]
@@ -94,7 +96,7 @@ def baton_failures(principal, args):
                 out.append({"stand": c.stand.name, "baton": c.name, "action_id": a.get("action_id"),
                             "action_type": a.get("action_type"), "label": a.get("release_label") or "",
                             "status": a["status"], "phase": last.get("phase", ""),
-                            "detail": str(last.get("detail", ""))[:500], "at": at})
+                            "detail": clip(str(last.get("detail", "")), 500), "at": at})
     return {"failures": out, "unread": unread, "next": {"canisters": nxt}}
 
 
@@ -130,7 +132,11 @@ def role_of(c):
 
 
 def release_members(stand):
-    return [c for c in stand.canisters if c.canister_id and not c.wasm.startswith("orchestration-")]
+    """The canisters a stand release moves: not its Baton nor a multisig, by their code or by the ids the conductor
+    keeps of them (canisters.governance), nor other orchestration code."""
+    from canisters import governance  # here: canisters imports snapshots, which imports this module
+
+    return [c for c in stand.canisters if c.canister_id and not c.wasm.startswith("orchestration-") and not governance(c)]
 
 
 class PendingWasm:
@@ -192,13 +198,34 @@ def stand_release_preview(principal, args):
 
 def release_bundle(c, ns, spec):
     want = yield from wanted(c, ns)
-    if spec.get("bundle_sha256") and bundle_hash(want) != spec["bundle_sha256"]:
-        raise ValueError(f"store bundle {ns} is {bundle_hash(want)[:12]}, expected {spec['bundle_sha256'][:12]}")
+    found = checked_hash(want, ns)
+    if spec.get("bundle_sha256") and found != spec["bundle_sha256"]:
+        raise ValueError(f"store bundle {ns} is {found[:12]}, expected {spec['bundle_sha256'][:12]}")
     return {"namespace": ns,
             "manifest": {k[1:]: v["sha256"] for k, v in want.items() if "text" not in v},
             "props": {k: v["props"] for k, v in want.items() if v["props"]},
             "extra_files": [{"key": k, "content_type": v["type"], "content_b64": base64.b64encode(v["text"].encode()).decode()}
                             for k, v in sorted(want.items()) if "text" in v]}
+
+
+def release_checks(principal, c, checks):
+    """A member's checks as the Baton will run them. Its smoke test is a call the Baton makes as the member's controller:
+    never to a method whose name begins with `__`, and, unless a controller of the conductor files the release, only to a
+    method the caller may call on that canister itself (the grants of call_canister)."""
+    if not isinstance(checks, dict):
+        raise ValueError(f"{c.name}: checks is an object")
+    smoke = checks.get("smoke_test")
+    if smoke is None:
+        return checks
+    method = smoke.get("method") if isinstance(smoke, dict) else None
+    if not isinstance(method, str) or not method.strip():
+        raise ValueError(f"{c.name}: smoke_test names a method")
+    if method.strip().startswith("__"):
+        raise Unauthorized(f"{c.name}: a smoke test calls no method whose name begins with __")
+    if not chain.is_controller(principal) and \
+            {"canister_id": c.canister_id, "method": method} not in held_calls(principal, f"stand:{c.stand.name}"):
+        raise Unauthorized(f"{c.name}: the smoke test calls {method}, and you hold no grant to call it on {c.name}")
+    return checks
 
 
 def wasm_ref(w):
@@ -215,29 +242,32 @@ def baton_propose_release(principal, args):
     for c, w, ns, spec in plan:
         m = {"role": role_of(c), "canister_id": c.canister_id, "kind": c.kind, "expected_module_hash": c.wasm_hash}
         if w:
-            arg = resolve(c.install_arg, c.stand, c.canister_id) or ("(null)" if c.kind == "frontend" else "()")
-            m["wasm"] = {**wasm_ref(w), "arg_hex": chain.encode(arg).hex()}
+            m["wasm"] = {**wasm_ref(w), "arg_hex": chain.encode(install_text(c)).hex()}  # refused before the Baton hears
         if ns:
             m["bundle"] = yield from release_bundle(c, ns, spec)
         if spec.get("checks"):
-            m["checks"] = spec["checks"]
+            m["checks"] = release_checks(principal, c, spec["checks"])
         out.append(m)
     payload = {"release": {k: release[k] for k in ("label", "product", "version", "manifest_sha256") if release.get(k)},
                "members": out, "snapshots_keep": orchestra().snapshots_keep}
     if any(m["kind"] == "frontend" for m in out):
         maint = dict(args.get("maintenance") or {})
+        page = find(Wasm, maint.get("wasm") or MAINTENANCE_WASM)
+        if not page.key.startswith(MAINTENANCE_WASM.split("@")[0] + "@") and not chain.is_controller(principal):
+            raise Unauthorized(f"{page.key} is not a maintenance page: only a controller of the conductor has another "
+                               "wasm serve the frontends during a release")
         payload["maintenance"] = {**{k: maint[k] for k in ("message", "title", "duration_seconds", "copy_paths") if k in maint},
-                                  "wasm": wasm_ref(find(Wasm, maint.get("wasm") or MAINTENANCE_WASM))}
+                                  "wasm": wasm_ref(page)}
     for key in ("not_before", "bake_window_seconds"):
         if args.get(key) is not None:
             payload[key] = int(args[key])
-    reply = json.loads((yield from chain.call_text(baton.canister_id, "propose_release", json.dumps({"payload": payload}))))
+    reply = loads((yield from chain.call_text(baton.canister_id, "propose_release", wire({"payload": payload}))))
     if not reply.get("action_id"):
         raise Exception(f"baton {baton.name}: {reply.get('error') or reply}")
     action = str(reply["action_id"])
     vote = yield from chain.call_text(baton.canister_id, "submit_approval", action)
     return {"action_id": action, "baton": baton.name, "baton_id": baton.canister_id, "steps": reply.get("steps"),
-            "vote": vote[:200], "members": [m["role"] for m in out]}
+            "vote": clip(vote, 200), "members": [m["role"] for m in out]}
 
 
 @op("canister.deploy", at="stand")
@@ -252,13 +282,13 @@ def baton_propose_restore(principal, args):
             raise ValueError(f"every target must be on stand '{stand.name}'")
         targets.append({"canister_id": c.canister_id, "snapshot_id": str(t["snapshot_id"])})
     payload = {"targets": targets, "label": str(args.get("label") or ""), "snapshots_keep": orchestra().snapshots_keep}
-    reply = json.loads((yield from chain.call_text(baton.canister_id, "propose_snapshot_restore",
-                                                   json.dumps({"payload": payload}))))
+    reply = loads((yield from chain.call_text(baton.canister_id, "propose_snapshot_restore",
+                                                   wire({"payload": payload}))))
     if not reply.get("action_id"):
         raise Exception(f"baton {baton.name}: {reply.get('error') or reply}")
     action = str(reply["action_id"])
     vote = yield from chain.call_text(baton.canister_id, "submit_approval", action)
-    return {"action_id": action, "baton": baton.name, "baton_id": baton.canister_id, "vote": vote[:200]}
+    return {"action_id": action, "baton": baton.name, "baton_id": baton.canister_id, "vote": clip(vote, 200)}
 
 
 @op("canister.deploy", at="stand")
@@ -292,8 +322,10 @@ def apply_release(stand, payload):
             continue
         if m.get("wasm"):
             c.wasm, c.wasm_hash = m["wasm"]["key"], m["wasm"]["module_hash"]
+            keep_row(c)
         if m.get("bundle"):
             c.content = m["bundle"]["namespace"]
+            c.content_sha256 = ""  # the baton shipped it file by file; the conductor's next ship pins it again
             c.set_applied_props(m["bundle"].get("props") or {})
         if m.get("wasm") or m.get("bundle"):
             updated.append(c.name)
@@ -329,7 +361,7 @@ def actions_since(baton, version, since):
         return [a for a in (yield from read(baton, "list_actions")) if (a.get("proposed_at") or 0) > since]
     out, before = [], None
     while True:
-        page = yield from read(baton, "list_actions_page", json.dumps({"before": before} if before else {}))
+        page = yield from read(baton, "list_actions_page", wire({"before": before} if before else {}))
         for a in page["actions"]:
             if (a.get("proposed_at") or 0) <= since:
                 return out

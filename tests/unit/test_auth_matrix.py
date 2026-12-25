@@ -38,4 +38,6 @@ def test_auth_matrix(name, who):
     grant("with", rung, perm)
     orchestra().monitor = {"principal": "monitor"}
     reply = call(name, ANONYMOUS if who == "anon" else who, **ARGS[spec["at"][0] if isinstance(spec["at"], tuple) else spec["at"]])
-    assert reply.get("error", "").startswith("unauthorized") != allowed(spec, who), reply
+    # A canister or stand the caller reads nothing of is refused as unknown, as one that is not there.
+    refused = reply.get("error", "").startswith(("unauthorized", "unknown canister '", "unknown stand '"))
+    assert refused != allowed(spec, who), reply

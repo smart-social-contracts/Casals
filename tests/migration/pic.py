@@ -13,6 +13,8 @@ from pathlib import Path
 from ic.candid import Types, decode, encode
 from ic.principal import Principal
 from pocket_ic import PocketIC
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 CHUNK = 1_000_000
 CONTROLLER = Principal.self_authenticating(b"casals-migration-test-controller").to_str()
@@ -35,9 +37,21 @@ def principal(seed):
     return Principal.self_authenticating(seed.encode()).to_str()
 
 
+def new_pocket_ic():
+    """A PocketIC instance whose requests wait while the server is busy with a round. A round that takes long, such as
+    the install of a large wasm on a loaded machine, makes it answer 409 to anything else, which the client takes as
+    an error. Only a 409 is tried again, for up to ten minutes: a server that is gone, or a request it refuses, fails
+    at once."""
+    pic = PocketIC()
+    busy = Retry(total=None, connect=0, read=0, redirect=0, other=0, status=600, status_forcelist=(409,),
+                 allowed_methods=None, backoff_factor=0.05, backoff_max=1, raise_on_status=True)
+    pic.server.request_client.mount("http://", HTTPAdapter(max_retries=busy))
+    return pic
+
+
 class Conductor:
     def __init__(self):
-        self.pic = PocketIC()
+        self.pic = new_pocket_ic()
         self.pic.set_sender(Principal.from_str(CONTROLLER))
         self.id = self._new()
         self.holder = self._new()
@@ -54,8 +68,9 @@ class Conductor:
         effective = {"CanisterId": base64.b64encode(self.id.bytes).decode()}
         return self.pic.update_call_with_effective_principal(None, effective, method, encode([{"type": typ, "value": value}]))
 
-    def install(self, wasm_path, mode):
-        """``mode``: "install" or "upgrade". Returns the error text of a refused install, else ''."""
+    def install(self, wasm_path, mode, arg=None):
+        """``mode``: "install" or "upgrade"; ``arg``: the Candid-encoded argument, none by default. Returns the error
+        text of a refused install, else ''."""
         data = gzip.compress(Path(wasm_path).read_bytes(), mtime=0)
         hashes = []
         for i in range(0, len(data), CHUNK):
@@ -66,7 +81,8 @@ class Conductor:
                 self._management("install_chunked_code", _INSTALL, {
                     "mode": {mode: None} if mode != "upgrade" else {"upgrade": []}, "target_canister": self.id.bytes,
                     "store_canister": [self.holder.bytes], "chunk_hashes_list": hashes,
-                    "wasm_module_hash": hashlib.sha256(data).digest(), "arg": encode([]), "sender_canister_version": []})
+                    "wasm_module_hash": hashlib.sha256(data).digest(), "arg": encode([]) if arg is None else arg,
+                    "sender_canister_version": []})
                 return ""
             except Exception as e:  # noqa: BLE001 - the replica's reject text is what the caller reports
                 if "CanisterInstallCodeRateLimited" not in str(e):

@@ -72,3 +72,73 @@ jobs:
       - name: Stop local replica (safety net)
         if: always()
         run: icp network stop || true
+
+  # On PocketIC with plain test principals: no network of icp's, no identity, no key. The committee's upgrade from the
+  # released v0.8.1-rc4 with open and finished proposals (multisig/tests/test_pocketic.py), the Motoko hello-world's
+  # config JSON (templates/hello-world-motoko/tests/test_config_json.py), the Baton's upgrade from
+  # orchestration-baton@2.2.0 (tests/migration/baton_2_2.py) and a stand release through the Baton
+  # (tests/migration/baton_release.py, the cases of baton/tests/test_release_integration.py without the HTTP gateway:
+  # the full certificate check stays with the job above). Every tool is fixed by version and checked by sha256, and a
+  # test that skips (moc, the core package or PocketIC missing) fails the job.
+  pocketic:
+    name: Committee, hello-world-motoko, Baton upgrade and release (PocketIC)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      ICP_CLI_GITHUB_TOKEN: ""  # not used here
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0  # test_pocketic.py builds the released committee from the v0.8.1-rc4 tag
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.10"
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22"
+
+      - name: Pinned tools
+        run: |
+          npm install -g ic-mops@3.4.2
+          export PATH="$(npm config get prefix)/bin:$PATH"
+          (cd packages/orchestration/multisig && mops install)
+          MOC="$(cd packages/orchestration/multisig && mops toolchain bin moc)"
+          MOTOKO_CORE="$PWD/packages/orchestration/multisig/.mops/core@2.5.0/src"
+          # moc 1.9.0 and core 2.5.0 by sha256, as scripts/build_orchestration.py checks them
+          MOC="$MOC" MOTOKO_CORE="$MOTOKO_CORE" python3 -c "import importlib.util as u; s = u.spec_from_file_location('b', 'scripts/build_orchestration.py'); m = u.module_from_spec(s); s.loader.exec_module(m); print(m.moc_and_core())"
+          pip install -q pocket-ic==3.1.2 ic-py==1.0.1 pytest==8.4.0
+          curl -sSfL -o "$RUNNER_TEMP/pocket-ic.gz" \
+            https://github.com/dfinity/pocketic/releases/download/11.0.0/pocket-ic-x86_64-linux.gz
+          echo "c5ba1ae43fe59281bc68cde0d45442452ecb1d04aefdf3f320c94d6f08612db3  $RUNNER_TEMP/pocket-ic.gz" | sha256sum -c -
+          gunzip "$RUNNER_TEMP/pocket-ic.gz" && chmod +x "$RUNNER_TEMP/pocket-ic"
+          # The Baton's ic-basilisk is the one scripts/basilisk_template.py pins with its template, as the release build
+          # takes it, so that the two cannot drift.
+          BATON_BASILISK="$(python3 -c "import sys; sys.path.insert(0, 'scripts'); import basilisk_template as t; print(t.pin('baton')[0])")"
+          python3 -m venv "$RUNNER_TEMP/venv-baton"
+          "$RUNNER_TEMP/venv-baton/bin/pip" install -q pip==26.1.1
+          "$RUNNER_TEMP/venv-baton/bin/pip" install -q "ic-basilisk==$BATON_BASILISK" ic-basilisk-toolkit==0.5.3 \
+            ic-python-db==0.12.0 ic-python-logging==0.3.4
+          { echo "MOC=$MOC"; echo "MOTOKO_CORE=$MOTOKO_CORE"; echo "POCKET_IC_BIN=$RUNNER_TEMP/pocket-ic"; } >> "$GITHUB_ENV"
+
+      - name: The committee and hello-world-motoko, none skipped
+        run: |
+          python3 -m pytest -o addopts="" -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/committee.xml" \
+            packages/orchestration/multisig/tests/test_pocketic.py
+          (cd templates/hello-world-motoko && python3 -m pytest -o addopts="" -p no:cacheprovider -rs \
+            --junitxml="$RUNNER_TEMP/hello-world-motoko.xml" tests/test_config_json.py)
+          python3 scripts/none_skipped.py "$RUNNER_TEMP/committee.xml" "$RUNNER_TEMP/hello-world-motoko.xml"
+
+      - name: The Baton upgraded from orchestration-baton@2.2.0
+        run: |
+          "$RUNNER_TEMP/venv-baton/bin/python" scripts/build_orchestration.py --only baton --out "$RUNNER_TEMP/baton"
+          zcat "$RUNNER_TEMP/baton/orchestration-baton@$(python3 scripts/build_orchestration.py --version baton).wasm.gz" \
+            > "$RUNNER_TEMP/baton.wasm"
+          python3 tests/migration/baton_2_2.py --old seed/templates/orchestration-baton@2.2.0.wasm.gz \
+            --new "$RUNNER_TEMP/baton.wasm"
+
+      - name: A stand release through the Baton
+        run: python3 tests/migration/baton_release.py --baton "$RUNNER_TEMP/baton.wasm"

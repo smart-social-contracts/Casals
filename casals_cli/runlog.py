@@ -18,9 +18,12 @@ _current: "RunLog | None" = None
 
 
 def _stamp(msg: str) -> str:
+    """The line as the terminal and the log show it: with no control character of what a conductor sent."""
+    from casals_cli.util import shown
+
     if not msg:
         return ""
-    return f"{datetime.now().strftime('%H:%M:%S')}  {msg}"
+    return f"{datetime.now().strftime('%H:%M:%S')}  {shown(msg, lines=True)}"
 
 
 def display_path(path: str) -> str:
@@ -110,7 +113,9 @@ def close_run_log() -> None:
 def detail(msg: str) -> None:
     """Full progress: the log file, and the terminal only with `--verbose`."""
     if _current is None:
-        print(msg, file=sys.stderr, flush=True)
+        from casals_cli.util import shown
+
+        print(shown(msg, lines=True), file=sys.stderr, flush=True)
         return
     _current.detail(msg)
 

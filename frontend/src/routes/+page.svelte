@@ -42,6 +42,7 @@
   import { batonConsoleUrl, batonIdInStand, governanceConsoleUrl } from '$lib/orchestrationNav';
   import { browserTreeStorage, orchestraOpenPlan, readCachedTree, writeCachedTree } from '$lib/treeCache';
   import { isAuthenticated, isController, principal } from '$lib/auth';
+  import { get } from 'svelte/store';
   import { toasts } from '$lib/stores/toast';
   import { copyText } from '$lib/clipboard';
   import { readCallError } from '$lib/callError';
@@ -54,13 +55,17 @@
   import SubnetFlags from '$lib/components/SubnetFlags.svelte';
   import CanisterControllersBadge from '$lib/components/CanisterControllersBadge.svelte';
   import { resolveWasmType, canBrowse } from '$lib/canisterTypes';
-  import { familyOf, versionOptions } from '$lib/createCanisterForm';
+  import { catalogEntryForKey, familyOf, versionOptions } from '$lib/createCanisterForm';
   import { buildPrincipalLabels, controllerLabel } from '$lib/controllerLabels';
   import { sortCanistersForDisplay, isCasalsCanister } from '$lib/orchestraGovernance';
   import { canActOnCanister, canActOnStand } from '$lib/commanderPermissions';
+  import { conductorRefusal, standDeployRefusal, type ConductorAct, type RefusalContext } from '$lib/conductorRefusals';
+  import { payloadShortening, readablePayload } from '$lib/eventPayload';
+  import { aliasLabel } from '$lib/aliasRows';
   import { createOrchestrationLogPoll } from '$lib/orchestrationLogPoll';
   import {
     flattenTreeRows,
+    listActionReasons,
     listActionState,
     readOrchestraView,
     writeOrchestraView,
@@ -161,11 +166,27 @@
     selectedIds = new Set();
   }
 
-  const actions = $derived(listActionState(selectedRows, {
+  // What the conductor refuses this caller, in its own words: the page disables those actions and says why.
+  const refusalCtx = $derived<RefusalContext | null>(tree ? {
+    isController: $isController === true,
+    conductorId: tree.orchestra.canister_id || backendCanisterId(),
+    storeId: tree.orchestra.store_id,
+    frontendId: tree.orchestra.frontend_id,
+    multisigId: tree.orchestra.multisig_id,
+    deploysOrchestraWide: tree.grants.some((g) => g.principal === $principal
+      && (g.permissions.includes('canister.deploy') || g.permissions.includes('*'))),
+  } : null);
+  function refusal(canister: CanisterRow, act: ConductorAct): string | null {
+    return refusalCtx ? conductorRefusal(act, canister, refusalCtx) : null;
+  }
+  const actionCtx = $derived({
     isController: $isController === true,
     allows: (row: ListRow, key: string) =>
       !!tree && !!$principal.trim() && canActOnStand(tree, row.section, row.stand, $principal, key),
-  }));
+    refusal: (row: ListRow, act: ConductorAct) => refusal(row.canister, act),
+  });
+  const actions = $derived(listActionState(selectedRows, actionCtx));
+  const refused = $derived(listActionReasons(selectedRows, actionCtx));
   const single = $derived(selectedRows.length === 1 ? selectedRows[0] : null);
 
   function canEditArrangement(section: SectionView): boolean {
@@ -177,7 +198,7 @@
   }
   /** A friendly alias for the canister id when one is set and differs from its name. */
   function canisterAlias(c: CanisterRow): string {
-    const alias = tree?.orchestra.aliases[c.canister_id];
+    const alias = aliasLabel(tree?.orchestra.aliases, c.canister_id);
     return alias && alias !== c.name ? alias : '';
   }
 
@@ -238,7 +259,7 @@
         loadView(),
         wasmList().catch(() => [] as Wasm[]),
       ]);
-      writeCachedTree(backendCanisterId(), tree, browserTreeStorage());
+      writeCachedTree(backendCanisterId(), get(principal), tree, browserTreeStorage());
       void loadCycles();
     } catch (e: any) {
       if (!opts.background || !tree) error = e?.message ?? String(e);
@@ -265,7 +286,7 @@
 
   onMount(() => {
     orchestraView = readOrchestraView(typeof localStorage === 'undefined' ? null : localStorage);
-    const plan = orchestraOpenPlan(readCachedTree(backendCanisterId(), browserTreeStorage()));
+    const plan = orchestraOpenPlan(readCachedTree(backendCanisterId(), get(principal), browserTreeStorage()));
     if (plan.tree && 'orchestra' in plan.tree) {
       tree = plan.tree as unknown as OrchestraView;
       loading = false;
@@ -329,6 +350,7 @@
   }
 
   function canRevert(canister: CanisterRow, via: CanisterSnapshots['via']): boolean {
+    if (via === 'conductor' && refusal(canister, 'restore')) return false;
     if ($isController === true) return true;
     return canActOnCanister(tree, $principal, canister, via === 'baton' ? 'canister.deploy' : 'canister.lifecycle');
   }
@@ -376,6 +398,11 @@
 
   async function runBrowse(canister: CanisterRow, query?: Record<string, unknown>) {
     const cid = canister.canister_id;
+    const why = refusal(canister, 'browse');
+    if (why) {
+      browseErr[cid] = why;
+      return;
+    }
     browseBusy[cid] = true;
     browseErr[cid] = '';
     try {
@@ -405,7 +432,12 @@
   }
 
   function evSummary(e: OrchestraEvent): string {
-    const p = e.payload ?? {};
+    const p = readablePayload(e.payload);
+    const short = payloadShortening(e.payload);
+    return [evText(p), short].filter(Boolean).join(' · ');
+  }
+
+  function evText(p: Record<string, any>): string {
     if (p.error) return `${p.wasm ? `→ ${p.wasm}: ` : ''}${readCallError(String(p.error)).reason}`;
     if (p.wasm) return `→ ${p.wasm}`;
     const rest = Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'canister'));
@@ -613,7 +645,13 @@
         },
       ],
       submitLabel: 'Deploy',
-      onsubmit: (v) => canisterUpgrade({ stand: stand.name, wasm: text(v.wasm), reinstall: Boolean(v.reinstall) }),
+      onsubmit: (v) => {
+        // What the conductor would refuse is said before it is asked, in its own words.
+        const key = catalogEntryForKey(text(v.wasm), catalog)?.key ?? text(v.wasm);
+        const why = refusalCtx ? standDeployRefusal(key, stand.name, stand.canisters, refusalCtx) : null;
+        if (why) throw new Error(why);
+        return canisterUpgrade({ stand: stand.name, wasm: text(v.wasm), reinstall: Boolean(v.reinstall) });
+      },
     });
   }
 
@@ -758,27 +796,27 @@
               Open
             </a>
           {/if}
-          <button class="btn-secondary btn-sm" disabled={!actions.deploy} title={selectedRows.length > 1 ? 'Deploy acts on one canister at a time' : 'Deploy another version (opens a new tab)'} onclick={() => single && openUpgradeCanister(single.canister)}>
+          <button class="btn-secondary btn-sm" disabled={!actions.deploy} title={refused.deploy ?? (selectedRows.length > 1 ? 'Deploy acts on one canister at a time' : 'Deploy another version (opens a new tab)')} onclick={() => single && openUpgradeCanister(single.canister)}>
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5"/></svg>
             Deploy
           </button>
-          <button class="btn-secondary btn-sm" disabled={!actions.bundle} title={selectedRows.length > 1 ? 'Deploy frontend bundle acts on one canister at a time' : single && !actions.bundle && actions.deploy ? 'Only a frontend (asset canister) serves a bundle' : 'Deploy frontend bundle (ship the store\'s bundle to this frontend)'} onclick={() => single && (bundleTarget = single.canister)}>
+          <button class="btn-secondary btn-sm" disabled={!actions.bundle} title={refused.bundle ?? (selectedRows.length > 1 ? 'Deploy frontend bundle acts on one canister at a time' : single && !actions.bundle && actions.deploy ? 'Only a frontend (asset canister) serves a bundle' : 'Deploy frontend bundle (ship the store\'s bundle to this frontend)')} onclick={() => single && (bundleTarget = single.canister)}>
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z"/></svg>
             Deploy frontend bundle
           </button>
-          <button class="btn-secondary btn-sm" disabled={!actions.snapshot} title="Create snapshot" onclick={() => runBatch('Snapshot', selectedRows, (c) => canisterSnapshot(c.name))}>
+          <button class="btn-secondary btn-sm" disabled={!actions.snapshot} title={refused.snapshot ?? 'Create snapshot'} onclick={() => runBatch('Snapshot', selectedRows, (c) => canisterSnapshot(c.name))}>
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6.827 6.175A2.31 2.31 0 0 1 5.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 0 0-1.134-.175 2.31 2.31 0 0 1-1.64-1.055l-.822-1.316a2.192 2.192 0 0 0-1.736-1.039 48.776 48.776 0 0 0-5.232 0 2.192 2.192 0 0 0-1.736 1.039l-.821 1.316Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 12.75a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0ZM18.75 10.5h.008v.008h-.008V10.5Z"/></svg>
             Snapshot
           </button>
-          <button class="btn-secondary btn-sm" disabled={!actions.revert} title={selectedRows.length && !actions.revert ? 'Every selected canister needs a snapshot taken through Casals' : 'Revert to snapshot'} onclick={() => runBatch('Revert', selectedRows, (c) => canisterRestore(c.name, c.snapshot))}>
+          <button class="btn-secondary btn-sm" disabled={!actions.revert} title={refused.revert ?? (selectedRows.length && !actions.revert ? 'Every selected canister needs a snapshot taken through Casals' : 'Revert to snapshot')} onclick={() => runBatch('Revert', selectedRows, (c) => canisterRestore(c.name, c.snapshot))}>
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3"/></svg>
             Revert
           </button>
-          <button class="btn-secondary btn-sm" disabled={!actions.stop} title="Stop canister" onclick={() => runBatch('Stop', selectedRows, (c) => canisterStop(c.name))}>
+          <button class="btn-secondary btn-sm" disabled={!actions.stop} title={refused.stop ?? 'Stop canister'} onclick={() => runBatch('Stop', selectedRows, (c) => canisterStop(c.name))}>
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="1" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Stop
           </button>
-          <button class="btn-secondary btn-sm" disabled={!actions.start} title="Start canister" onclick={() => runBatch('Start', selectedRows, (c) => canisterStart(c.name))}>
+          <button class="btn-secondary btn-sm" disabled={!actions.start} title={refused.start ?? 'Start canister'} onclick={() => runBatch('Start', selectedRows, (c) => canisterStart(c.name))}>
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.347a1.125 1.125 0 0 1 0 1.972l-11.54 6.347a1.125 1.125 0 0 1-1.667-.986V5.653Z"/></svg>
             Start
           </button>

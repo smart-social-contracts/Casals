@@ -51,7 +51,7 @@
   const wasmType = $derived(wasmTypeForWasmKey(wasmKey, catalog));
   const kind = $derived(kindForWasmKey(wasmKey, catalog));
   const typeTags = $derived(wasmTypeTags(wasmType));
-  const commanderOptions = $derived(multisigCommanderOptions(tree));
+  const commanderOptions = $derived(multisigCommanderOptions(tree, stand.name));
 
   $effect(() => {
     if (!wasmFamily) return;
@@ -79,7 +79,8 @@
   $effect(() => {
     if (wasmType !== 'baton') return;
     if (topCommander) return;
-    if (commanderOptions.length) topCommander = commanderOptions[0].value;
+    const governance = commanderOptions.find((o) => o.preselect);
+    if (governance) topCommander = governance.value;
   });
 
   onDestroy(() => logPoll.stop());
@@ -212,13 +213,14 @@
         <div class="rounded-lg border border-orange-200 bg-orange-50/60 p-4 space-y-3">
           <p class="text-sm font-medium text-orange-900">Baton setup</p>
           <div>
-            <label class="label" for="cc-top">Top commander (multisig)</label>
+            <label class="label" for="cc-top">Top commander</label>
+            <p class="text-xs text-orange-800">The top commander configures the baton and may give itself every capability on it. Only the orchestra's governance committee is offered by default.</p>
             <select id="cc-top" class="input" bind:value={topCommander}>
               <option value="">None — configure later</option>
               {#each commanderOptions as opt (opt.value)}
                 <option value={opt.value}>{opt.label}</option>
               {/each}
-              <option value="__custom__">Custom principal or $canister:…</option>
+              <option value="__custom__">Another principal…</option>
             </select>
           </div>
           {#if topCommander === '__custom__'}
@@ -228,7 +230,7 @@
                 id="cc-top-custom"
                 class="input font-mono text-xs"
                 bind:value={topCommanderCustom}
-                placeholder="$canister:multisig or aaaaa-aa"
+                placeholder="the principal or canister id of the top commander"
               />
             </div>
           {/if}

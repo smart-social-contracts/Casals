@@ -58,6 +58,7 @@ def test_every_canister_lets_the_conductor_and_monitor_read_its_status():
     call("orchestra_up", **doc)
     run_timers()
     assert orchestra().monitor == {"principal": "mon", "url": "https://mon.example/v1/conductor"}
+    assert Canister["old"].adopted and Canister["old"].vouched  # the sheet's controller adopted it: its stand's own
     for name in ("multisig", "hello", "old"):
         assert state["canisters"][Canister[name].canister_id]["viewers"] == ["conductor", "mon"], name
 

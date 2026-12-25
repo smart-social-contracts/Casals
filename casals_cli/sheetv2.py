@@ -624,6 +624,7 @@ def validate(sheet: dict, env: str | None = None) -> list[str]:
         if kind in (sheet.get("cycles") or {}):
             _validate_cycles_block(sheet["cycles"][kind], f"cycles.{kind}", errors)
     _validate_snapshots_block(sheet.get("snapshots"), errors)
+    _validate_limits_block(sheet.get("limits"), "limits", errors, top=True)
     conductor = sheet.get("conductor")
     if not isinstance(conductor, dict):
         errors.append("conductor must be an object")
@@ -705,6 +706,7 @@ def validate(sheet: dict, env: str | None = None) -> list[str]:
                 continue
             _check_raw_principals(stand, stpath, errors)
             _validate_subnet_fields(stand, stpath, errors)
+            _validate_limits_block(stand.get("limits"), f"{stpath}.limits", errors)
             if "commanders" in stand:
                 _validate_commanders(stand["commanders"], f"{stpath}.commanders", errors)
             if "baton" in stand and stand["baton"] is not None:
@@ -1115,6 +1117,7 @@ def _validate_stand_template(value: Any, spath: str, names: dict[str, str], erro
     if "commanders" in value:
         _validate_commanders(value["commanders"], f"{path}.commanders", errors)
     _validate_subnet_fields(value, path, errors)
+    _validate_limits_block(value.get("limits"), f"{path}.limits", errors)
     if isinstance(value.get("baton"), dict):
         _validate_baton(value["baton"], f"{path}.baton", errors, value)
 
@@ -1254,6 +1257,27 @@ def _validate_cycles_block(value: Any, path: str, errors: list[str]) -> None:
 
 
 SNAPSHOTS_KEEP_MAX = 9  # the IC holds 10 per canister; an upgrade takes one before pruning
+LIMITS = ("stand_canisters", "stand_creations_per_day", "canister_topups_per_day", "notification_addresses")
+LIMITS_TOP_ONLY = ("notification_addresses",)  # the conductor's src/limits.py, DEFAULTS and ORCHESTRA_ONLY
+
+
+def _validate_limits_block(value: Any, path: str, errors: list[str], top: bool = False) -> None:
+    """What a stand may create without a controller (docs/SHEET.md, `limits`): top-level, on a stand template or on
+    a stand."""
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        errors.append(f"{path} must be an object")
+        return
+    for key, number in value.items():
+        if _is_comment_key(key):
+            continue
+        if key not in LIMITS:
+            errors.append(f"{path}.{key}: unknown limit (known: {', '.join(LIMITS)})")
+        elif key in LIMITS_TOP_ONLY and not top:
+            errors.append(f"{path}.{key}: set in the top-level limits only")
+        elif isinstance(number, bool) or not isinstance(number, int) or number < 0:
+            errors.append(f"{path}.{key} must be a whole number from 0")
 
 
 def _validate_snapshots_block(value: Any, errors: list[str]) -> None:
@@ -1567,14 +1591,14 @@ def _validate_published_access_codes(sheet: dict, env: str, errors: list[str]) -
             continue
         if _is_published_access_checksum(value):
             errors.append(
-                f"environments.{env}.principals.{alias}: access-code checksum is published "
-                f"in this repository and is refused on network {network!r}"
+                f"environments.{env}.principals.{alias}: access-code checksum is of a code that is public "
+                f"and is refused on network {network!r}: mint a new one with `casals code new`"
             )
     for path, principal in _iter_commander_principals(sheet):
         if _commander_uses_published_checksum(principal, principals):
             errors.append(
-                f"{path}: access-code checksum is published in this repository "
-                f"and is refused on network {network!r}"
+                f"{path}: access-code checksum is of a code that is public "
+                f"and is refused on network {network!r}: mint a new one with `casals code new`"
             )
 
 

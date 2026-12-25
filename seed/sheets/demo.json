@@ -51,7 +51,7 @@
   },
   "governance": {
     "multisig": {
-      "wasm": "orchestration-multisig@1.7.0",
+      "wasm": "orchestration-multisig@1.9.0",
       "kind": "backend",
       "mode": "managed",
       "signers": [
@@ -82,9 +82,21 @@
         "source": "local:seed/templates/orchestration-multisig@1.7.0.wasm.gz"
       },
       {
+        "family": "orchestration-multisig",
+        "version": "1.9.0",
+        "source": "local:seed/templates/orchestration-multisig@1.9.0.wasm.gz",
+        "sha256": "f8b75befb259170080eae434ae0eb61750afbdf167cd2fe166092e26d9547e4b"
+      },
+      {
         "family": "orchestration-baton",
         "version": "1.6.1",
         "source": "local:seed/templates/orchestration-baton@1.6.1.wasm.gz"
+      },
+      {
+        "family": "orchestration-baton",
+        "version": "2.5.0",
+        "source": "local:seed/templates/orchestration-baton@2.5.0.wasm.gz",
+        "sha256": "9029c46003703cf2cddcd740c02056cfc76a6fdef42c1decd6a8fc30feed593e"
       },
       {
         "family": "hello-world-motoko",
@@ -111,6 +123,12 @@
         "version": "1.1.0",
         "source": "local:seed/templates/hello-world-motoko@1.1.0.wasm.gz",
         "sha256": "d79d514b41857546c3da7eba25bae726da647c59633abedc73c036394f59ba03"
+      },
+      {
+        "family": "hello-world-motoko",
+        "version": "1.2.0",
+        "source": "local:seed/templates/hello-world-motoko@1.2.0.wasm.gz",
+        "sha256": "1dbc5da1082c3cf6f180f59243a65d676ae00ae62c5edd7fe5356e146b168bd9"
       },
       {
         "family": "hello-world-rust",
@@ -157,7 +175,7 @@
               "name": "motoko-baton",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "orchestration-baton@1.6.1",
+              "wasm": "orchestration-baton@2.5.0",
               "install_arg": {
                 "top_commander": "$self"
               },
@@ -169,7 +187,7 @@
               "name": "motoko-backend",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "hello-world-motoko@1.1.0",
+              "wasm": "hello-world-motoko@1.2.0",
               "controllers": [
                 "$self",
                 "$multisig"
@@ -223,7 +241,7 @@
               "name": "rust-baton",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "orchestration-baton@1.6.1",
+              "wasm": "orchestration-baton@2.5.0",
               "install_arg": {
                 "top_commander": "$self"
               },
@@ -289,7 +307,7 @@
               "name": "python-baton",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "orchestration-baton@1.6.1",
+              "wasm": "orchestration-baton@2.5.0",
               "install_arg": {
                 "top_commander": "$self"
               },

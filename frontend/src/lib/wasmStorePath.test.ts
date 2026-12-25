@@ -22,6 +22,7 @@ import {
   storeKey,
   upgradeMemoryKeepForWasm,
   wasmStorePath,
+  keysToDelete,
 } from './wasmStorePath.ts';
 
 test('storeKey mirrors sheetv2.store_key', () => {
@@ -191,4 +192,14 @@ test('small pieces travel many to a create_chunks call, never past the message l
   // a 1 MiB piece and a small one share a call; two 1 MiB pieces do not
   assert.deepEqual(packPieces([MiB, 1000, MiB]), [[0, 1], [2]]);
   assert.equal(packPieces(Array(500).fill(10)).length, 3); // at most 200 pieces a call
+});
+
+test('a store key that does not come back exactly from storeKey is no bundle file', () => {
+  assert.equal(pathUnderNamespace('/frontend/app//index.html', 'frontend/app'), null);
+  assert.equal(pathUnderNamespace('/frontend/app/ index.html', 'frontend/app'), null);
+  assert.equal(pathUnderNamespace('/frontend/app/index.html', 'frontend/app'), 'index.html');
+});
+
+test('a bundle commit never deletes a key it writes', () => {
+  assert.deepEqual(keysToDelete('frontend/app', ['/index.html', 'old.js', 'old.js'], ['index.html']), ['/frontend/app/old.js']);
 });

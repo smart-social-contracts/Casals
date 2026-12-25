@@ -7,6 +7,7 @@ import { batonAction, batonGet } from './api';
 import { identity as sessionIdentity } from './auth';
 import { icHost, isLocalHost } from './ic-host';
 import { isBatonTerminal } from './batonPipelineLog';
+import { parseJsonExact } from './jsonText';
 
 export const BATON_CAPABILITIES = [
   'propose:managed_upgrade',
@@ -51,11 +52,16 @@ export interface BatonUpgradeApprovalPolicy {
 export interface BatonConfig {
   top_commander?: string;
   bake_window_seconds?: number;
+  /** Snapshots each managed canister keeps after an action, when a proposal does not say. */
+  snapshots_keep?: number;
   accelerant_days?: number;
   install_cycles_buffer?: number;
   /** The casals-store store Baton pulls WASMs from. */
   wasm_store_canister_id?: string;
   upgrade_approval_policy?: BatonUpgradeApprovalPolicy;
+  /** The policy a controller grant needs; two weighed approvals unless configured. */
+  controller_grant_approval_policy?: BatonUpgradeApprovalPolicy;
+  controller_grants?: boolean;
   version?: string;
   /** Days before a pending action expires; 0 turns expiry off. */
   action_expiry_days?: number;
@@ -67,6 +73,8 @@ export interface BatonConfig {
 export interface BatonCommander {
   principal: string;
   capabilities?: string[];
+  /** What the commander's approval counts towards a threshold; records from before weights weigh 1. */
+  weight?: number;
 }
 
 export interface BatonPhaseLogEntry {
@@ -103,8 +111,9 @@ function asText(raw: unknown): string {
   return raw;
 }
 
+/** The Baton's JSON reply; numbers keep their digits as sent for the approval views (jsonText.ts). */
 function parseJsonText<T>(raw: unknown): T {
-  return JSON.parse(asText(raw)) as T;
+  return parseJsonExact(asText(raw)) as T;
 }
 
 /** Baton 1.6.0 answers reads from non-commanders with `{ok: false, error}`. */

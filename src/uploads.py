@@ -8,10 +8,11 @@ back from the store itself, so the record does not rest on the page's word for i
 import chain
 import store
 import wasms
-from model import Event, Upload, orchestra
+from model import Event, Upload, clip, orchestra
 from op import op
 
-ITEMS_MAX = 25  # one row holds them all, and a row is at most 20,000 bytes
+ITEMS_MAX = 25  # one row holds them all, and every read of it parses it whole
+TARGET_MAX = 512  # UTF-8 bytes of an artifact's target, and of its name at most 120
 ERROR_MAX = 300
 KINDS = ("wasm", "bundle")
 REPORTED = ("sending", "done", "failed", "skipped")
@@ -42,6 +43,8 @@ def checked(items):
     out = []
     for it in items:
         kind, target, sha = it.get("kind"), str(it.get("target", "")), str(it.get("sha256", ""))
+        if len(target.encode()) > TARGET_MAX:
+            raise ValueError(f"a target is at most {TARGET_MAX} bytes")
         if kind not in KINDS:
             raise ValueError(f"kind is one of {', '.join(KINDS)}")
         if kind == "wasm" and not target.startswith("/wasm/"):
@@ -50,7 +53,7 @@ def checked(items):
             raise ValueError(f"{target!r} is not a bundle namespace")
         if len(sha) != 64 or not set(sha) <= HEX:
             raise ValueError(f"{target}: sha256 is 64 hex digits")
-        out.append({"name": str(it.get("name") or target)[:120], "kind": kind, "target": target,
+        out.append({"name": clip(str(it.get("name") or target), 120), "kind": kind, "target": target,
                     "size": int(it.get("size", 0)), "sha256": sha, "state": "waiting"})
     return out
 
@@ -70,7 +73,9 @@ def upload_start(principal, args):
         u.items = [{**it, "state": "waiting"} if it["state"] not in ("done", "skipped") else it for it in u.items]
         u.ended = 0
     else:
-        u = Upload(caller=principal, started=now, items=checked(args.get("items")))
+        items = checked(args.get("items"))
+        wasms.check_room(principal)
+        u = Upload(caller=principal, started=now, items=items)
         Event(type="upload_started", caller=principal, ts=now,
               payload={"upload": int(u._id), "artifacts": [it["name"] for it in u.items]})
     u.seen = now
@@ -99,7 +104,7 @@ def upload_item(principal, args):
         found["store_sha256"] = str(args.get("store_sha256", ""))
         found["files"] = int(args.get("files", 0))
     if state == "failed" and "error" not in found:
-        found["error"] = str(args.get("error", ""))[:ERROR_MAX]
+        found["error"] = clip(str(args.get("error", "")), ERROR_MAX)
     # Read the row again after the call to the store: another report may have been saved meanwhile.
     u = load(args["id"])
     items = u.items

@@ -39,12 +39,19 @@ jobs:
             https://github.com/dfinity/pocketic/releases/download/11.0.0/pocket-ic-x86_64-linux.gz
           echo "c5ba1ae43fe59281bc68cde0d45442452ecb1d04aefdf3f320c94d6f08612db3  /tmp/pocket-ic.gz" | sha256sum -c -
           gunzip /tmp/pocket-ic.gz && chmod +x /tmp/pocket-ic
+          # The 0.6 build's own template: ic-basilisk 0.15.1's, pinned by sha256 like the one this branch builds on
+          # (scripts/basilisk_template.py, used by `make build-backend` below).
+          curl -sSfL -o /tmp/cpython-template-0.15.1.wasm \
+            https://github.com/smart-social-contracts/basilisk/releases/download/v0.15.1/cpython_canister_template.wasm
+          echo "031d7a16cbbc290cd0958769ef5e6651d31511ebd4b6042dff24e8f95479a275  /tmp/cpython-template-0.15.1.wasm" \
+            | sha256sum -c -
 
       - name: Build 0.6 (96698d5) and the same with Basilisk's controller shell, to seed it
         run: |
           for v in old seed; do mkdir -p /tmp/$v && git archive 96698d5 | tar -x -C /tmp/$v; done
           printf '\n__basilisk_features__ = ["shell"]\n' >> /tmp/seed/src/main.py
-          for v in old seed; do (cd /tmp/$v && PATH="/tmp/venv-06/bin:$PATH" make build-backend); done
+          for v in old seed; do (cd /tmp/$v && BASILISK_TEMPLATE_WASM=/tmp/cpython-template-0.15.1.wasm \
+            PATH="/tmp/venv-06/bin:$PATH" make build-backend); done
           sha256sum /tmp/old/.basilisk/casals_backend/casals_backend.wasm
 
       - name: Build this branch

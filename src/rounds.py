@@ -53,7 +53,11 @@ def tick():
         if not (yield from run(name)) and (kind, name) not in queue:
             queue.append((kind, name))
     except Exception as e:
-        fail(name, str(e))
+        try:
+            fail(name, str(e))
+        except Exception:
+            pass  # what the round was for is gone (deleted or renamed); the rest of the queue still has to run
+    # A trap (no Exception) skips this, and the IC undoes the round's state back to its last await: the watchdog ends it.
     if running.get((kind, name)) == token:
         del running[(kind, name)]
     kick()

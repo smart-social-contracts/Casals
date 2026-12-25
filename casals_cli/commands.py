@@ -7,7 +7,7 @@ import os
 from casals_cli.bindings import Bindings, find_bindings_for_env, load_bindings, resolve_backend_id
 from casals_cli.catalog import resolve_sheet
 from casals_cli.up import run_up
-from casals_cli.util import emit_error, emit_json
+from casals_cli.util import emit_error, emit_json, shown
 from casals_cli.ic import query_all
 
 
@@ -30,7 +30,7 @@ def cmd_plan(ic, args, project_root: str) -> None:
     if getattr(args, "json", False):
         emit_json(res)
     else:
-        print("\n".join(res.get("plan") or ["nothing to do"]))
+        print(shown("\n".join(res.get("plan") or ["nothing to do"]), lines=True))
 
 
 def cmd_bundle(args) -> None:

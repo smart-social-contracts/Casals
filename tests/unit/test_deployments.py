@@ -162,6 +162,8 @@ LOCKED = {"canister_upgrade": {"wasm": "app@1"}, "canister_snapshot": {}, "canis
 @pytest.mark.parametrize("name", LOCKED)
 def test_nothing_else_changes_a_canister_during_its_deployment(name):
     cid, id = begin()
+    if name == "content_deploy":
+        Canister["api"].kind = "frontend"  # content goes onto a frontend
     assert f"deployment {id} of 'api' is still running" in call(name, canister="api", **LOCKED[name])["error"]
     fake_chain.run_timers()
     assert get(id)["step"] == "done" and Canister["api"].wasm == "app@2"
@@ -295,7 +297,7 @@ def test_who_may_read_and_start():
 def test_the_conductor_is_not_deployed_from_here():
     created()
     Canister["c1"].canister_id = fake_chain.SELF
-    assert "cannot be deployed from here" in call("deployment_start", canister="c1", wasm="app@2")["error"]
+    assert "the conductor's own canister: it does not install code on itself" in call("deployment_start", canister="c1", wasm="app@2")["error"]
 
 
 def slow(monkeypatch, name, when):
@@ -357,5 +359,6 @@ def test_the_first_round_of_a_page_deploy_holds_the_canister(monkeypatch):
         yield
 
     monkeypatch.setattr(content, "sync", sync)
+    Canister["api"].kind = "frontend"  # content goes onto a frontend
     call("content_deploy", canister="api", namespace="web/v1")
     assert "an upgrade of 'api' is still running" in seen[0] and locks.upgrading == {}

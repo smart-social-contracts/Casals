@@ -167,11 +167,22 @@ def baton_done(o, baton_id: str, action_id: str) -> bool:
 
 
 def release_stand(o) -> str | None:
-    """The stand whose baton runs stand releases (orchestration-baton 2.x)."""
+    """The stand this scenario releases: one whose Baton runs stand releases (orchestration-baton 2.x), with the
+    `<stand>-backend` and `<stand>-frontend` it moves, in an orchestra with a bundle to build the release from. Each
+    other stand with such a Baton is named, with why it is left out; the stand-release orchestra must have one."""
+    bundles = (o.sheet.get("registry") or {}).get("bundles") or []
     for sec in o.sheet["sections"]:
         for st in sec.get("stands") or []:
-            if any(c["wasm"].startswith("orchestration-baton@2.") for c in st["canisters"]):
+            if not any(c["wasm"].startswith("orchestration-baton@2.") for c in st["canisters"]):
+                continue
+            names = {c["name"] for c in st["canisters"]}
+            missing = [n for n in (f"{st['name']}-backend", f"{st['name']}-frontend") if n not in names]
+            why = f"it has no {' and no '.join(missing)}" if missing else "" if bundles else "the sheet has no bundle"
+            if not why:
                 return st["name"]
+            print(f"    stand_release: stand {st['name']} left out: {why}")
+    if o.name == "stand-release":
+        raise Fail("stand-release has no stand the release scenario fits")
     return None
 
 

@@ -6,9 +6,16 @@
 # seed/templates/, so there is nothing else to build for the core.
 build: build-backend
 
+# On the CPython template pinned in scripts/basilisk_template.py (fetched once into the cache), so that a
+# commit gives the same wasm here as in a release; basilisk would otherwise take whatever template it finds.
+# PYTHONHASHSEED=0: basilisk orders the method metadata it embeds by Python's hash seed.
 build-backend:
 	python3 scripts/gen_main.py
-	CANISTER_CANDID_PATH=./casals_backend.did python3 -m basilisk casals_backend src/main.py
+	@template="$$(python3 scripts/basilisk_template.py)" && [ -f "$$template" ] || { \
+	  echo "no pinned CPython template: run python3 scripts/basilisk_template.py and see what it says" >&2; exit 1; }; \
+	echo "BASILISK_TEMPLATE_WASM=$$template"; \
+	BASILISK_TEMPLATE_WASM="$$template" PYTHONHASHSEED=0 CANISTER_CANDID_PATH=./casals_backend.did \
+	  python3 -m basilisk casals_backend src/main.py
 	python3 scripts/fix_asset_permission_did.py casals_backend.did
 	python3 scripts/embed_candid_metadata.py .basilisk/casals_backend/casals_backend.wasm casals_backend.did
 
