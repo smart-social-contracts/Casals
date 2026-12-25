@@ -453,10 +453,26 @@ def kept_from_deployment(d):
         keep_governor(d.canister_id, governor_kind(label), row.stand._id if row and row.stand else "")
 
 
+def named_codes(value):
+    """(canister id, label) of every object in ``value``, at any depth, that names both: a sheet's canisters in the
+    audit of orchestra_up, a 0.6 event's."""
+    if isinstance(value, dict):
+        cid, label = value.get("canister_id"), value.get("wasm") or value.get("wasm_key")
+        if isinstance(cid, str) and isinstance(label, str):
+            yield cid, label
+        for v in value.values():
+            yield from named_codes(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from named_codes(v)
+
+
 def kept_from_event(e):
     payload = e.payload if isinstance(e.payload, dict) else {}
     for label in (payload.get("wasm"), payload.get("wasm_key")):
         keep_governor(e.canister_id, governor_kind(label), e.stand_id)
+    for cid, label in named_codes(payload):
+        keep_governor(cid, governor_kind(label))
 
 
 # The rows the backfill of Governor reads after an upgrade, in this order: what an earlier conductor knew of its

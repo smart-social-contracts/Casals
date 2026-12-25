@@ -96,6 +96,9 @@ def test_the_kept_ids_are_filled_after_an_upgrade_from_what_the_rows_say():
                  payload={"stand": "d1", "name": "old-baton", "wasm": BATON_WASM})
     Deployment(canister="moved", canister_id="moved-id", wasm=BATON_WASM, wasm_hash="h", previous="app@1")
     Event(type="canister_create", canister_id="app-id", payload={"wasm": "app@1"})
+    Event(type="orchestra_up", payload={"sections": [{"name": "s", "stands": [{"name": "t", "canisters": [
+        {"name": "t-baton", "canister_id": "sheet-baton-id", "adopted": True, "wasm": BATON_WASM},
+        {"name": "t-api", "canister_id": "sheet-api-id", "wasm": "app@1"}]}]}]})  # a sheet kept whole in the audit
     orchestra().multisig_id = "msig-now"
     assert not list(Governor.load_some(1, 10)) and gone
     _system("governors", 0)
@@ -106,7 +109,7 @@ def test_the_kept_ids_are_filled_after_an_upgrade_from_what_the_rows_say():
     assert not reindex_pending()
     kept = {g.canister_id: g.kind for g in Governor.load_some(1, 100)}
     assert kept == {"b1-id": "baton", "msig": "multisig", "old-baton-id": "baton", "moved-id": "baton",
-                    "msig-now": "multisig"}
+                    "sheet-baton-id": "baton", "msig-now": "multisig"}
     assert Governor["old-baton-id"].stand_id == Stand["d1"]._id
     assert len(KEPT_FROM) == 3 and _system("governors") == 3
 
