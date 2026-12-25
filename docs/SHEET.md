@@ -133,6 +133,18 @@ Rules that span keys:
   the conductor: they act on their own proposals and approvals. A template last
   saved by a section editor who is not a controller therefore no longer
   configures its stands' Batons; a controller saves it again (`section_set`).
+- Whether the writer of a template, or of a canister's `config`, is a controller
+  of the conductor is recorded when they write it (`template_by_controller` in
+  `orchestra_get`), and the rules above ask that, not whether they are one when
+  a stand is built. So a template the deployer wrote through `casals up` keeps
+  configuring its stands after the conductor is handed to its multisig. A
+  controller who is removed leaves their templates working: to withdraw one, a
+  controller saves it again (it becomes theirs) or a section editor changes it
+  (it is then held to the rules as theirs), or the section is deleted.
+  `casals upgrade --templates` lists the templates whose writer is no longer a
+  controller. A row from before this record is asked as before: whether its
+  writer is a controller now. Nobody sets the record: it is not an argument of
+  any call, nor read from a sheet.
 
 ## `sections[]` and `stands[]`
 

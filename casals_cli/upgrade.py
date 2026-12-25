@@ -150,10 +150,15 @@ def resave_templates(ic, backend_id: str, view: dict, sections: list[str], contr
         name, by = sec["name"], sec.get("template_by") or ""
         row = {"canister": f"section {name}"}
         if by:
-            rows.append({**row, "result": "skipped", "detail": f"written by {by}, a controller of the conductor"}
-                        if by in controllers else
-                        {**row, "result": "listed", "detail": f"written by {by}, not a controller of the conductor: "
-                         "not saved here; read it (orchestra_get) and write it with section_set if you vouch for it"})
+            if by in controllers:
+                rows.append({**row, "result": "skipped", "detail": f"written by {by}, a controller of the conductor"})
+            elif sec.get("template_by_controller") == "yes":
+                rows.append({**row, "result": "listed", "detail": f"written by {by} while a controller of the conductor, "
+                             f"and {by} is no longer one: it still configures its stands' Batons and gives their "
+                             "commanders; to withdraw it, save it again as yours (section_set) or delete the section"})
+            else:
+                rows.append({**row, "result": "listed", "detail": f"written by {by}, not a controller of the conductor: "
+                             "not saved here; read it (orchestra_get) and write it with section_set if you vouch for it"})
             continue
         _progress(f"section {name}: its template, from before the conductor kept who wrote it:")
         for line in template_review(sec["template"]):

@@ -10,7 +10,8 @@ from canisters import (check_deposit, check_destroyable, check_policy, check_whi
 from content import check_files, sync
 from grants import rescope, upsert
 from locks import check_free
-from model import Canister, Event, Grant, Section, Stand, check_name, matching, rename, resolve, set_build, size
+from model import (Canister, Event, Grant, Section, Stand, check_name, matching, rename, resolve, set_build, set_writer,
+                   size, wrote, writer_controller)
 from op import op
 from rounds import schedule, step
 
@@ -50,12 +51,13 @@ def member_row(stand, raw):
     name = check_name(raw["name"], f"stand '{stand.name}': member name")
     spec = resolve({k: v for k, v in raw.items() if k not in ("controllers", "config", "name")}, stand)
     # As its writer may set it: a template saved before the conductor checked its members' policies is checked here.
-    policy = check_policy(spec.get("policy") or {}, stand.section.template_by)
+    section = stand.section
+    policy = check_policy(spec.get("policy") or {}, section.template_by, section.template_by_controller)
     c = Canister(name=name, wasm=spec["wasm"], kind=spec.get("kind", "backend"), public=spec.get("public", False),
                  install_arg=spec.get("install_arg"), content=spec.get("content", ""),
                  content_sha256=spec.get("content_sha256", ""), files=spec.get("files", {}),
-                 controllers=raw.get("controllers", []), config=raw.get("config", []), policy=policy,
-                 config_by=stand.section.template_by)
+                 controllers=raw.get("controllers", []), config=raw.get("config", []), policy=policy)
+    set_writer(c, "config_by", section.template_by, section.template_by_controller)  # the template's writer, as recorded
     c.stand = stand
     return c
 
@@ -118,7 +120,8 @@ def build(name):
     for done, c in enumerate(unhanded):
         progress.note(name, "hand_off", c.name, done, len(unhanded))
         yield from hand_off(c, stand)
-    check_commanders(stand.section.template, stand.section.template_by, f"stand:{stand.name}", stand)
+    check_commanders(stand.section.template, stand.section.template_by, f"stand:{stand.name}", stand,
+                     stand.section.template_by_controller)
     commanders = [(chain.canonical(resolve(g["principal"], stand), f"template commander {g['principal']!r}"),
                    g["permissions"]) for g in (stand.section.template or {}).get("commanders", [])]
     for who, perms in commanders:
@@ -139,11 +142,12 @@ def check_principals(template):
             chain.canonical(who, "template commander")
 
 
-def check_commanders(template, writer, scope, stand=None):
+def check_commanders(template, writer, scope, stand=None, recorded=""):
     """The commanders of a stand template are grants its writer gives on every stand the template builds: unless a
-    controller of the conductor wrote it, each holds known keys, no more than the writer holds on ``scope``, and is not
-    the writer's own grant. With ``stand``, its principals as the build resolves them there."""
-    if writer and chain.is_controller(writer):
+    controller of the conductor wrote it (as recorded: writer_controller), each holds known keys, no more than the writer
+    holds on ``scope``, and is not the writer's own grant. With ``stand``, its principals as the build resolves them
+    there."""
+    if writer_controller(writer, recorded):
         return
     for g in (template or {}).get("commanders") or []:
         perms = g.get("permissions") if isinstance(g, dict) else None
@@ -178,6 +182,7 @@ def edit(row, args, scope, principal):
     if "limits" in args and not chain.is_controller(principal):
         raise Unauthorized("only a controller of the conductor sets limits")
     own_limits = limits.clean(args["limits"]) if "limits" in args else None
+    before = row.template if "template" in args and isinstance(row, Section) else None
     if "template" in args and isinstance(row, Section):
         check_template(args["template"])
         check_principals(args["template"])
@@ -200,7 +205,8 @@ def edit(row, args, scope, principal):
     for key in {"description", "policy", "subnet", "template"} & args.keys():
         setattr(row, key, args[key])
     if "template" in args and isinstance(row, Section):
-        row.template_by = principal  # its members' calls stay on their stand unless this principal is orchestra-wide
+        # Its members' calls stay on their stand unless this principal is orchestra-wide (canisters.check_config).
+        wrote(row, "template_by", principal, changed=args["template"] != before)
     if own_limits is not None:
         row.limits = own_limits
 

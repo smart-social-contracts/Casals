@@ -265,7 +265,7 @@ def test_a_template_gives_no_more_than_its_writer_holds():
 
 def test_a_template_from_before_its_writer_was_kept_gives_its_commanders_once_a_controller_saves_it():
     tenants()
-    Section["Tenants"].template_by = ""  # as a conductor from before template_by left it
+    Section["Tenants"].template_by = Section["Tenants"].template_by_controller = ""  # as a conductor from before left it
     call("stand_create", section="Tenants", name="t1")
     run_timers()
     assert "written before the conductor kept who wrote a template" in Stand["t1"].build_error

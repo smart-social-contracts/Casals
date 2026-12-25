@@ -197,3 +197,11 @@ def test_without_a_terminal_a_template_is_saved_only_when_its_section_is_named(m
     assert rows["section Old"] == ("not saved", "no terminal to ask: pass --save-template Old once you have read it")
     out, rows, saved = templates_run(monkeypatch, sections, save_templates=["Older"])
     assert saved == ["Older"] and rows["section Old"][0] == "not saved"
+
+
+def test_a_template_its_writer_saved_while_a_controller_is_listed_once_they_are_no_longer_one(monkeypatch):
+    sections = [{"name": "Left", "template": GIVEN, "template_by": "dep", "template_by_controller": "yes"}]
+    out, rows, saved = templates_run(monkeypatch, sections, save_templates=["Left"], ask=lambda q: True)
+    assert saved == [] and rows["section Left"][0] == "listed"
+    assert "written by dep while a controller of the conductor, and dep is no longer one" in rows["section Left"][1]
+    assert "save it again as yours (section_set) or delete the section" in rows["section Left"][1]

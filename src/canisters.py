@@ -4,11 +4,12 @@ import limits
 import locks
 import snapshots
 import store
-from auth import Unauthorized, find, holds, orchestra_wide, reader_scopes, readable
+from auth import Unauthorized, find, holds, keys, reader_scopes, readable
 from content import check_files, check_hash, check_page
 import sweeper
 from model import (GOVERNANCE, Canister, Event, Stand, Wasm, check_kind, check_name, clip, each, first, governor_kind,
-                   install_text, keep_governor, keep_row, kept_governor, loads, orchestra, rename, resolve)
+                   install_text, keep_governor, keep_row, kept_governor, loads, orchestra, rename, resolve, wrote,
+                   writer_controller)
 from op import op
 
 CREATE_CYCLES = 2_000_000_000_000  # the default deposit; a policy's "create" overrides it (create_deposit)
@@ -79,12 +80,13 @@ def deposit_for(policy, stand):
     return CREATE_CYCLES
 
 
-def check_policy(policy, principal):
+def check_policy(policy, principal, recorded=""):
     """A cycle policy written by ``principal``: its shape (limits.clean_policy), and, unless a controller of the
-    conductor writes it, a creation deposit no larger than the orchestra's own (CREATE_CYCLES where it names none)."""
+    conductor writes it (or, with ``recorded``, wrote it: writer_controller), a creation deposit no larger than the
+    orchestra's own (CREATE_CYCLES where it names none)."""
     limits.clean_policy(policy)
     most = orchestra().policy.get("create") or CREATE_CYCLES
-    if policy.get("create", 0) > most and not chain.is_controller(principal):
+    if policy.get("create", 0) > most and not writer_controller(principal, recorded):
         raise Unauthorized(f"a policy's creation deposit is at most the orchestra's, {tc(most)}, unless a controller of "
                            "the conductor sets it")
     return policy
@@ -289,17 +291,20 @@ def check_deployable(c, principal, w=None):
                            f"on '{c.name}'")
 
 
-def check_config(c, stand, config, controllers, by):
-    """What ``by`` may have the conductor do with ``config`` and ``controllers`` on ``c``."""
-    if not (by and chain.is_controller(by)):  # by is "" on a row kept from before config_by
+def check_config(c, stand, config, controllers, by, recorded=""):
+    """What ``by`` may have the conductor do with ``config`` and ``controllers`` on ``c``. Whether ``by`` is a controller
+    of the conductor is what was recorded when they wrote them (``recorded``, writer_controller); by is "" on a row kept
+    from before config_by. A `*` grant on the whole orchestra counts as it stands now."""
+    controller = writer_controller(by, recorded)
+    if not controller:
         check_governance(c, stand, config)
-    if not orchestra_wide(by):
+    if not (controller or (bool(by) and "*" in keys(by, "orchestra"))):
         check_reach(c, stand, config, controllers)
 
 
 def hand_off(c, stand=None):
     stand = stand or c.stand
-    check_config(c, stand, c.config, c.controllers, c.config_by)
+    check_config(c, stand, c.config, c.controllers, c.config_by, c.config_by_controller)
     for call in resolve(c.config, stand, c.canister_id):
         yield from configure(c, call)
     if (c := still(c)) is None:
@@ -381,7 +386,8 @@ def canister_create(principal, args):
             raise Unauthorized(f"stand '{stand.name}' has its Baton: only a controller of the conductor creates "
                                "another")
     c = new_canister(args, wasm=w.key, kind=w.kind, install_arg=args.get("install_arg"),
-                     controllers=args.get("controllers", []), config=args.get("config", []), config_by=principal)
+                     controllers=args.get("controllers", []), config=args.get("config", []))
+    wrote(c, "config_by", principal)
     try:
         check_ids(c, c.stand, c.config, c.controllers)  # before any cycles go into it
         check_config(c, c.stand, c.config, c.controllers, principal)
@@ -461,7 +467,7 @@ def canister_set(principal, args):
     if stand is not c.stand:
         c.stand = stand
     if "config" in args:
-        c.config_by = principal
+        wrote(c, "config_by", principal, changed=args["config"] != c.config)
     if "name" in args:
         rename(c, args["name"])
     if "content" in args and args["content"] != c.content:

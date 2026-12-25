@@ -35,7 +35,8 @@ def stand_view(s):
 def section_view(s, scopes):
     return {"name": s.name, "description": s.description, "template": s.template, "limits": s.limits,
             # who last wrote the template: "" for one from before the conductor kept it
-            **({"template_by": s.template_by} if scopes is None else {})}
+            **({"template_by": s.template_by, "template_by_controller": s.template_by_controller}
+               if scopes is None else {})}
 
 
 def tree(scopes, args):

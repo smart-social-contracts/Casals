@@ -4,7 +4,7 @@ from auth import KEYS
 from canisters import provision, share_viewers
 from grants import upsert, view
 from model import (Canister, Grant, Section, Stand, Wasm, fitted, keep_governor, keep_row, matching, orchestra, page, page_of,
-                   resolve, set_build)
+                   resolve, set_build, wrote)
 from op import op
 from orchestra import check_principals, monitor_setting, new_read_key
 from rounds import schedule, step
@@ -90,9 +90,9 @@ def orchestra_up(principal, args):
             if cls is Canister and row.adopted:
                 row.vouched = True  # the sheet's controller adopts it
             if cls is Section:
-                row.template_by = principal
+                wrote(row, "template_by", principal)  # the sheet's controller, as one
             if cls is Canister:
-                row.config_by = principal
+                wrote(row, "config_by", principal)
             if parent is not None:
                 setattr(row, type(parent).__name__.lower(), parent)
             if cls is Canister:

@@ -158,6 +158,7 @@ class Section(Entity):
     subnet = String(default="")
     limits = Json({})
     template_by = String(default="")  # who last wrote the template; its members' config_by
+    template_by_controller = String(default="")  # "yes"/"no": was template_by a controller as they wrote it (wrote)
     stands = OneToMany("Stand", "section")
 
 
@@ -218,6 +219,7 @@ class Canister(Entity):
     controllers = Json([])
     config = Json([])
     config_by = String(default="")  # who wrote config and controllers: unless orchestra-wide, they stay on the stand
+    config_by_controller = String(default="")  # "yes"/"no": was config_by a controller as they wrote it (wrote)
     policy = Json({})
     tags = Json([])
     cycles = Integer(default=0)
@@ -327,6 +329,32 @@ class Upload(Entity):
 
 def orchestra():
     return Orchestra["orchestra"] or Orchestra(key="orchestra")
+
+
+def set_writer(row, field, writer, controller):
+    """``row``'s ``field`` ("template_by" or "config_by") and, with it, whether that writer was a controller of the
+    conductor as they wrote it ("yes"/"no", or "" as a row from before the record has it). The only way either is
+    written, so that one never goes without the other."""
+    setattr(row, field, writer)
+    setattr(row, f"{field}_controller", controller)
+
+
+def wrote(row, field, principal, changed=True):
+    """``principal`` saves what ``row``'s ``field`` is the writer of (a section's template, a canister's config). A
+    controller of the conductor is recorded as its writer, as one, on every explicit save: an unchanged save vouches for
+    it. Anyone else is recorded, as no controller, only when the save changes it: an unchanged save by them neither
+    raises nor lowers what was recorded."""
+    controller = bool(principal) and chain.is_controller(principal)
+    if controller or changed:
+        set_writer(row, field, principal, "yes" if controller else "no")
+
+
+def writer_controller(writer, recorded):
+    """Whether ``writer`` counts as a controller of the conductor for what they wrote: as recorded when they wrote it
+    (wrote), or, for a row from before the record, whether they are one now, as before."""
+    if recorded in ("yes", "no"):
+        return recorded == "yes"
+    return bool(writer) and chain.is_controller(writer)
 
 
 GOVERNANCE = ("orchestration-baton@", "orchestration-multisig@")  # the labels of a Baton's and a multisig's code
