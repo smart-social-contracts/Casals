@@ -1,5 +1,4 @@
 import json
-import re
 
 from ic_python_db import Boolean, Database, Entity, Integer, ManyToOne, OneToMany, String
 
@@ -27,17 +26,34 @@ def clip(text, most):
     return text if len(raw) <= most else raw[:most].decode("utf-8", "ignore")
 
 
-# A JSON escape of a surrogate: a pair (high, low) stands for one character, either one alone for none. An escaped
-# backslash is matched first, so that the text after it is not read as an escape.
-SURROGATES = re.compile(r"\\\\|\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})|\\u[dD][89a-fA-F][0-9a-fA-F]{2}")
+HEX = frozenset("0123456789abcdefABCDEF")
 
 
-def _character(m):
-    if m.group(0) == "\\\\":
-        return m.group(0)
-    if m.group(1):
-        return chr(0x10000 + ((int(m.group(1), 16) - 0xD800) << 10) + int(m.group(2), 16) - 0xDC00)
-    return "\ufffd"
+def _unit(text, i):
+    """The UTF-16 code unit of a ``\\uXXXX`` escape at ``text[i]``, or None."""
+    digits = text[i + 2:i + 6]
+    return int(digits, 16) if text.startswith("\\u", i) and len(digits) == 4 and set(digits) <= HEX else None
+
+
+def paired(text):
+    """JSON text with each escaped surrogate pair written as the character it stands for and each lone escaped
+    surrogate as U+FFFD. Any other escape, an escaped backslash among them, is passed over whole."""
+    out, start, i = [], 0, text.find("\\")
+    while i >= 0:
+        unit = _unit(text, i)
+        if unit is not None and 0xD800 <= unit <= 0xDFFF:
+            low = _unit(text, i + 6) if unit <= 0xDBFF else None
+            if low is not None and 0xDC00 <= low <= 0xDFFF:
+                out += [text[start:i], chr(0x10000 + ((unit - 0xD800) << 10) + low - 0xDC00)]
+                start = i + 12
+            else:
+                out += [text[start:i], "\ufffd"]
+                start = i + 6
+            i = start
+        else:
+            i += 6 if unit is not None else 2
+        i = text.find("\\", i)
+    return "".join(out) + text[start:]
 
 
 def loads(text):
@@ -47,7 +63,11 @@ def loads(text):
     if isinstance(text, (bytes, bytearray)):
         text = bytes(text).decode("utf-8")
     if "\\u" in text:
-        text = SURROGATES.sub(_character, text)
+        text = paired(text)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate as it is, which no Candid text carries but a str can
+        text = "".join("\ufffd" if "\ud800" <= ch <= "\udfff" else ch for ch in text)
     return json.loads(text)
 
 

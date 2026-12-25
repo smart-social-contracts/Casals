@@ -172,3 +172,24 @@ def test_a_listing_of_store_files_is_at_most_its_bytes(canister_json, monkeypatc
     assert "name a longer prefix" in call("wasm_upload_end", prefix="/app/")["error"]
     monkeypatch.setattr(wasms, "FILES_BYTES", 10**6)
     assert len(call("wasm_upload_end", prefix="/app/")["files"]) == 40
+
+
+def test_reading_json_of_others_is_cpythons_reading_with_lone_surrogates_as_u_fffd():
+    import random
+
+    from model import loads
+
+    def fixed(value):
+        if isinstance(value, str):
+            return "".join("\ufffd" if "\ud800" <= ch <= "\udfff" else ch for ch in value)
+        if isinstance(value, dict):
+            return {fixed(k): fixed(v) for k, v in value.items()}
+        return [fixed(v) for v in value] if isinstance(value, list) else value
+
+    pieces = ["a", "\u00e9", EMOJI, "\ud83d", "\ude00", "\\", '"', "\\ud83d", "\\u", "u", "\n", "\x00", "\udbff\udfff"]
+    rng = random.Random(25122026)
+    for _ in range(3000):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 12)))
+        for doc in ({"k": text, text: [text]}, text):
+            for wire_text in (DUMPS(doc), DUMPS(doc, ensure_ascii=False)):
+                assert loads(wire_text) == fixed(LOADS(wire_text)), wire_text
