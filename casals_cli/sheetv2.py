@@ -847,6 +847,14 @@ def _validate_canister(canister: dict, path: str, errors: list[str], *, in_secti
         and all(isinstance(k, str) and k.startswith("/") and isinstance(v, str) for k, v in files.items())
     ):
         errors.append(f"{path}.files must map '/key' to text")
+    elif isinstance(files, dict):
+        from casals_cli.bundle import BundleError, check_path  # bundle imports this module
+
+        for key in files:
+            try:
+                check_path(key[1:])
+            except BundleError:
+                errors.append(f"{path}.files: {key!r} must be '/' and a path of named segments (no '', '.' or '..')")
     if "content" in canister or files:
         if kind != "frontend":
             errors.append(f"{path}: content/files are for kind frontend")

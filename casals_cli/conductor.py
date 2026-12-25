@@ -29,6 +29,7 @@ from casals_cli.frontend_bootstrap import (
     icp_project_dir,
     write_icp_project,
 )
+from casals_cli.bundle import BundleError, check_path
 from casals_cli.registry import WASM_PATHS, resolve_bundle, resolve_source
 
 ICP_CANISTER_MAP = {
@@ -168,7 +169,7 @@ def frontend_dist(sheet: dict, *, sheet_dir: str, project_root: str, progress=No
         files = resolve_bundle(source, sheet_dir=sheet_dir, project_root=project_root)
         tmp = tempfile.mkdtemp(prefix="casals-ui-")
         for rel, data in files.items():
-            dest = os.path.join(tmp, str(rel).lstrip("/"))
+            dest = path_inside(tmp, str(rel))
             os.makedirs(os.path.dirname(dest) or tmp, exist_ok=True)
             with open(dest, "wb") as f:
                 f.write(data)
@@ -182,12 +183,23 @@ def frontend_files(sheet: dict, env: str, backend_id: str) -> dict[str, str]:
     return ((resolved.get("conductor") or {}).get("frontend") or {}).get("files") or {}
 
 
+def path_inside(root: str, key: str) -> str:
+    """Where the file ``key`` (``/a/b`` or ``a/b``) goes under ``root``. A key that is not a plain relative path, or
+    whose real path would be outside ``root``, raises BundleError."""
+    rel = check_path(key[1:] if key.startswith("/") else key)
+    dest = os.path.join(root, *rel.split("/"))
+    top = os.path.realpath(root)
+    if os.path.commonpath([top, os.path.realpath(dest)]) != top:
+        raise BundleError(f"{key!r} is outside the folder it is written to")
+    return dest
+
+
 def with_files(dist: str, files: dict[str, str]) -> str:
     """A copy of `dist` with `files` added; the caller deletes it."""
     tmp = tempfile.mkdtemp(prefix="casals-ui-")
     shutil.copytree(dist, tmp, dirs_exist_ok=True)
     for rel, text in files.items():
-        dest = os.path.join(tmp, rel.lstrip("/"))
+        dest = path_inside(tmp, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with open(dest, "w", encoding="utf-8") as f:
             f.write(text)
