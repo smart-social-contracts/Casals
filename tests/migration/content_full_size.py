@@ -103,14 +103,15 @@ class Net:
         return bytes(self.pic.update_call_with_effective_principal(None, effective, method,
                                                                     encode([{"type": typ, "value": value}])))
 
-    def install(self, canister, wasm):
+    def install(self, canister, wasm, arg=None):
         holder, hashes = self.c.holder, []
         for i in range(0, len(wasm), CHUNK):
             reply = self.management(holder, "upload_chunk", _UPLOAD, {"canister_id": holder.bytes, "chunk": wasm[i:i + CHUNK]})
             hashes.append({"hash": decode(reply, _HASH)[0]["value"]["hash"]})
         self.management(canister, "install_chunked_code", _INSTALL, {
             "mode": {"install": None}, "target_canister": canister.bytes, "store_canister": [holder.bytes],
-            "chunk_hashes_list": hashes, "wasm_module_hash": hashlib.sha256(wasm).digest(), "arg": encode([]),
+            "chunk_hashes_list": hashes, "wasm_module_hash": hashlib.sha256(wasm).digest(),
+            "arg": encode([]) if arg is None else arg,
             "sender_canister_version": []})
         self.management(holder, "clear_chunk_store", Types.Record({"canister_id": Types.Principal}),
                         {"canister_id": holder.bytes})
