@@ -230,7 +230,7 @@
                 id="cc-top-custom"
                 class="input font-mono text-xs"
                 bind:value={topCommanderCustom}
-                placeholder="aaaaa-aa"
+                placeholder="the principal or canister id of the top commander"
               />
             </div>
           {/if}

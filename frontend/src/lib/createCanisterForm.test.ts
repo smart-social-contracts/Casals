@@ -58,3 +58,11 @@ test('the baton is installed naming a principal, never a name the conductor woul
   assert.throws(() => buildCreateCanisterPayload('app', { name: 'b', wasm_key: 'orchestration-baton@2.0.0', top_commander: '__custom__', top_commander_custom: '$canister:multisig' }, catalog), /must be a principal/);
   assert.throws(() => buildCreateCanisterPayload('app', { name: 'b', wasm_key: 'orchestration-baton@2.0.0', top_commander: '__custom__', top_commander_custom: 'r7inp-6aaaa-aaaaa-aaabq-caj' }, catalog), /must be a principal/);
 });
+
+test('a new baton\'s top commander is neither the anonymous principal nor the management canister', () => {
+  const catalog = [{ key: 'orchestration-baton@2.0.0', path: '/wasm/baton.wasm.gz', sha256: '', kind: 'backend', type: 'baton', memory_keep: '' }] as Wasm[];
+  const make = (top: string) => () => buildCreateCanisterPayload('app', { name: 'b', wasm_key: 'orchestration-baton@2.0.0', top_commander: '__custom__', top_commander_custom: top }, catalog);
+  assert.throws(make('2vxsx-fae'), /cannot be the anonymous principal/);
+  assert.throws(make('aaaaa-aa'), /cannot be the management canister/);
+  assert.doesNotThrow(make(GOV));
+});

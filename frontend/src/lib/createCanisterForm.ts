@@ -52,6 +52,10 @@ export function parseSignerLines(text: string): string[] {
   return text.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
 }
 
+/** Principals that are never a top commander: anyone at all, and the IC's management canister. */
+const ANONYMOUS_PRINCIPAL = '2vxsx-fae';
+const MANAGEMENT_CANISTER = 'aaaaa-aa';
+
 export interface TopCommanderOption {
   /** the principal the new baton names: a canister id, never a name to be looked up later */
   value: string;
@@ -109,6 +113,8 @@ export function buildCreateCanisterPayload(
   const top = (values.top_commander === '__custom__' ? values.top_commander_custom : values.top_commander)?.trim();
   if (type === 'baton' && top) {
     if (!isPrincipalText(top)) throw new Error(`The top commander must be a principal (a canister id or a user's principal), not ${JSON.stringify(top)}`);
+    if (top === ANONYMOUS_PRINCIPAL) throw new Error('The top commander cannot be the anonymous principal: anybody could then command the baton.');
+    if (top === MANAGEMENT_CANISTER) throw new Error('The top commander cannot be the management canister (aaaaa-aa): it is no one who could command the baton.');
     payload.install_arg = `(record { top_commander = principal "${top}" })`;
   }
   return payload;
