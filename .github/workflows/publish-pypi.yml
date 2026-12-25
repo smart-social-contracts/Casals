@@ -2,7 +2,8 @@
 # Publishing (OIDC): no token. PyPI rejects tokens from reusable workflows, so
 # this file only builds when called (release-verify.yml uploads the `pypi-dist`
 # artifact itself) and builds + uploads on manual dispatch. Trusted publishers
-# on pypi.org: release-verify.yml and publish-pypi.yml.
+# on pypi.org: release-verify.yml and publish-pypi.yml, each in the GitHub
+# environment `pypi`.
 name: Publish to PyPI
 
 on:
@@ -60,6 +61,11 @@ jobs:
     needs: build
     if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
+    # Run by hand from a release tag ("Use workflow from"): the `pypi`
+    # environment allows only those, and asks for its reviewer's approval.
+    environment:
+      name: pypi
+      url: https://pypi.org/p/ic-casals
     permissions:
       contents: read
       id-token: write
