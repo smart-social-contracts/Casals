@@ -1,5 +1,7 @@
-"""Upgrade a released Casals 0.7.1 or 0.8 conductor to this branch, on PocketIC, and check that it keeps its rows and
-then holds them to this branch's rules with their defaults.
+"""Upgrade a released Casals 0.7.1 or 0.8 conductor (or one of this branch's, f755540 as staging runs it) to this
+branch, on PocketIC, and check that it keeps its rows and then holds them to this branch's rules with their defaults.
+An old conductor of this branch refuses an upper-case id and a public code's slot, and vouches for a controller's
+register: the test opens none of those there, and expects the vouching.
 
     python3 tests/migration/from_0_8.py --old <released conductor wasm> --new <this branch's wasm>
 
@@ -49,6 +51,7 @@ DEFAULTS = {"stand_canisters": 128, "stand_creations_per_day": 10, "canister_top
             "notification_addresses": 100}
 TC = 10**12
 failures = []
+KEPT_SLOTS = [True]  # emptied when the old conductor opens no slot for a code that has been public (this branch's do not)
 
 
 def check(what, got, want):
@@ -99,8 +102,12 @@ def fill(c):
     ok(c.run("canister_register", {"stand": "web", "name": "web-frontend", "canister_id": web, "kind": "frontend"}),
        "register web")
     ok(c.run("canister_register", {"stand": "api", "name": "api-backend", "canister_id": api}), "register api")
-    ok(c.run("canister_register", {"stand": "api", "name": "loud", "canister_id": loud.upper()}),
-       "register an upper-case id")
+    upper = c.run("canister_register", {"stand": "api", "name": "loud", "canister_id": loud.upper()})
+    if "not a principal in its canonical text" in (upper.get("error") or ""):  # a conductor of this branch, as the old
+        ok(c.run("canister_register", {"stand": "api", "name": "loud", "canister_id": loud}), "register its canonical id")
+        loud = None  # no upper-case row to carry over
+    else:
+        ok(upper, "register an upper-case id")
     ok(c.run("grant_set", {"scope": "stand:web", "principal": ANN,
                            "permissions": ["canister.create", "canister.config", "cycles.top_up", "stand.edit"],
                            "calls": [{"canister_id": web, "method": "greet"}]}), "stand grant")
@@ -113,8 +120,11 @@ def fill(c):
     ok(c.run("me_set", {"email": "ann@example.org"}, ANN), "notification address")
     ok(c.run("wasm_authorize", {"key": "app@1", "path": "/wasm/app@1", "sha256": "ab" * 32}), "wasm row")
     for scope, code in (("stand:web", PUBLIC_CODE), ("stand:api", checksum(EXAMPLE_CODE))):
-        ok(c.run("grant_set", {"scope": scope, "principal": code, "permissions": ["canister.config"]}),
-           f"an open slot at {scope} for a code that has been public")
+        slot = c.run("grant_set", {"scope": scope, "principal": code, "permissions": ["canister.config"]})
+        if "has been public" in (slot.get("error") or ""):  # a conductor of this branch, as the old: none is opened
+            KEPT_SLOTS.clear()
+            continue
+        ok(slot, f"an open slot at {scope} for a code that has been public")
     return web, api, loud
 
 
@@ -169,13 +179,19 @@ def use(c, web, api, loud):
     check("nothing was created", sorted(cn["name"] for cn in c.run("orchestra_get", {}, query=True)["canisters"]),
           names)
 
-    contains("a canister registered before the upgrade gets no refill", c.run("cycles_top_up", {"canister": "web-frontend"},
-                                                                             MONITOR), "is not its stand's own")
+    first = c.run("cycles_top_up", {"canister": "web-frontend"}, MONITOR)
+    vouched_before = loud is None  # an old conductor of this branch: its controller's register vouched already
+    if vouched_before:
+        check("a canister a controller registered before the upgrade is vouched for, and refilled",
+              first.get("topped_up", [{}])[0].get("topped_up"), 10**9)
+    else:
+        contains("a canister registered before the upgrade gets no refill", first, "is not its stand's own")
     check("a controller registers it again, which vouches for it", c.run("canister_register", {
         "stand": "web", "name": "web-frontend", "canister_id": web, "kind": "frontend"}).get("vouched"), True)
-    refills = [c.run("cycles_top_up", {"canister": "web-frontend"}, MONITOR) for _ in range(9)]
-    check("eight refills a day", [r.get("topped_up", [{}])[0].get("topped_up") for r in refills[:8]], [10**9] * 8)
-    contains("the ninth is refused", refills[8], "may get 8 top-ups")
+    left = 7 if vouched_before else 8  # the day's eight, the first one counted when it was refilled above
+    refills = [c.run("cycles_top_up", {"canister": "web-frontend"}, MONITOR) for _ in range(left + 1)]
+    check("eight refills a day", [r.get("topped_up", [{}])[0].get("topped_up") for r in refills[:left]], [10**9] * left)
+    contains("the ninth is refused", refills[left], "may get 8 top-ups")
     events = c.run("orchestra_events", {"type": "topup_limit_reached"}, query=True).get("events", [])
     check("the operator sees it once", len(events), 1)
 
@@ -196,14 +212,15 @@ def use(c, web, api, loud):
     check("read on the canister as their characters", next(s["description"] for s in c.run(
         "orchestra_get", {}, query=True)["sections"] if s["name"] == "Product"), "\U0001F600 and \ufffd")
 
-    contains("the upper-case row cannot be acted on", c.run("canister_start", {"canister": "loud"}),
-             f"is not a principal in its canonical text (did you mean {loud}?)")
-    ok(c.run("canister_delete", {"canister": "loud"}), "delete the upper-case row")
-    ok(c.run("canister_register", {"stand": "api", "name": "loud", "canister_id": loud}), "register its canonical id")
+    if loud:  # an old conductor that took the upper-case id
+        contains("the upper-case row cannot be acted on", c.run("canister_start", {"canister": "loud"}),
+                 f"is not a principal in its canonical text (did you mean {loud}?)")
+        ok(c.run("canister_delete", {"canister": "loud"}), "delete the upper-case row")
+        ok(c.run("canister_register", {"stand": "api", "name": "loud", "canister_id": loud}), "register its canonical id")
     check("the canonical row acts", c.run("canister_start", {"canister": "loud"}).get("ok"), True)
 
     slots = [("stand:api", checksum(EXAMPLE_CODE), ("canister.config",)),
-             ("stand:web", PUBLIC_CODE, ("canister.config",))]
+             ("stand:web", PUBLIC_CODE, ("canister.config",))] if KEPT_SLOTS else []
     check("the open slots read back", open_slots(c), slots)
     contains("a code that has been public claims nothing", c.run("grant_claim", {"code": EXAMPLE_CODE}, BOB),
              "has been public")
@@ -235,7 +252,8 @@ def main():
     c.wait()
     web, api, loud = fill(c)
     before = rows(c)
-    check("the release kept the upper-case id", before[("canister", "loud")]["canister_id"], loud.upper())
+    if loud:
+        check("the release kept the upper-case id", before[("canister", "loud")]["canister_id"], loud.upper())
 
     check("upgrade to this branch", c.install(a.new, "upgrade"), "")
     c.wait()
