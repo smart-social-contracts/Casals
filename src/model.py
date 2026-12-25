@@ -334,6 +334,21 @@ def reindex_batch():
     return _system("indexes") >= len(INDEXES) and bool(_system("props_moved"))
 
 
+NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+NAME_MAX = 100
+
+
+def check_name(name, what):
+    """A name the conductor keeps for a section, a stand or a canister, and writes into grants' scopes, `$tokens`, install
+    arguments, config calls and files: letters, digits, '.', '-' and '_', at most 100, starting with a letter or digit.
+    Nothing in it can end a quoted text, start a `$token` or a `{placeholder}`, or split a grant's key."""
+    if not isinstance(name, str) or not name or len(name) > NAME_MAX or not set(name) <= NAME_CHARS or \
+            not name[0].isalnum():
+        raise ValueError(f"{what} {name!r}: a name is letters, digits, '.', '-' and '_', at most {NAME_MAX}, starting "
+                         "with a letter or digit")
+    return name
+
+
 def rename(row, name):
     # ic-python-db keeps the old alias mapping when the alias field changes.
     row.db().delete(row._alias_key(), row.name)

@@ -8,7 +8,7 @@ import store
 from auth import Unauthorized, find, holds, orchestra_wide
 from content import check_hash, check_page
 import sweeper
-from model import Canister, Event, Stand, Wasm, each, first, orchestra, rename, resolve
+from model import Canister, Event, Stand, Wasm, check_name, each, first, orchestra, rename, resolve
 from op import op
 
 CREATE_CYCLES = 2_000_000_000_000  # the default deposit; a policy's "create" overrides it (create_deposit)
@@ -283,6 +283,7 @@ def destroy(c):
 
 
 def unused(name):
+    check_name(name, "canister name")
     if Canister[name]:
         raise ValueError(f"canister '{name}' already exists")
     return name

@@ -201,3 +201,37 @@ def test_a_stand_role_is_a_canister_of_that_stand_only():
     assert [c.name for c in Stand["t1"].canisters] == []
     assert resolve("$stand.backend", Stand["t1"]) == "$stand.backend"  # another stand's row is not this stand's role
     assert resolve("$stand.backend", Stand["d1"]) == "$stand.backend"  # nor is it d1's: d1-backend does not exist
+
+
+BAD_NAMES = ['t"1', "t$self", "t{n}", "t 1", "t|1", "t\\\\1", "-t1", "", "x" * 101, "tè"]
+
+
+def test_a_name_is_letters_digits_dots_dashes_and_underscores():
+    tenants()
+    grant("inst", "section:Tenants", "stand.create", "stand.edit", "section.edit")
+    grant("inst", "stand:d1", "canister.create", "canister.config")
+    for name in BAD_NAMES:
+        out = call("stand_create", "inst", section="Tenants", name=name)
+        assert "a name is letters, digits, '.', '-' and '_'" in out["error"], name
+        assert Stand[name] is None if name else True
+        out = call("canister_create", "inst", stand="d1", name=name, wasm="app@1")
+        assert "a name is letters" in out["error"], name
+    call("stand_create", "inst", section="Tenants", name="t1.a_b-2")
+    run_timers()
+    assert Stand["t1.a_b-2"].built_at
+    assert "a name is letters" in call("stand_set", "inst", stand="t1.a_b-2", name="t1:x")["error"]
+    assert "a name is letters" in call("section_set", "inst", section="Tenants", name="Ten ants")["error"]
+    assert "a name is letters" in call("canister_set", "inst", canister="c1", name="c1$x")["error"]
+    assert "a name is letters" in call("section_create", name="s|x")["error"]
+
+
+def test_a_numbered_member_is_numbered_with_digits():
+    tenants()
+    call("stand_create", section="Tenants", name="t1")
+    run_timers()
+    for member in ("t1-worker-$self", "t1-worker-", "t1-worker-1a", "t1-worker-{n}"):
+        out = call("stand_grow", stand="t1", members=[member])
+        assert "not an optional row of the 'Tenants' template" in out["error"], member
+    assert call("stand_grow", stand="t1", members=["t1-worker-12"])["ok"]
+    run_timers()
+    assert Canister["t1-worker-12"].status == "ready" and Stand["t1"].built_at

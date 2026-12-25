@@ -6,7 +6,7 @@ from canisters import check_deposit, deposit_for, destroy, hand_off, provision, 
 from content import sync
 from grants import rescope, upsert
 from locks import check_free
-from model import Canister, Event, Grant, Section, Stand, matching, rename, resolve, set_build
+from model import Canister, Event, Grant, Section, Stand, check_name, matching, rename, resolve, set_build
 from op import op
 from rounds import schedule, step
 
@@ -17,10 +17,16 @@ def members(stand, wanted=None):
     out = []
     for spec in stand.section.template["canisters"]:
         name = spec["name"].replace("{stand}", stand.name)
-        pre, _, post = name.partition("{n}")
-        names = [m for m in wanted if m.startswith(pre) and m.endswith(post)] if spec.get("optional") else [name]
+        names = [m for m in wanted if numbered(name, m)] if spec.get("optional") else [name]
         out += [{**spec, "name": n} for n in names]
     return out
+
+
+def numbered(pattern, member):
+    """Whether ``member`` is ``pattern`` (a template row's name, its stand filled in) with digits for its `{n}`."""
+    pre, _, post = pattern.partition("{n}")
+    n = member[len(pre):len(member) - len(post)] if len(member) > len(pre) + len(post) else ""
+    return member.startswith(pre) and member.endswith(post) and n.isdigit()
 
 
 def template_row(stand, spec):
@@ -36,8 +42,10 @@ def template_row(stand, spec):
 
 
 def member_row(stand, raw):
-    spec = resolve({k: v for k, v in raw.items() if k not in ("controllers", "config")}, stand)
-    c = Canister(name=spec["name"], wasm=spec["wasm"], kind=spec.get("kind", "backend"), public=spec.get("public", False),
+    # The name as the template and the stand give it: `$tokens` in it are not resolved, so a build finds the row again.
+    name = check_name(raw["name"], f"stand '{stand.name}': member name")
+    spec = resolve({k: v for k, v in raw.items() if k not in ("controllers", "config", "name")}, stand)
+    c = Canister(name=name, wasm=spec["wasm"], kind=spec.get("kind", "backend"), public=spec.get("public", False),
                  install_arg=spec.get("install_arg"), content=spec.get("content", ""),
                  content_sha256=spec.get("content_sha256", ""), files=spec.get("files", {}),
                  controllers=raw.get("controllers", []), config=raw.get("config", []), policy=spec.get("policy") or {},
@@ -107,6 +115,7 @@ def edit(row, args, scope, principal):
         raise Unauthorized("only a controller of the conductor sets limits")
     own_limits = limits.clean(args["limits"]) if "limits" in args else None
     if "name" in args:
+        check_name(args["name"], f"{scope} name")
         if type(row)[args["name"]]:
             raise ValueError(f"'{args['name']}' already exists")
         rescope(f"{scope}:{row.name}", f"{scope}:{args['name']}")
@@ -123,6 +132,7 @@ def edit(row, args, scope, principal):
 
 @op("controller")
 def section_create(principal, args):
+    check_name(args["name"], "section name")
     if Section[args["name"]]:
         raise ValueError(f"section '{args['name']}' already exists")
     edit(Section(name=args["name"]), {k: v for k, v in args.items() if k != "name"}, "section", principal)
@@ -149,6 +159,7 @@ def stand_create(principal, args):
         raise ValueError(f"stand '{stand.name}' is in section '{stand.section.name}'")
     created = stand is None
     if created:
+        check_name(args["name"], "stand name")
         subnet = chain.subnet(args.get("subnet", ""))
         stand = Stand(name=args["name"], description=args.get("description", ""), subnet=subnet)
         stand.section = section
@@ -177,8 +188,7 @@ def stand_grow(principal, args):
 
 def optional(stand, member):
     for spec in stand.section.template["canisters"]:
-        pre, _, post = spec["name"].replace("{stand}", stand.name).partition("{n}")
-        if spec.get("optional") and member.startswith(pre) and member.endswith(post):
+        if spec.get("optional") and numbered(spec["name"].replace("{stand}", stand.name), member):
             return True
     return False
 
