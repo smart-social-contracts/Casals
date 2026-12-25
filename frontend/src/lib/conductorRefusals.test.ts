@@ -19,12 +19,16 @@ const adoptedBare = row('legacy', 'renrk-eyaaa-aaaaa-aaada-cai', '', { adopted: 
 const frontend = { ...row('app-frontend', 'rdmx6-jaaaa-aaaaa-aaadq-cai', 'certified-assets@1'), kind: 'frontend' as const };
 
 describe('what the conductor refuses a caller who is not its controller', () => {
-  it('calls and browsing on a Baton, a multisig or one of its own canisters', () => {
-    for (const c of [baton, committee, row('store', ctx.storeId, ''), row('mgmt', 'aaaaa-aa', '')]) {
-      assert.match(conductorRefusal('call', c, ctx) ?? '', /only a controller of the conductor calls it through the conductor/);
-      assert.ok(conductorRefusal('browse', c, ctx));
+  it('calls and browsing on a Baton, a multisig, an adopted canister or one of its own canisters', () => {
+    const registered = row('theirs', 'r7inp-6aaaa-aaaaa-aaabq-cbi', 'app@1', { adopted: true });
+    const vouchedBare = { ...adoptedBare, vouched: true };
+    for (const c of [baton, committee, row('store', ctx.storeId, ''), row('mgmt', 'aaaaa-aa', ''), registered, vouchedBare]) {
+      assert.match(conductorRefusal('call', c, ctx) ?? '', /only a controller of the conductor may call it through the conductor/);
+      assert.match(conductorRefusal('browse', c, ctx) ?? '', /may browse it through the conductor/);
     }
     assert.equal(conductorRefusal('call', app, ctx), null);
+    assert.equal(conductorRefusal('browse', { ...registered, vouched: true }, ctx), null);
+    assert.equal(conductorRefusal('call', vouchedBare, { ...ctx, isController: true }), null);
     assert.equal(callRefusal('__shell__', app, { ...ctx, isController: true }), '__ methods cannot be called here');
   });
 
@@ -35,6 +39,11 @@ describe('what the conductor refuses a caller who is not its controller', () => 
     assert.match(conductorRefusal('deploy', committee, ctx) ?? '', /may install code on it here/);
     assert.match(conductorRefusal('deploy', adoptedBare, ctx) ?? '', /is an adopted canister: only a controller of the conductor installs code on it/);
     assert.equal(conductorRefusal('stop', app, ctx), null);
+    for (const act of ['start', 'stop', 'snapshot', 'restore'] as const) {
+      for (const c of [adoptedBare, { ...adoptedBare, vouched: true }, row('theirs', 'r7inp-6aaaa-aaaaa-aaabq-cbi', 'app@1', { adopted: true })]) {
+        assert.match(conductorRefusal(act, c, ctx) ?? '', new RegExp(`may ${act} it through the conductor`), `${act} ${c.name}`);
+      }
+    }
   });
 
   it('the conductor never acts on itself, for anyone', () => {

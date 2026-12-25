@@ -53,16 +53,19 @@ const VERB: Record<'start' | 'stop' | 'snapshot' | 'restore' | 'deploy' | 'destr
   start: 'start', stop: 'stop', snapshot: 'snapshot', restore: 'restore', deploy: 'install code on', destroy: 'destroy',
 };
 
+/** check_reached: anyone but a controller of the conductor calls, browses, starts, stops, snapshots or restores through
+ * the conductor only a stand's own canister that runs code the conductor knows, and not a Baton or a multisig. The
+ * conductor also knows a Baton by the ids it keeps, which rows do not show; a row registered again with no code is
+ * refused here as an adopted canister. */
+function reachedRefusal(what: string, c: Row, ctx: RefusalContext): string | null {
+  if (ctx.isController || (!isGoverned(c) && !isGovernance(c, ctx) && isStandsOwn(c, ctx))) return null;
+  return `'${c.name}' is a Baton, a multisig, an adopted canister or one of the conductor's own canisters: only a controller of the conductor may ${what} it through the conductor`;
+}
+
 /** The conductor's refusal of `act` on `c` for this caller, or null when it would go ahead. */
 export function conductorRefusal(act: ConductorAct, c: Row, ctx: RefusalContext): string | null {
   const name = c.name;
-  if (act === 'call' || act === 'browse') {
-    if (ctx.isController) return null;
-    if (isGovernance(c, ctx) || (!!c.canister_id && neverOwn(ctx).has(c.canister_id))) {
-      return `'${name}' is a Baton, a multisig or one of the conductor's own canisters: only a controller of the conductor calls it through the conductor`;
-    }
-    return null;
-  }
+  if (act === 'call' || act === 'browse') return reachedRefusal(act, c, ctx);
   if (act === 'bundle') {
     if (c.kind !== 'frontend') return `'${name}' is a ${c.kind}: content goes onto a frontend`;
     if (!!c.canister_id && c.canister_id === ctx.storeId) {
@@ -79,6 +82,7 @@ export function conductorRefusal(act: ConductorAct, c: Row, ctx: RefusalContext)
   if (isGovernance(c, ctx)) {
     return `'${name}' is a Baton or a multisig: only a controller of the conductor may ${what} it here; anyone else goes through its proposals`;
   }
+  if (act === 'start' || act === 'stop' || act === 'snapshot' || act === 'restore') return reachedRefusal(act, c, ctx);
   if (act === 'deploy' && isGoverned(c)) return `'${name}' is an adopted canister: only a controller of the conductor installs code on it`;
   // check_destroyable: anyone but a controller destroys a stand's own canisters only.
   if (act === 'destroy' && (neverOwn(ctx).has(c.canister_id) || !isStandsOwn(c, ctx))) {
