@@ -362,3 +362,26 @@ def test_the_audit_of_orchestra_up_keeps_no_slot():
     big["grants"]
     assert "ab" * 4 not in wire(kept(big))  # nor in the cut of a list too long to keep whole
     assert kept(Args({"scope": "stand:d1", "principal": slot}))["principal"] == slot  # a grant op's own slot
+
+
+def test_a_slot_under_a_scope_that_names_nothing_now_is_hidden_and_the_events_still_read():
+    from model import Section
+
+    funded()
+    grant("ann", "orchestra", "cycles.top_up")  # reads every event, assigns nothing
+    gone_section = Section(name="gone-section")
+    gone_stand = Stand(name="gone-stand")
+    gone_stand.section = Section["s1"]
+    gone_stand.delete()
+    gone_section.delete()
+    slot = "sha256:" + "ef" * 32
+    scopes = ["stand:gone-stand", "section:gone-section", "zzz", "stand:"]
+    Event(type="orchestra_up", payload={"grants": [{"scope": s, "principal": slot} for s in scopes]})
+    for s in scopes:
+        Event(type="grant_set", payload={"scope": s, "principal": slot})
+    out = call("orchestra_events", "ann")
+    assert out["ok"], out
+    shown = wire([e["payload"] for e in out["events"] if e["type"] in ("orchestra_up", "grant_set")])
+    assert "ef" * 8 not in shown and shown.count("sha256:hidden") == 2 * len(scopes)
+    shown = wire([e["payload"] for e in call("orchestra_events")["events"]])  # a controller sees them
+    assert shown.count(slot) == 2 * len(scopes)

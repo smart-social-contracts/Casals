@@ -123,8 +123,13 @@ def orchestra_events(principal, args):
     assigns = {}
 
     def may_assign(scope):
+        """Whether the reader may assign grants at ``scope``. A scope that names nothing now (a stand or a section
+        deleted since, or no scope at all) is one no reader but a controller sees a slot under."""
         if scope not in assigns:
-            assigns[scope] = holds(principal, "grant.assign", scope)
+            try:
+                assigns[scope] = holds(principal, "grant.assign", scope)
+            except Exception:
+                assigns[scope] = chain.is_controller(principal)
         return assigns[scope]
 
     def payload(e):
