@@ -450,3 +450,14 @@ def test_a_run_whose_every_answer_comes_in_time_keeps_its_claim(ic, monkeypatch)
     assert not reply["ok"] and "already in progress" in reply["error"]
     assert _finish(ic, run_, waiting)["ok"]
     assert _stored_status() == STATUS_SNAPSHOTTING
+
+
+def test_a_member_whose_status_cannot_be_read_ends_the_action_at_pre_flight_and_frees_the_stand(ic, monkeypatch):
+    _clocked(monkeypatch)
+    main._save_action(action("APPROVED", proposed_at=1_700_000_000 * 10**9))
+    ic.fail[("canister_status", B)] = "unreadable"
+    reply = json.loads(drive(ic, main._execute_action_gen("7")))
+    assert not reply["ok"] and "not readable" in reply["error"]
+    assert _stored_status() == "REJECTED_PREFLIGHT"
+    assert "7" not in main.open_ids(main._open)
+    assert all(c["status"] == "running" and c["module"] == OLD for c in ic.canisters.values())

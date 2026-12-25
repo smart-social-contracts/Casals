@@ -271,7 +271,12 @@ def phase_pre_flight_gen(
         cid = target["canister_id"]
         expected_pre = (target.get("expected_module_hash") or "").lower()
         st_res = yield management_canister.canister_status({"canister_id": _principal(cid)})
-        st = _unwrap(st_res)
+        try:
+            st = _unwrap(st_res)
+        except RuntimeError as exc:  # nothing was changed yet: the action ends here instead of staying open
+            detail = f"status of {cid} not readable: {exc}"
+            append_phase_log(record, phase_entry("PRE_FLIGHT", _now(), "failed", detail))
+            return False, detail
         module_hash = _hex_blob(st.get("module_hash") if isinstance(st, dict) else getattr(st, "module_hash", None))
         if expected_pre and module_hash != expected_pre.lower():
             detail = f"module_hash drift on {cid}: expected {expected_pre}, got {module_hash}"
