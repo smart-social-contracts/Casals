@@ -29,7 +29,7 @@ from casals_cli.frontend_bootstrap import (
     icp_project_dir,
     write_icp_project,
 )
-from casals_cli.bundle import BundleError, check_path
+from casals_cli.bundle import BundleError, check_path, refuse_links
 from casals_cli.registry import WASM_PATHS, resolve_bundle, resolve_source
 
 ICP_CANISTER_MAP = {
@@ -196,8 +196,10 @@ def path_inside(root: str, key: str) -> str:
 
 def with_files(dist: str, files: dict[str, str]) -> str:
     """A copy of `dist` with `files` added; the caller deletes it."""
+    refuse_links(dist)
     tmp = tempfile.mkdtemp(prefix="casals-ui-")
-    shutil.copytree(dist, tmp, dirs_exist_ok=True)
+    shutil.copytree(dist, tmp, symlinks=True, dirs_exist_ok=True)
+    refuse_links(tmp)
     for rel, text in files.items():
         dest = path_inside(tmp, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)

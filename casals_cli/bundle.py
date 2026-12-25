@@ -102,20 +102,35 @@ def validate(files: dict[str, bytes]) -> None:
 # ── directories ──────────────────────────────────────────────────────────────
 
 
-def read_dir(root: str) -> dict[str, bytes]:
-    """Every regular file under ``root`` (symlinks followed), keyed by its
-    forward-slash relative path, sorted. A manifest already on disk is skipped:
-    it is regenerated."""
+def refuse_links(root: str) -> None:
+    """Raise BundleError if anything under the folder ``root`` is a symbolic link or not a regular file or folder:
+    what is published from a folder is the files in it, never what a link points at."""
     if not os.path.isdir(root):
         raise BundleError(f"not a directory: {root}")
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        for name in dirnames + filenames:
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if os.path.islink(full):
+                raise BundleError(f"{root}: {rel} is a symbolic link; a published folder holds only regular files")
+            if name in filenames and not os.path.isfile(full):
+                raise BundleError(f"{root}: {rel} is not a regular file")
+
+
+def read_dir(root: str) -> dict[str, bytes]:
+    """Every regular file under ``root``, keyed by its forward-slash relative path, sorted. A folder that holds a
+    symbolic link is refused (refuse_links). A manifest already on disk is skipped: it is regenerated."""
+    refuse_links(root)
     out: dict[str, bytes] = {}
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         dirnames.sort()
         for fn in sorted(filenames):
             full = os.path.join(dirpath, fn)
             rel = check_path(os.path.relpath(full, root))
             if rel == MANIFEST_NAME:
                 continue
+            if os.path.islink(full):
+                raise BundleError(f"{root}: {rel} is a symbolic link; a published folder holds only regular files")
             with open(full, "rb") as f:
                 out[rel] = f.read()
     return dict(sorted(out.items()))

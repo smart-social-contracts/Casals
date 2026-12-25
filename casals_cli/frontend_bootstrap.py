@@ -12,6 +12,7 @@ import urllib.parse
 from casals_cli.sheetv2 import CONDUCTOR_NAMES
 
 from casals_cli.bindings import bindings_dir
+from casals_cli.bundle import refuse_links
 from casals_cli.multisig import ensure_control
 
 ASSET_CANISTERS = {
@@ -118,7 +119,9 @@ def write_icp_project(
     for icp_name, target in dists.items():
         dest = os.path.join(project_dir, f"{icp_name}_dist")
         shutil.rmtree(dest, ignore_errors=True)
-        shutil.copytree(target, dest)
+        refuse_links(target)
+        shutil.copytree(target, dest, symlinks=True)
+        refuse_links(dest)
         policy = os.path.join(dest, ".ic-assets.json5")
         if _is_local_network(network_url) and os.path.isfile(policy):
             with open(policy, encoding="utf-8") as f:
