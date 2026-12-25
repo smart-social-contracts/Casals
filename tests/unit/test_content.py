@@ -255,3 +255,37 @@ def test_content_goes_onto_a_frontend_and_odd_arguments_leave_no_lock():
         assert "namespace and bundle_sha256 are text" in call("content_deploy", canister="web", namespace=bad)["error"]
     assert locks.upgrading == {}
     assert call("content_deploy", canister="web", namespace="web/v1")["ok"]
+
+
+def test_a_round_hashes_no_files_bytes(monkeypatch):
+    """hashlib costs some 85,000 instructions a byte on the canister: a round that hashed 1.7 MB of files would trap.
+    The store's own sha256 of each file, and the target's check of what it is sent, stand in for it."""
+    import content
+
+    hashed = []
+    real = content.sha
+    monkeypatch.setattr(content, "sha", lambda data: hashed.append(len(data)) or real(data))
+    cid = frontend(3)
+    big = bytes(range(256)) * 8192  # 2 MiB
+    state["store"]["/web/v1/big.bin"] = big
+    out = call("content_deploy", canister="web", namespace="web/v1")
+    assert out["status"] == "done", out
+    assert state["canisters"][cid]["assets"]["/big.bin"] == big
+    assert hashed and max(hashed) < 1000, hashed  # the bundle's list of hashes and the per-deployment text, no file
+
+
+def test_a_file_changed_in_the_store_between_two_rounds_is_refused(monkeypatch):
+    import content
+
+    monkeypatch.setattr(content, "MAX_FILES", 1)
+    cid = frontend(3)
+    out = call("content_deploy", canister="web", namespace="web/v1")
+    assert (out["status"], out["remaining"]) == ("running", 3), out
+    assert set(state["canisters"][cid]["assets"]) == {"/f00.js"}
+    state["store"]["/web/v1/f01.js"] = b"other bytes"  # under the same key, after the bundle was listed
+    run_timers()
+    done = call("content_status")["deploys"][0]
+    changed = hashlib.sha256(b"other bytes").hexdigest()
+    assert done["status"] == "failed" and f"store file /web/v1/f01.js is {changed[:12]}, not the " in done["error"]
+    assert "it changed in the store since; deploy the bundle again" in done["error"]
+    assert "/f01.js" not in state["canisters"][cid]["assets"]

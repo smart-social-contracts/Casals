@@ -265,9 +265,21 @@ def assets(cid):
     return state["store"] if cid == "store" else canister(cid).setdefault("assets", {})
 
 
+class Changed(ValueError):
+    """store.Changed, as the fake store raises it."""
+
+    def __init__(self, key, found):
+        super().__init__(f"store file {key} is {found[:12] or 'without a sha256'}")
+        self.key, self.found = key, found
+
+
 @gen
-def read(cid, key):
-    return assets(cid)[key]
+def read(cid, key, sha256=None):
+    """As store.read: with ``sha256``, the store's own hash of the file must be it."""
+    data = assets(cid)[key]
+    if sha256 is not None and sha(data) != sha256:
+        raise Changed(key, sha(data))
+    return data
 
 
 @gen

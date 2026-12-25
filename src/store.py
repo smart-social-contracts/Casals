@@ -106,9 +106,23 @@ class Assets(Service):
     def get_chunk(self, arg: ChunkArg) -> Chunk: ...
 
 
-def read(store_id, key):
+class Changed(ValueError):
+    """The store holds ``key`` with another sha256 than the one asked for (``found``, "" for none)."""
+
+    def __init__(self, key, found):
+        super().__init__(f"store file {key} is {found[:12] or 'without a sha256'}")
+        self.key, self.found = key, found
+
+
+def read(store_id, key, sha256=None):
+    """``key``'s bytes as the store holds them. With ``sha256`` (hex), only the file of that hash: the store gives its own
+    sha256 of the file with the first chunk, and refuses each later chunk asked for under another (get_chunk), so a
+    file that changed in between is never put together. Nothing is hashed here: hashlib costs some 85,000 instructions a
+    byte on the canister, and the asset canister that takes the bytes checks them against the sha256 it is given."""
     svc = Assets(Principal.from_str(store_id))
     got = chain.ok((yield svc.get({"key": key, "accept_encodings": ["identity"]})))
+    if sha256 is not None and (bytes(got["sha256"]).hex() if got["sha256"] else "") != sha256:
+        raise Changed(key, bytes(got["sha256"]).hex() if got["sha256"] else "")
     pieces, size = [bytes(got["content"])], len(got["content"])
     while size < got["total_length"]:
         arg = {"key": key, "content_encoding": "identity", "index": len(pieces), "sha256": got["sha256"]}

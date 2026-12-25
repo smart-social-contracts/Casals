@@ -76,10 +76,11 @@ def listed(c, content):
 
 
 def body(file, content, key):
-    """A file's bytes: a per-deployment file's text is in hand, any other is read from the store."""
+    """A file's bytes: a per-deployment file's text is in hand, any other is read from the store, as the store holds it
+    under the sha256 the listing gave (store.read refuses another)."""
     if "text" in file:
         return file["text"].encode()
-    return (yield from store.read(orchestra().store_id, f"/{content}{key}"))
+    return (yield from store.read(orchestra().store_id, f"/{content}{key}", file["sha256"]))
 
 
 def mismatch(c, content, found, pin, expected, build):
@@ -115,12 +116,15 @@ def sync(c, expected="", content=None, build=""):
     writes = [k for k in sorted(want) if live.get(k, {}).get("sha256") != want[k]["sha256"]
               or applied.get(k, {}) != want[k]["props"]]
     keys = writes[:MAX_FILES]
-    bodies = yield from chain.gather([body(want[key], content, key) for key in keys])
-    for key, data in zip(keys, bodies):
-        if sha(data) != want[key]["sha256"]:  # the store's file changed since the bundle was listed
-            bundles.pop((c.name, content), None)
-            raise ValueError(f"store file /{content}{key} is {sha(data)[:12]}, not the {want[key]['sha256'][:12]} of "
-                             f"bundle {found[:12]}: it changed in the store since; deploy the bundle again")
+    try:
+        bodies = yield from chain.gather([body(want[key], content, key) for key in keys])
+    except store.Changed as e:  # the store's file changed since the bundle was listed
+        bundles.pop((c.name, content), None)
+        key = e.key[len(content) + 1:]
+        raise ValueError(f"store file {e.key} is {e.found[:12] or 'without a sha256'}, not the "
+                         f"{want[key]['sha256'][:12]} of bundle {found[:12]}: it changed in the store since; deploy "
+                         "the bundle again") from None
+    # The bytes are not hashed here (store.read): the target checks them against each file's sha256 (asset_content).
     puts = [{**want[key], "key": key, "data": data, "replace": key in live} for key, data in zip(keys, bodies)]
     deletes = sorted(set(live) - set(want)) if len(writes) == len(puts) else []
     if puts or deletes:
