@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bakeWindowToSend, canisterIdsOffered, startingUpgradeKey, upgradeFormStart, upgradeOptions } from './batonUpgradeChoices.ts';
+import { bakeWindowToSend, canisterIdsOffered, noModuleRecorded, startingUpgradeKey, upgradeFormStart, upgradeOptions } from './batonUpgradeChoices.ts';
 
 const catalog = [
   { key: 'app-backend@1' },
@@ -13,6 +13,15 @@ test('a canister is offered its own family\'s modules, never the whole catalog',
   assert.deepEqual(upgradeOptions({ wasm: 'app-backend@1' }, catalog).map((w) => w.key), ['app-backend@1', 'app-backend@2']);
   // A family the catalog has no row of: nothing, rather than the alphabetically first module of another family.
   assert.deepEqual(upgradeOptions({ wasm: 'mystery@3' }, catalog), []);
+});
+
+test('a canister Casals records no module for is offered every module, and starts on none', () => {
+  for (const wasm of ['', '  ']) {
+    assert.equal(noModuleRecorded({ wasm }), true);
+    assert.deepEqual(upgradeOptions({ wasm }, catalog).map((w) => w.key), catalog.map((w) => w.key));
+    assert.equal(startingUpgradeKey({ wasm }, catalog), '');
+  }
+  assert.equal(noModuleRecorded({ wasm: 'app-backend@1' }), false);
 });
 
 test('a selected canister starts on the module it runs, when offered, else on none', () => {

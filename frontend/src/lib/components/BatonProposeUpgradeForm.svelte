@@ -28,7 +28,7 @@
     wasmsForCanister,
   } from '$lib/batonUpgrade';
   import { batonProposeContent, batonProposeUpgrade } from '$lib/api';
-  import { bakeWindowToSend, canisterIdsOffered, upgradeFormStart } from '$lib/batonUpgradeChoices';
+  import { bakeWindowToSend, canisterIdsOffered, noModuleRecorded, upgradeFormStart } from '$lib/batonUpgradeChoices';
   import { defaultNamespaceFor, knownContentNamespaces, namespaceOk } from '$lib/contentDeploy';
   import { identity, isAuthenticated, loginInternetIdentity, principal } from '$lib/auth';
   import {
@@ -667,7 +667,9 @@
                         <option value={w.key}>{w.key} ({shortHash(w.sha256)})</option>
                       {/each}
                     </select>
-                    {#if !options.length}
+                    {#if noModuleRecorded(c)}
+                      <p class="text-xs text-amber-800 mt-1">Casals records no module for this canister, so every module in the catalog is listed.</p>
+                    {:else if !options.length}
                       <p class="text-xs text-amber-800 mt-1">The catalog has no module of this canister's family or type: authorize one on the WASMs page first.</p>
                     {/if}
                   </div>
