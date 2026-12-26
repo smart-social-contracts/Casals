@@ -12,8 +12,10 @@ Baton and multisig its rows and its records name, whatever row names one afterwa
 3. Upgrade to this branch and let its rounds run (the backfill of the kept ids after an upgrade, which reads one row
    at a time within a budget per message): no round traps (no reindex_failed event).
 4. A controller drops the first Baton's row and the multisig's too. For the holder of *: a config call to either
-   Baton's id or to the multisig's is refused, one to a canister of its own stand or to one no row and no record
-   names is taken; each Baton registered
+   Baton's id or to the multisig's is refused as a Baton's or a multisig's (by their kept ids). One to a canister of
+   its own stand is refused while that canister's row is one adopted on the release that no controller vouched for,
+   and taken once a controller vouches for it (canister_register of the known row); one to a canister no row and no
+   record names is refused as no canister of the orchestra, and taken from a controller. Each Baton registered
    again under another name is refused to call_canister, canister_browse and canister_stop, and its row to
    canister_delete. A controller still reaches it.
 
@@ -53,6 +55,12 @@ def refused(what, reply):
     if not any(r in ((reply or {}).get("error") or "") for r in REFUSED):
         failures.append(what)
         print(f"FAIL {what}\n  got:  {json.dumps(reply)[:600]}\n  want a refusal")
+
+
+def refused_with(what, reply, text):
+    if text not in ((reply or {}).get("error") or ""):
+        failures.append(what)
+        print(f"FAIL {what}\n  got:  {json.dumps(reply)[:600]}\n  want a refusal with: {text}")
 
 
 def ok(reply, what):
@@ -124,10 +132,17 @@ def main():
                       ("the second Baton (named by the audit only)", ids["b2"]), ("the multisig", ids["m"])):
         refused(f"a config call of the * holder to {name}", c.run("canister_set", {"canister": "s1-api",
                                                                                    "config": to(cid)}, OPS))
-    ok(c.run("canister_set", {"canister": "s1-api", "config": [{"method": "configure", "arg": "()"}]}, OPS),
-       "a config call of the * holder to a canister of its own stand")
-    ok(c.run("canister_set", {"canister": "s1-api", "config": to(canister_of_its_own(c))}, OPS),
-       "a config call of the * holder to a canister no row and no record names (what refuses the Batons is their kept id)")
+    own_call = {"canister": "s1-api", "config": [{"method": "configure", "arg": "()"}]}
+    refused_with("a config call of the * holder to a canister of its own stand that no controller vouched for",
+                 c.run("canister_set", own_call, OPS),
+                 "a canister somebody registered and no controller of the conductor vouched for")
+    check("a controller vouches for that canister", c.run(
+        "canister_register", {"stand": "s1", "name": "s1-api", "canister_id": ids["a1"]}).get("vouched"), True)
+    ok(c.run("canister_set", own_call, OPS), "the same call of the * holder, once a controller vouched for the canister")
+    outside = {"canister": "s1-api", "config": to(canister_of_its_own(c))}
+    refused_with("a config call of the * holder to a canister no row and no record names",
+                 c.run("canister_set", outside, OPS), "no canister of this orchestra")
+    ok(c.run("canister_set", outside), "the same call from a controller")
     for n in ("1", "2"):
         ok(c.run("canister_register", {"stand": "s1", "name": f"again-{n}", "canister_id": ids[f"b{n}"]}, OPS),
            f"the * holder registers Baton {n} again")

@@ -36,8 +36,10 @@ multisig, one Baton per governed stand, a web UI and the `casals` CLI.
 Who can do what:
 
 - **IC controllers** of a canister can replace its code. The sheet decides who
-  they are (`controllers`); typically the multisig, and a stand's members end
-  with their Baton once Casals hands them off (`hand_off: "sole"`).
+  they are (`controllers`). Every stand canister also keeps the orchestra's
+  multisig as a controller once Casals hands it off, whether or not its block
+  lists it: with `hand_off: "sole"` a member ends with its Baton and the
+  multisig, so the multisig can replace a member's code without the Baton.
 - **Commanders** are principals the conductor recognizes, each with a set of
   permissions (`canister.deploy`, `wasm.authorize`, …) on the orchestra, a
   section or a stand. A grant with no valid permission grants nothing.
@@ -47,12 +49,18 @@ Who can do what:
 - **The log viewer** (`environments.<env>.log_viewer`) can read the logs of the canisters the conductor
   creates, and nothing else. Without one, only a canister's controllers can; Casals never makes canister logs
   public. Only a controller of the conductor names the log viewer, and adopted canisters keep their own setting.
-- **Everyone else** can only read, and only when the sheet turns
-  `public_read` on. It is off by default: reading an orchestra then needs a
-  commander or a controller. Update calls from the anonymous principal are
-  refused at ingress; any other caller's update is refused by the method unless
-  the caller holds the permission it needs, before the conductor spends cycles
-  on its behalf.
+- **The cycle monitor.** On an `ic` network `casals up` uses the hosted monitor
+  (`https://service.ic-casals.tech`) unless the environment says
+  `"monitor": false` or names another one. It reads the monitor's principal
+  from the service and registers the conductor there. That principal reads the
+  whole orchestra as a reader of the whole orchestra does, can see every
+  canister's status, and may ask the conductor to top a canister up within its
+  policy and limits; it cannot install, stop, delete or reconfigure anything.
+- **Everyone else** reads nothing: reading an orchestra needs a commander's
+  grant or a controller of the conductor. `public_read` has no effect in this
+  release. Update calls from the anonymous principal are refused at ingress;
+  any other caller's update is refused by the method unless the caller holds
+  the permission it needs, before the conductor spends cycles on its behalf.
 
 Trust assumptions:
 
@@ -68,7 +76,8 @@ Out of scope:
 - The Internet Computer itself: subnet compromise, and node operators reading
   canister memory. Do not keep secrets in canister state.
 - Internet Identity and other third-party canisters.
-- The public demo being readable by anyone: `public_read` is on there by design.
+- `public_read`, which the public demo's sheet turns on: it has no effect in
+  this release (reads need a grant or a controller of the conductor).
 
 ## Known limitations
 

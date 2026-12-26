@@ -507,10 +507,11 @@ or `"*"` (every member but the baton). `hand_off`:
 
 - `true` — co-control: Casals stays a controller and upgrades members directly.
 - `"sole"` — Casals installs a member, writes its `content`/`files` while it
-  still controls the canister, then hands its controllers back to
-  `[$stand.baton]` (plus `$this` when the member controls itself, so it can
-  leave the orchestra on its own). The provisioning controllers (Casals, the
-  multisig, the stand's `created_by` canister) leave non-destructively, so the
+  still controls the canister, then hands its controllers to
+  `[$stand.baton]` and the orchestra's multisig, which the conductor keeps on
+  every stand canister (plus `$this` when the member controls itself, so it can
+  leave the orchestra on its own). The other provisioning controllers (Casals,
+  the stand's `created_by` canister) leave non-destructively, so the
   stand-build timer finishes a runtime-minted stand by itself; the baton's own
   timers drive its pipeline (`_arm_resume_timer`: the callback must be the
   generator). The hand-over waits until the module is installed and, for a
@@ -548,10 +549,11 @@ Who can change code on which canister, by controller:
   ("requires that the new canister module supports enhanced orthogonal
   persistence"). The arg is `(null)` for asset canisters and `()` otherwise
   (`lifecycle._install_arg_for` rule).
-- **Members handed to a Baton**: that Baton. `casals up` files the Baton
-  proposal on a `wasm` bump; the committee approves with `CallCanister
-  submit_approval` (weight 2 in the e2e sheets). `UpgradeCanister` on such a
-  member fails at `clear_chunk_store` (not a controller) — the UI greys them out.
+- **Members handed to a Baton**: that Baton, for their upgrades: `casals up`
+  files the Baton proposal on a `wasm` bump; the committee approves with
+  `CallCanister submit_approval` (weight 2 in the e2e sheets). The multisig
+  stays an IC controller of such a member (the conductor keeps it there on
+  hand-off), so `UpgradeCanister` can replace its code without the Baton.
 - **The committee itself**: never through its own proposal (the call would leave
   an open call context). Bump `governance.multisig.wasm` in the sheet; the plan
   shows `upgrade_code multisig requires=multisig` and `casals up` resolves it:

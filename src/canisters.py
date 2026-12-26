@@ -212,7 +212,7 @@ def check_reach(c, stand, config, controllers):
         if target not in own_ids:
             raise Unauthorized(f"{c.name}: the config call {call.get('method')} goes to {target}, not to a canister of "
                                f"stand '{stand.name}'; only a controller of the conductor or an orchestra-wide * grant "
-                               "reaches other canisters")
+                               "reaches another stand's own canisters")
     keep = own_ids | {chain.self_id(), resolve(orchestra().multisig_id)}
     for p in resolve(controllers or [], stand, this):
         if p not in keep:
@@ -230,21 +230,43 @@ def governed(row):
     return governance(row) or (row.adopted and not row.wasm)
 
 
+def target_refusal(target, row, new=False):
+    """Why a config call of anyone but a controller of the conductor does not go to ``target`` (``row`` its row, None
+    when the orchestra has none; ``new`` for the canister being created), or "" when it may. The conductor makes the
+    call as itself, so it goes only to a canister that is some stand's own and runs code the conductor knows: the line
+    check_reached draws for calls through the conductor."""
+    # By the kept ids too: a Baton whose row was dropped has no row to say what it is.
+    if target == resolve(orchestra().multisig_id) or kept_governor(target) is not None or (row is not None and governed(row)):
+        return ("a Baton, a multisig or an adopted canister, which acts on its own proposals and approvals; only a "
+                "controller of the conductor configures it")
+    if new:
+        return ""
+    if target in never_own():
+        return ("a system canister or one of the conductor's own, which no stand holds; only a controller of the "
+                "conductor configures it")
+    if row is None:
+        return "no canister of this orchestra; only a controller of the conductor configures a canister outside it"
+    if not own(row):
+        return ("a canister somebody registered and no controller of the conductor vouched for; only a controller of "
+                "the conductor configures it")
+    return ""
+
+
 def check_governance(c, stand, config):
-    """No config call goes to a Baton or a multisig: they govern other canisters, and whoever is not a controller of the
-    conductor reaches them through their proposals and approvals only. The conductor is a Baton's top commander, so a
-    config call it makes there would set the Baton's commanders and policies without the approvals. An adopted canister
-    whose wasm the conductor does not know counts as one."""
+    """Where a config call of anyone but a controller of the conductor goes, an orchestra-wide `*` grant included: only
+    to a canister that is some stand's own (own) and runs code the conductor knows that is not a Baton's or a
+    multisig's (target_refusal). Not to a Baton or a multisig, which govern other canisters and act on their own
+    proposals and approvals (the conductor is a Baton's top commander, so a call it makes there would set the Baton's
+    commanders and policies without the approvals); not to a system canister or one of the conductor's own; not to a
+    canister outside the orchestra, nor to a row nobody vouched for. Within that line, check_reach keeps anyone without
+    an orchestra-wide `*` grant on the canister's own stand."""
     this = c.canister_id or "$this"
-    multisig = resolve(orchestra().multisig_id)
     for call in resolve(config or [], stand, this):
         target = call.get("canister") or this
         row = c if target == this else first(Canister, "canister_id", target)
-        # By the kept ids too: a Baton whose row was dropped has no row to say what it is.
-        if target == multisig or kept_governor(target) is not None or (row is not None and governed(row)):
-            raise Unauthorized(f"{c.name}: the config call {call.get('method')} goes to {target}, a Baton, a multisig or "
-                               "an adopted canister, which acts on its own proposals and approvals; only a controller of "
-                               "the conductor configures it")
+        why = target_refusal(target, row, new=row is c and not c.canister_id)
+        if why:
+            raise Unauthorized(f"{c.name}: the config call {call.get('method')} goes to {target}, {why}")
 
 
 def governance(row):
@@ -294,7 +316,9 @@ def check_deployable(c, principal, w=None):
 def check_config(c, stand, config, controllers, by, recorded=""):
     """What ``by`` may have the conductor do with ``config`` and ``controllers`` on ``c``. Whether ``by`` is a controller
     of the conductor is what was recorded when they wrote them (``recorded``, writer_controller); by is "" on a row kept
-    from before config_by. A `*` grant on the whole orchestra counts as it stands now."""
+    from before config_by. Anyone else's config calls go only to a stand's own canisters (check_governance); a `*` grant
+    on the whole orchestra, as it stands now, reaches other stands' own canisters and names other controllers, and
+    without one they stay on the canister's own stand (check_reach)."""
     controller = writer_controller(by, recorded)
     if not controller:
         check_governance(c, stand, config)

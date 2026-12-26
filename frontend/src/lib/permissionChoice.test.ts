@@ -38,7 +38,8 @@ test('* is sent only when it was chosen, and an existing * grant keeps it', () =
   assert.deepEqual(permissionsToSend(star, catalog), ['*']);
   // Ticking a box leaves everything for the list.
   assert.deepEqual(permissionsToSend(toggleKey(star, 'canister.deploy'), catalog), ['canister.deploy']);
-  assert.match(EVERYTHING_ADDS, /any canister/);
+  assert.match(EVERYTHING_ADDS, /config calls reach other stands' own canisters/);
+  assert.doesNotMatch(EVERYTHING_ADDS, /any canister/);
   assert.match(EVERYTHING_ADDS, /calls it does not hold/);
 });
 

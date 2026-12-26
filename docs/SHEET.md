@@ -39,7 +39,7 @@ placeholder can read (`$env.website_host`, `$env.flags.x`).
 | Key | Meaning |
 |---|---|
 | `network` | Required. `"local"` for a local replica, `"ic"` for mainnet. |
-| `public_read` | `true` lets anyone read the orchestra (tree, sheet, events, cycles) and its Batons and multisig. Default `false`: only controllers, commanders and the enabled monitor. |
+| `public_read` | `true` or `false`. It has no effect in this release: reading the orchestra needs a commander's grant or a controller of the conductor (and the enabled monitor reads it). |
 | `controller_grants` | `true` lets this environment's Batons accept controller-grant proposals (a commander holding `propose:controller_grant`, two approvals; see the Baton README). Default `false`; validation refuses `true` on `production`, which guards against mistakes: a raw `set_config` or the top commander can still turn it on. |
 | `principals` | Alias → principal text, `"$deployer"`, `"sha256:<hex>"` (an access-code slot, see below), or `"$new_access_code"`: `casals up` mints a code, stores only its checksum, and prints the code once at the end of that run; later runs reuse the checksum the conductor holds. Referenced as `$principal:<alias>`. |
 | `monitor` | `{"principal": …, "url": …}`: the off-chain cycle monitor. `url` is the service base, without `/v1/…`; the conductor stores `<url>/v1/<its id>`. On `ic` the default is the hosted service, `https://service.ic-casals.tech`; `false` runs without a monitor. |
@@ -116,11 +116,14 @@ Rules that span keys:
   canister of its stand (`$this`, `$stand.<role>`), and its `controllers` are
   those, `$self` or `$multisig`, unless whoever last wrote the template is a
   controller of the conductor or holds `*` on the whole orchestra (a sheet's
-  template is the deployer's). The conductor checks it when it hands the member
-  off; a stand whose template breaks it stops with the reason in
-  `build_error`. `canister_create` and `canister_set` hold their `config` and
-  `controllers` to the same rule for any other caller, before anything is
-  created.
+  template is the deployer's). A `*` holder's calls may go to another stand's
+  own canister too, and it may name other controllers; only a controller of the
+  conductor sends a config call anywhere else (see the next items). The
+  conductor checks a template when it is saved, for the targets it already
+  names, and when it hands each member off; a stand whose template breaks it
+  stops with the reason in `build_error`. `canister_create` and `canister_set`
+  hold their `config` and `controllers` to the same rule for any other caller,
+  before anything is created.
 - A canister counts as its stand's own only when the conductor created it or a
   controller of the conductor adopted it (the sheet's adopted canisters, or
   `canister_register` by a controller, which also vouches for a row registered
@@ -130,7 +133,10 @@ Rules that span keys:
   multisig; `canister_register` refuses them.
 - No `config` call goes to a Baton, a multisig or an adopted canister (whose
   code the conductor does not know) unless whoever wrote it is a controller of
-  the conductor: they act on their own proposals and approvals. A template last
+  the conductor: they act on their own proposals and approvals. Nor, for anyone
+  but a controller of the conductor (a `*` holder included), to a canister that
+  is no stand's own: the canisters no stand holds (above), a canister outside
+  the orchestra, or a row nobody vouched for. A template last
   saved by a section editor who is not a controller therefore no longer
   configures its stands' Batons; a controller saves it again (`section_set`).
 - Whether the writer of a template, or of a canister's `config`, is a controller

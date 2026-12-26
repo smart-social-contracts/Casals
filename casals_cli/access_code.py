@@ -40,11 +40,14 @@ def code_checksum(code: str) -> str:
 
 # Digests of access codes that have been public, so they open nothing on a real network. The first is the example
 # code this repository publishes, ``code_checksum("casals")``: every access-code slot in casals.json (local),
-# casals_cli/examples/ and tests/e2e/orchestras/ uses it. Hardcoded so validation does not scan the tree. A local
-# network may still use them. Any other network must not put them on a commanders principal or a principals alias.
+# casals_cli/examples/ and tests/e2e/orchestras/ uses it. The last is the code docs/OPERATIONS.md and `casals code`'s
+# help show (tests/unit/test_public_codes.py checks that every code the docs and the CLI show is here). Hardcoded so
+# validation does not scan the tree. A local network may still use them. Any other network must not put them on a
+# commanders principal or a principals alias.
 PUBLISHED_ACCESS_CODE_CHECKSUMS = frozenset({
     "sha256:ccadbf8d475e57765abdd4150b80abaa1cf0467e2c79b2f7f4adebc53d9b0e31",
     "sha256:0ee72a3fff6256024f93326689d0ac6e371020c41cfa925c30e4dfa63b4d9980",
+    "sha256:9f312373a497a0003c581ff02e92aa3cf3d27003fd94976119825eab140f7c1d",  # the code docs/OPERATIONS.md shows
 })
 
 
