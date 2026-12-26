@@ -389,6 +389,11 @@ def publish_bundle(target, entry: dict, *, sheet_dir: str, project_root: str, pr
     anything else is an error — and is written back to the entry, as for
     wasms."""
     ns = str(entry.get("path") or "")
+    bare = ns.strip().strip("/")
+    if not bare or bare == WASM_NAMESPACE or bare.startswith(WASM_NAMESPACE + "/") or \
+            any(p in ("", ".", "..") for p in bare.split("/")):
+        raise ValueError(f"registry.bundles: {ns!r} is not a bundle folder of the store; publishing it would replace "
+                         "what else the store holds")
     files = resolve_bundle(str(entry.get("source") or ""), sheet_dir=sheet_dir, project_root=project_root)
     hashes = _bundle.file_hashes(files)
     digest = _bundle.bundle_hash(hashes)

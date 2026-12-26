@@ -1212,6 +1212,12 @@ def _validate_monitor_block(block, path: str, errors: list[str]) -> None:
         errors.append(f"{path}.url is the monitor's base URL; the conductor appends /v1/<conductor id>")
 
 
+def _is_namespace(ns: str) -> bool:
+    """A store folder a bundle is published under: named segments, no '', '.' or '..'."""
+    parts = ns.split("/")
+    return bool(ns) and "\\" not in ns and all(p not in ("", ".", "..") for p in parts)
+
+
 def _validate_registry(sheet: dict, env: str | None, errors: list[str]) -> None:
     registry = sheet.get("registry")
     if not isinstance(registry, dict):
@@ -1236,6 +1242,7 @@ def _validate_registry(sheet: dict, env: str | None, errors: list[str]) -> None:
         errors.append("registry.bundles must be a list")
         return
     published = set()
+    namespaces: list[str] = []
     for i, entry in enumerate(bundles):
         path = f"registry.bundles[{i}]"
         if not isinstance(entry, dict):
@@ -1244,8 +1251,18 @@ def _validate_registry(sheet: dict, env: str | None, errors: list[str]) -> None:
         for field in ("path", "source"):
             if not isinstance(entry.get(field), str) or not entry[field].strip():
                 errors.append(f"{path}.{field} is required")
-        if entry.get("path", "").startswith(WASM_NAMESPACE + "/"):
-            errors.append(f"{path}.path may not start with '{WASM_NAMESPACE}/'")
+        ns = str(entry.get("path") or "").strip().strip("/")
+        if isinstance(entry.get("path"), str) and entry["path"].strip() and not _is_namespace(ns):
+            errors.append(f"{path}.path must name a folder of the store ('a/b', named segments): publishing a "
+                          "bundle replaces everything under its path")
+        elif ns == WASM_NAMESPACE or ns.startswith(WASM_NAMESPACE + "/"):
+            errors.append(f"{path}.path may not be or start with '{WASM_NAMESPACE}/': the store keeps the wasms there")
+        else:
+            for other in namespaces:
+                if ns == other or ns.startswith(other + "/") or other.startswith(ns + "/"):
+                    errors.append(f"{path}.path {ns!r} overlaps the bundle path {other!r}: publishing one would "
+                                  "replace the other's files")
+            namespaces.append(ns)
         declared = entry.get("sha256")
         if declared is not None and not _is_hex64(declared):
             errors.append(f"{path}.sha256 must be a 64-hex bundle hash (docs/BUNDLES.md)")
