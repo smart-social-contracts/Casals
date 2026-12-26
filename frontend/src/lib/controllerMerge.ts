@@ -20,3 +20,47 @@ export function controllersToMergeAgainst(live: string[] | null, pasted: string)
   if (typed.length) return typed;
   throw new Error('Could not read the canister\'s current controllers from the Internet Computer. Paste them in "Current controllers", or use Set controllers.');
 }
+
+export interface LiveRead {
+  n: number;
+  target: string;
+}
+
+/**
+ * The reads of a canister's live controller list, one after another as the proposer changes canister or action. A
+ * read's answer counts only while it is the newest read and its canister is still the one selected: an answer for the
+ * canister selected before is dropped.
+ */
+export class LiveReads {
+  #newest = 0;
+
+  begin(target: string): LiveRead {
+    this.#newest += 1;
+    return { n: this.#newest, target };
+  }
+
+  /** No read under way counts any more (the form closed, or the action needs no list). */
+  drop(): void {
+    this.#newest += 1;
+  }
+
+  counts(read: LiveRead, selected: string): boolean {
+    return read.n === this.#newest && read.target === selected;
+  }
+}
+
+/**
+ * What the "Set controllers" box holds: the selected canister's list as the Internet Computer reports it, once that
+ * read returns, or nothing. Never Casals' record, and never another canister's list.
+ */
+export function setBoxText(live: string[] | null): string {
+  return live && live.length ? live.join('\n') : '';
+}
+
+/** What a proposal's controller list changes against `before` (the list read just now), for the review before sending. */
+export function listChange(before: string[], after: string[]): { added: string[]; removed: string[] } {
+  return {
+    added: after.filter((p) => !before.includes(p)),
+    removed: before.filter((p) => !after.includes(p)),
+  };
+}
