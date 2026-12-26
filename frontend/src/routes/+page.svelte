@@ -37,7 +37,7 @@
   } from '$lib/api';
   import { formatBytes } from '$lib/wasmStorePath';
   import { REVERT_WORD, revertLines, revertPlan } from '$lib/batchRevert';
-  import { deploymentPath, newDeploymentPath } from '$lib/deployment';
+  import { deploymentIdOf, deploymentPath, newDeploymentPath } from '$lib/deployment';
   import { onDeployment } from '$lib/deploymentNews';
   import { batonConsoleUrl, batonIdInStand, governanceConsoleUrl } from '$lib/orchestrationNav';
   import { browserTreeStorage, orchestraOpenPlan, readCachedTree, writeCachedTree } from '$lib/treeCache';
@@ -1177,8 +1177,8 @@
               {#each canisterEvents[canister.canister_id] as e (e.idx)}
                 <li class="text-xs flex items-start gap-2">
                   <span class="badge {evBadge(e.type)} shrink-0">{e.type}</span>
-                  <span class="text-primary-600 break-words min-w-0">{evSummary(e)}{#if e.payload?.deployment}
-                      <a class="ml-1 underline hover:text-primary-900" href={deploymentPath(e.payload.deployment)} target="_blank">deployment {e.payload.deployment}</a>{/if}</span>
+                  <span class="text-primary-600 break-words min-w-0">{evSummary(e)}{#if deploymentIdOf(e.payload?.deployment) !== null}
+                      <a class="ml-1 underline hover:text-primary-900" href={deploymentPath(deploymentIdOf(e.payload.deployment)!)} target="_blank">deployment {deploymentIdOf(e.payload.deployment)}</a>{/if}</span>
                 </li>
               {/each}
             </ul>

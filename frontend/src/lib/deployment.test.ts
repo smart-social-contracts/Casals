@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changeOf, isFinished, newDeploymentPath, timeline, triedInstall, versionLabel } from './deployment.ts';
+import { changeOf, deploymentIdOf, deploymentPath, isFinished, newDeploymentPath, timeline, triedInstall, versionLabel } from './deployment.ts';
 import type { Deployment, DeploymentStep } from './api';
 
 const at = (steps: string, more: Partial<Deployment> = {}) => {
@@ -51,4 +51,13 @@ test('names and links', () => {
   assert.equal(versionLabel('realm-backend@0.8.2'), 'v0.8.2');
   assert.equal(versionLabel('plain'), 'plain');
   assert.equal(newDeploymentPath('My realm', 'a@1'), '/deployments/new?canister=My%20realm&wasm=a%401');
+});
+
+test('an event links to a deployment only by a real id', () => {
+  assert.equal(deploymentIdOf(7), 7);
+  assert.equal(deploymentIdOf('12'), 12);
+  for (const bad of ['../../baton?id=x', '7/../../x', -1, 1.5, '01', '', null, undefined, {}, [7], Number.MAX_SAFE_INTEGER + 2]) {
+    assert.equal(deploymentIdOf(bad), null, JSON.stringify(bad));
+  }
+  assert.equal(deploymentPath(deploymentIdOf(7)!), '/deployments/7');
 });
