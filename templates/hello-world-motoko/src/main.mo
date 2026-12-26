@@ -4,6 +4,7 @@ import Error "mo:core/Error";
 import Iter "mo:core/Iter";
 import Map "mo:core/Map";
 import Nat32 "mo:core/Nat32";
+import Principal "mo:core/Principal";
 import Text "mo:core/Text";
 
 /// Hello-world canister — Motoko.
@@ -13,13 +14,18 @@ import Text "mo:core/Text";
 /// Baton lists this canister as a commander (`$stand.backend` in the sheet), so
 /// an upgrade the team proposes only runs once this canister approves it —
 /// "the team advises, the user decides". `actions`, `approve` and `reject` are
-/// that vote, driven from the stand's frontend. There is no `propose`:
-/// proposing is the team's side (`casals upgrade --wasm`).
+/// that vote. There is no `propose`: proposing is the team's side
+/// (`casals upgrade --wasm`).
 ///
-/// Config (the Baton's id, set by the sheet's `config` item) is a stable map
-/// so it survives the upgrades it is there to approve.
+/// The vote is the user's: `approve`, `reject` and `set_canister_config_json`
+/// answer only a controller of this canister, or the owner a controller names
+/// (config key `owner`, a principal). Anyone else, the anonymous principal
+/// included, is refused, so no one else casts or blocks this stand's vote.
+///
+/// Config (the Baton's id, set by the sheet's `config` item, and the owner) is
+/// a stable map so it survives the upgrades it is there to approve.
 persistent actor {
-  let version = "1.2.0";
+  let version = "1.3.0";
 
   // `greet` is an update (not a query) so its log line is recorded in the
   // canister log — the IC does not log non-replicated query calls.
@@ -84,8 +90,29 @@ persistent actor {
     "{" # Text.join(fields.vals(), ",") # "}";
   };
 
-  public func set_canister_config_json(args : Text) : async Text {
-    for ((k, v) in parseFlatObject(args).vals()) {
+  /// A controller of this canister, or the owner a controller named; never the anonymous principal.
+  func allowed(caller : Principal) : Bool {
+    if (Principal.isAnonymous(caller)) return false;
+    if (Principal.isController(caller)) return true;
+    switch (Map.get(config, Text.compare, "owner")) {
+      case (?owner) { owner != "" and owner == Principal.toText(caller) };
+      case null false;
+    };
+  };
+
+  let refused = "only a controller of this canister or its owner may do this";
+
+  /// Only a controller names the owner; its value is a principal, or "" for none.
+  public shared ({ caller }) func set_canister_config_json(args : Text) : async Text {
+    if (not allowed(caller)) return err(refused);
+    let pairs = parseFlatObject(args);
+    for ((k, v) in pairs.vals()) {
+      if (k == "owner") {
+        if (not Principal.isController(caller)) return err("only a controller of this canister names its owner");
+        if (v != "") ignore Principal.fromText(v); // traps, changing nothing, unless it is a principal
+      };
+    };
+    for ((k, v) in pairs.vals()) {
       Map.add(config, Text.compare, k, v);
     };
     "{\"success\":true}";
@@ -135,7 +162,8 @@ persistent actor {
 
   /// Cast this stand's vote for a pending Baton action (`submit_approval`).
   /// Once the Baton's quorum is met it runs the pipeline on its own.
-  public func approve(action_id : Text) : async Text {
+  public shared ({ caller }) func approve(action_id : Text) : async Text {
+    if (not allowed(caller)) return err(refused);
     Debug.print("approve action " # action_id);
     switch (baton()) {
       case null err(noBaton);
@@ -146,7 +174,8 @@ persistent actor {
   };
 
   /// Reject a pending Baton action (`reject_action`).
-  public func reject(action_id : Text) : async Text {
+  public shared ({ caller }) func reject(action_id : Text) : async Text {
+    if (not allowed(caller)) return err(refused);
     Debug.print("reject action " # action_id);
     switch (baton()) {
       case null err(noBaton);

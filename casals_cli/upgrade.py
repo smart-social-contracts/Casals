@@ -14,6 +14,7 @@ The sheet builds the orchestra once (`casals up`); a release is an operation.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import time
@@ -24,6 +25,7 @@ from casals_cli.sheetv2 import CONDUCTOR_NAMES, WASM_NAMESPACE, iter_canisters, 
 from casals_cli.bindings import load_bindings, resolve_new_access_codes, resolve_orchestra_refs
 from casals_cli.multisig import propose
 from casals_cli.registry import ensure_registry_uploads
+from casals_cli.up import check_registry
 from casals_cli.util import command_line, emit_error, load_json_file, shown
 from casals_cli.wasm_store import ensure_commit
 from casals_cli.ic import query_all
@@ -48,7 +50,8 @@ def _in_selection(row: dict, stands: list[str], sections: list[str]) -> bool:
 
 
 def _upload_rows(ic, sheet: dict, *, sheet_path: str, project_root: str, store_id: str, deployer: str,
-                 wasm_families: set[str], namespaces: set[str], meter=None) -> dict:
+                 wasm_families: set[str], namespaces: set[str], meter=None, env: str = "",
+                 allow_unsigned=()) -> dict:
     """Upload just the registry rows a release touches; returns the sheet slice
     with each row's sha256 written back to what the store now holds (what the
     conductor must authorize / sync)."""
@@ -61,7 +64,11 @@ def _upload_rows(ic, sheet: dict, *, sheet_path: str, project_root: str, store_i
                     if isinstance(e, dict) and (e.get("path") or "").strip() in namespaces],
     }}
     if not slice_["registry"]["wasms"] and not slice_["registry"]["bundles"]:
+        if allow_unsigned:
+            raise ValueError(f"--allow-unsigned {', '.join(allow_unsigned)}: this upgrade ships no such row")
         return slice_
+    # The rows it ships against their pins, before anything is uploaded (as up does).
+    check_registry(slice_, sheet_path, env, project_root, allow_unsigned=allow_unsigned)
     if deployer in (ic.read_controllers(store_id) or []) and ensure_commit(ic, store_id, deployer):
         _progress(f"  granted Commit on the wasm store {store_id} to {deployer}")
     ensure_registry_uploads(ic, slice_, sheet_path=sheet_path, project_root=project_root, store_id=store_id,
@@ -108,31 +115,53 @@ def repin_templates(ic, backend_id: str, sections: list[dict], ns: str, sha: str
     return rows
 
 
-def _clip(text: Any, n: int = 200) -> str:
-    text = text if isinstance(text, str) else json.dumps(text, sort_keys=True)
-    return text if len(text) <= n else text[:n] + "…"
+def _one_line(text: str) -> str:
+    """``text`` on one line: a line break or any other character that is not printable is shown escaped (\\n), so
+    nothing a template holds starts a line that looks like one of the review's own."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+
+
+def _full(value: Any) -> str:
+    """``value`` whole: text as it is, anything else as JSON. Nothing a controller vouches for is cut short."""
+    return value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+
+
+REVIEWED_MEMBER_KEYS = ("name", "wasm", "install_arg", "controllers", "config")
+
+
+def template_sha256(template: dict) -> str:
+    """The sha256 of the template as saved (its canonical JSON): the review ends with it."""
+    return hashlib.sha256(json.dumps(template, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def template_review(template: dict) -> list[str]:
-    """What a controller vouches for when it saves ``template`` as its own: the commanders it gives on every stand it
-    builds, and each member's code, install argument, controllers and config calls (the conductor runs those as
-    itself)."""
+    """What a controller vouches for when it saves ``template`` as its own, every field in full: the commanders it
+    gives on every stand it builds, each member's code, install argument, controllers and config calls (the conductor
+    runs those as itself), any other field of a member or of the template, and the template's sha256."""
     lines = []
     for g in template.get("commanders") or []:
         g = g if isinstance(g, dict) else {}
-        lines.append(f"commander {g.get('principal')}: {', '.join(map(str, g.get('permissions') or [])) or 'nothing'}")
+        lines.append(f"commander {g.get('principal')}: {', '.join(map(str, g.get('permissions') or [])) or 'nothing'}"
+                     + "".join(f"; {k} {_full(v)}" for k, v in sorted(g.items()) if k not in ("principal", "permissions")))
     for m in template.get("canisters") or []:
         name = m.get("name") if isinstance(m, dict) else "?"
-        m = m if isinstance(m, dict) else {}
+        m = m if isinstance(m, dict) else {"value": m}
         lines.append(f"{name}: {m.get('wasm') or 'no wasm'}"
-                     + (f", install argument {_clip(m['install_arg'])}" if m.get("install_arg") else ""))
+                     + (f", install argument {_full(m['install_arg'])}" if m.get("install_arg") else ""))
         if m.get("controllers"):
             lines.append(f"{name} controllers: {', '.join(map(str, m['controllers']))}")
         for call in m.get("config") or []:
-            call = call if isinstance(call, dict) else {}
+            call = call if isinstance(call, dict) else {"arg": call}
             lines.append(f"{name} config call: {call.get('canister') or '$this'} {call.get('method')} "
-                         f"{_clip(call.get('arg', ''))}")
-    return lines or ["no commanders and no members"]
+                         f"{_full(call.get('arg', ''))}"
+                         + "".join(f"; {k} {_full(v)}" for k, v in sorted(call.items())
+                                   if k not in ("canister", "method", "arg")))
+        for key in sorted(k for k in m if k not in REVIEWED_MEMBER_KEYS):
+            lines.append(f"{name} {key}: {_full(m[key])}")
+    for key in sorted(k for k in template if k not in ("commanders", "canisters")):
+        lines.append(f"template {key}: {_full(template[key])}")
+    lines = [_one_line(line) for line in lines] or ["no commanders and no members"]
+    return lines + [f"template sha256 {template_sha256(template)}: what is saved is exactly what is shown"]
 
 
 def resave_templates(ic, backend_id: str, view: dict, sections: list[str], controllers: list[str],
@@ -198,7 +227,7 @@ def unvouched(view: dict, env: str, backend_id: str) -> list[dict]:
 def run_upgrade(ic, sheet_path: str, env: str, *, wasms: list[str], contents: list[str],
                 stands: list[str], sections: list[str], conductor_override: str | None = None,
                 project_root: str, yes: bool = False, meter=None, templates: bool = False,
-                save_templates: list[str] = (), ask=None) -> dict:
+                save_templates: list[str] = (), ask=None, allow_unsigned=()) -> dict:
     sheet = resolve_orchestra_refs(ic, load_json_file(sheet_path), env)
     sheet, _ = resolve_new_access_codes(ic, sheet, env, conductor_override=conductor_override)
     errors = validate(sheet, env)
@@ -264,7 +293,8 @@ def run_upgrade(ic, sheet_path: str, env: str, *, wasms: list[str], contents: li
     # 1. the artifacts are in the store (each row's sha256 written back into `sheet`)
     _progress("upgrade: store upload")
     _upload_rows(ic, sheet, sheet_path=sheet_path, project_root=project_root, store_id=store_id, deployer=deployer,
-                 wasm_families={f for f, _v in wanted}, namespaces=set(contents), meter=meter)
+                 wasm_families={f for f, _v in wanted}, namespaces=set(contents), meter=meter, env=env,
+                 allow_unsigned=allow_unsigned)
     canisters = {c["name"]: c for c in view["canisters"] if c.get("canister_id") and _in_selection(c, stands, sections)}
     rows: list[dict] = []
     for family, version in wanted:
@@ -398,6 +428,7 @@ def cmd_upgrade(ic, args, project_root: str) -> None:
         yes=bool(getattr(args, "yes", False)),
         templates=bool(getattr(args, "templates", False)),
         save_templates=list(getattr(args, "save_template", None) or []),
+        allow_unsigned=list(getattr(args, "allow_unsigned", None) or []),
     )
     if getattr(args, "json", False):
         print(json.dumps(result, indent=2))

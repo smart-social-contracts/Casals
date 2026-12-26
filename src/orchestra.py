@@ -205,6 +205,14 @@ def key_for(monitor, before, current):
     return current
 
 
+def check_reserve(value):
+    """The treasury's reserve: cycles the orchestra keeps, a whole number of 0 or more (cycles.treasury takes it from
+    the balance)."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError("reserve must be a whole number of cycles, 0 or more")
+    return value
+
+
 def check_principals(args):
     """The settings that name principals name them in their canonical text: they go into calls to every canister."""
     if args.get("log_viewer"):
@@ -228,6 +236,8 @@ def orchestra_set(principal, args):
         limits.clean_policy(args["policy"])
     if "snapshots_keep" in args:
         check_keep(args["snapshots_keep"])
+    if "reserve" in args:
+        check_reserve(args["reserve"])
     check_principals(args)
     o = orchestra()
     before = o.monitor.get("principal")

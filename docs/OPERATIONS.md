@@ -39,6 +39,15 @@ network funds. Outside an `icp` project (an empty directory after
 `pip install ic-casals`), `--local` writes the replica a project under
 `$CASALS_HOME/replica` (default `~/.casals/replica`), on `:8000`.
 
+Before it creates anything, `casals up` prints its plan: the conductor's
+canisters, each canister with its code, controllers, install argument, config
+calls and files, every grant, the monitor, and each registry row with its pin.
+On a terminal it then asks; `--yes` builds without asking, and without a
+terminal it stops unless `--yes` is given. A sheet with adopted canisters is
+also asked whether the conductor becomes their controller: `--adopt` answers
+that, `--yes` does not. `--dry-run` prints the plan, also
+before a conductor exists, and changes nothing.
+
 `casals up` prints a short step log and ends with the UI address. The full
 log is one file per run under `$CASALS_HOME/logs` (default `~/.casals/logs`);
 `--verbose` also prints it on the terminal, and `--json` prints the result
@@ -139,19 +148,23 @@ short-lived delegation to a throwaway session key, the session key signs
 everything after, and canisters still see the hardware key's principal.
 
 ```sh
-# 1. a session key and a pending identity for it (no hardware involved)
-icp identity delegation request prod-session > /tmp/prod-session.pub.pem
+# 0. a folder only you can read, for this run's files; removed on exit
+work=$(umask 077; mktemp -d) && trap 'rm -rf "$work"' EXIT
 
-# 2. the one touch: the hardware identity signs a delegation to that key
-#    (the PIN goes through a private temp file that is removed on exit)
-pin=$(umask 077; mktemp) && trap 'rm -f "$pin"' EXIT
-printf '%s' "$DFX_HSM_PIN" > "$pin"
-icp identity delegation sign --identity my-hsm-identity --identity-password-file "$pin" \
-  --key-pem /tmp/prod-session.pub.pem --duration 2h > /tmp/prod-session.chain.json
-rm -f "$pin"
+# 1. a session key and a pending identity for it (no hardware involved); note the key's fingerprint
+icp identity delegation request prod-session > "$work/session.pub.pem"
+fp=$(sha256sum < "$work/session.pub.pem")
+
+# 2. the one touch: the hardware identity signs a delegation to that key, once the key is the one step 1 wrote
+#    (the PIN goes through a file in the private folder that is removed at once)
+[ "$(sha256sum < "$work/session.pub.pem")" = "$fp" ] || { echo "the session key changed since step 1" >&2; exit 1; }
+(umask 077; printf '%s' "$DFX_HSM_PIN" > "$work/pin")
+icp identity delegation sign --identity my-hsm-identity --identity-password-file "$work/pin" \
+  --key-pem "$work/session.pub.pem" --duration 2h > "$work/session.chain.json"
+rm -f "$work/pin"
 
 # 3. attach the chain; the session identity is now usable
-icp identity delegation use --from-json /tmp/prod-session.chain.json prod-session
+icp identity delegation use --from-json "$work/session.chain.json" prod-session
 
 # 4. run Casals as the session identity — no more touches, the key can be unplugged
 casals -e production --identity prod-session up sheet.json --yes
@@ -182,7 +195,7 @@ it); with a session identity those lines no longer mean a touch.
 | the control graph | `casals -e local graph sheet.json` (Mermaid; `--ascii` for text) |
 | the sheet the conductor runs, with bindings | `casals -e local export sheet.json` |
 | the audit log / cycles / wasm catalog | `casals -e local events\|cycles\|wasms sheet.json` |
-| check every release pin of a sheet against the signed release, before a production proposal is signed | `casals -e production pins sheet.json`: for each `release:` row it downloads the release's checksum file and its `.asc`, checks the signature against the release key that ships with the CLI (`casals_cli/release-key.asc`, fingerprint `6B7B038D…AA09`), and compares the row's sha256 with the release's `(module)` or `(bundle)` line. In `production` a row without sha256 or with `@latest` is refused. Reads public files only (needs `gpg`), no identity, changes nothing; exit 1 on any failure |
+| check every release pin of a sheet against the signed release, before a production proposal is signed | `casals -e production pins sheet.json`: for each `release:` row it downloads the release's checksum file and its `.asc`, checks the signature against the release key that ships with the CLI (`casals_cli/release-key.asc`, fingerprint `6B7B038D…AA09`), and compares the row's sha256 with the release's `(module)` or `(bundle)` line. Off a local network (the environment's `network`, whatever its name) a remote row without sha256, with `@latest` or over `http://` is refused, and so is a release with no signed checksum file unless named with `--allow-unsigned <family@version>`; `up` and `upgrade` apply the same check first (docs/SHEET.md). Reads public files only (needs `gpg`), no identity, changes nothing; exit 1 on any failure |
 | invite an operator whose principal you don't know yet | `casals code new` → put the `sha256:` checksum in `environments.<env>.principals`, reference it from a `commanders` block, `up`; hand them the code |
 | build the conductor's own release files (on the pinned CPython template, `scripts/basilisk_template.py`; the release workflow and CI's build use it too) | `scripts/release.sh [--version V]` → `release/casals-backend@V.wasm.gz` (module hash in `RELEASE.txt`; upload on *Artifacts*, then *Platform committee → Upgrade canister*) and `release/casals-frontend@V.tgz` (the UI bundle, `casals bundle` format). `V` defaults to the git short sha |
 | ship a new wasm | build (or bump the `wasm` version in the sheet), then `casals -e <env> upgrade sheet.json --wasm <family>[@<version>]`: uploads the build to the store when missing, authorizes it, and runs `upgrade_to` on every canister that runs the family (`--stand`/`--section` to narrow). Rows print `upgraded` / `skipped` (already at that hash) / `failed`. The Orchestra page's per-canister *Upgrade* does the same for one canister |

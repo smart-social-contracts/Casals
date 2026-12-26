@@ -85,15 +85,16 @@
           <p class="meta" id="baton-id"></p>
         </div>
         <p class="explain">
-          New bundle: Upgrades to this stand are proposed by the team and run only once <em>this</em> stand approves them.
-          The vote is cast by the backend canister — as one of the Baton's commanders — when you press a button here.
+          Upgrades to this stand are proposed by the team and run only once <em>this</em> stand approves them.
+          The backend canister casts the vote, as one of the Baton's commanders, and takes it only from the stand's
+          owner or a controller of the backend: to vote, run the command shown under a pending action as that identity.
         </p>
         <div class="head" style="margin-top:1rem">
           <span class="dim" id="actions-summary">Loading actions…</span>
           <button class="ghost small" id="reload">Reload</button>
         </div>
         <ul class="actions" id="actions"></ul>
-        <div class="empty" id="actions-empty" hidden>No actions yet. When the team proposes an upgrade it appears here for your approval.</div>
+        <div class="empty" id="actions-empty" hidden>No actions yet. When the team proposes an upgrade it appears here, with the command its owner runs to vote.</div>
         <div class="status" id="baton-status"></div>
       </section>
     </div>
@@ -130,11 +131,10 @@
           const agent = new HttpAgent({ host });
           if (isLocal) await agent.fetchRootKey().catch(() => {});
 
-          // The backend: greet, and the vote (approve / reject act as the Baton commander).
+          // The backend: greet. Its vote (approve / reject) answers only the stand's owner or a controller, so this
+          // page, which signs nothing, shows the command for it instead of calling it.
           const backend = Actor.createActor(({ IDL }) => IDL.Service({
             greet: IDL.Func([IDL.Text], [IDL.Text], []),
-            approve: IDL.Func([IDL.Text], [IDL.Text], []),
-            reject: IDL.Func([IDL.Text], [IDL.Text], []),
           }), { agent, canisterId: BACKEND_ID });
 
           // The Baton: read-only. Listing is a query, so it is read here directly.
@@ -205,18 +205,29 @@
               const votes = document.createElement('div'); votes.className = 'dim';
               votes.textContent = `proposed by ${short(a.proposed_by)} · approvals: ${(a.approvals || []).length ? (a.approvals || []).map((p) => short(typeof p === 'string' ? p : p.principal)).join(', ') : 'none yet'}`;
               li.append(top, details, votes);
-              if (statusOf(a) === 'pending') {
-                const row = document.createElement('div'); row.className = 'votes';
-                const ok = document.createElement('button'); ok.className = 'small'; ok.textContent = 'Approve';
-                const no = document.createElement('button'); no.className = 'small danger'; no.textContent = 'Reject';
-                ok.onclick = () => vote('approve', a.action_id, [ok, no]);
-                no.onclick = () => vote('reject', a.action_id, [ok, no]);
-                row.append(ok, no); li.append(row);
-              }
+              if (statusOf(a) === 'pending') li.append(voteCommands(a.action_id));
               list.append(li);
             }
           }
 
+          // The commands the owner or a controller runs to vote. An id is put into one only when it is plain
+          // (letters, digits, '.', '_', ':' and '-'): the id comes from a proposal, and a command is pasted into a shell.
+          function voteCommands(actionId) {
+            const box = document.createElement('div'); box.className = 'dim';
+            const id = String(actionId || '');
+            if (!/^[A-Za-z0-9._:-]{1,128}$/.test(id) || !/^[a-z0-9-]{1,63}$/.test(BACKEND_ID)) {
+              box.textContent = 'To vote, the owner or a controller calls approve or reject on the backend with this action\'s id.';
+              return box;
+            }
+            box.append('To vote, as the owner or a controller of the backend:');
+            for (const kind of ['approve', 'reject']) {
+              const line = document.createElement('div');
+              line.append(Object.assign(document.createElement('code'),
+                { textContent: `icp canister call ${BACKEND_ID} ${kind} '("${id}")' -n ${isLocal ? 'local' : 'ic'}` }));
+              box.append(line);
+            }
+            return box;
+          }
           async function load() {
             bstatus.textContent = '';
             try {
@@ -228,21 +239,6 @@
             }
           }
 
-          async function vote(kind, actionId, buttons) {
-            buttons.forEach((b) => (b.disabled = true));
-            bstatus.textContent = (kind === 'approve' ? 'Approving' : 'Rejecting') + ' ' + short(actionId) + ' — the backend casts the vote…';
-            try {
-              const reply = JSON.parse(await backend[kind](actionId));
-              if (reply.ok === false) throw new Error(reply.error || 'refused');
-              bstatus.textContent = kind === 'approve'
-                ? (reply.status === 'approved' ? 'Approved — quorum met, the Baton is running the upgrade.' : 'Your approval is in; waiting for the other commander(s).')
-                : 'Rejected.';
-            } catch (e) {
-              bstatus.textContent = 'Error: ' + (e?.message || e);
-            } finally {
-              await load();
-            }
-          }
 
           $('reload').addEventListener('click', load);
           await load();

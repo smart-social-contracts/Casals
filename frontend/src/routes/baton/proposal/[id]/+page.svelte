@@ -43,10 +43,16 @@
     type PipelineLogLine,
   } from '$lib/batonPipelineLog';
   import {
+    actionIdOfParam,
     batonActionKind,
     batonBakeWindowSeconds,
     batonPagePath,
+    batonStanding,
+    batonStandingLine,
     batonStatusClass,
+    comparisonLine,
+    comparisonSettled,
+    type RecordsRead,
   } from '$lib/batonProposalView';
   import { copyText } from '$lib/clipboard';
   import CopyButton from '$lib/components/CopyButton.svelte';
@@ -55,7 +61,8 @@
   let loading = $state(true);
   let error = $state('');
   let missing = $state(false);
-  let action = $state<BatonActionRecord | null>(null);
+  // Raw, as the Baton's reply was parsed: a proxy would hide its numbers' digits from the approval view (jsonText.ts).
+  let action = $state.raw<BatonActionRecord | null>(null);
   let config = $state<BatonConfig | null>(null);
   let commanders = $state<BatonCommander[]>([]);
   let busy = $state(false);
@@ -63,9 +70,14 @@
   let pipelineStatus = $state('');
 
   const canisterId = $derived(($page.url.searchParams.get('id') ?? '').trim());
-  const actionParam = $derived(decodeURIComponent($page.params.id ?? '').trim());
+  const actionParam = $derived(actionIdOfParam($page.params.id));
   const backHref = $derived(batonPagePath(canisterId));
   let known = $state<Pick<BatonViewContext, 'canisters' | 'wasms'>>({});
+  // Casals' canisters and catalog, which the view compares the action with: Approve waits for both reads to settle.
+  let canistersRead = $state<RecordsRead>('reading');
+  let catalogRead = $state<RecordsRead>('reading');
+  const compared = $derived(comparisonSettled(canistersRead, catalogRead));
+  const comparedLine = $derived(comparisonLine(canistersRead, catalogRead));
   let snapshots = $state<Record<string, KnownSnapshot[]> | undefined>(undefined);
   const approvalView = $derived(action ? batonActionView(action, {
     ...known,
@@ -94,13 +106,16 @@
   const alreadyApproved = $derived(!!action && $isAuthenticated && hasRecordedApproval(action, $principal));
   const canApprove = $derived(
     !!action && !!config && $isAuthenticated && !(action as { summary_cut?: boolean }).summary_cut
-      && batonCanApproveAction($principal, action, config, commanders),
+      && compared && batonCanApproveAction($principal, action, config, commanders),
   );
   const isRelease = $derived(isStandRelease(action));
   const relSteps = $derived(action && isRelease ? releaseSteps(action) : []);
   const relPayload = $derived((action?.payload ?? {}) as { maintenance?: { message?: string; duration_seconds?: number }; not_before?: number });
   const inWindow = $derived(relSteps.some((s) => s.window && s.state === 'done'));
   const releaseRunning = $derived(isRelease && !!action?.status && !isBatonTerminal(action.status) && action.status !== 'PENDING');
+  // The stand's release is acted on (cancel, roll back, settle, sync) only from the page of that stand's own Baton.
+  let standing = $state({ stand: '', standBaton: '', own: false });
+  const standingLine = $derived(canistersRead === 'read' ? batonStandingLine(standing, canisterId) : '');
   let releaseStand = $state('');
   let recordedRelease = $state('');
 
@@ -190,13 +205,19 @@
 
   $effect(() => {
     if (!canisterId) return;
+    canistersRead = 'reading';
+    catalogRead = 'reading';
     void loadView().then((view) => {
-      const row = view.orchestra.canisters.find((c) => c.canister_id === canisterId);
-      releaseStand = row?.stand ?? '';
+      standing = batonStanding(view.orchestra.canisters, canisterId);
+      releaseStand = standing.own ? standing.stand : '';
       recordedRelease = view.orchestra.stands.find((s) => s.name === releaseStand)?.release ?? '';
       known = { ...known, canisters: view.orchestra.canisters };
-    }).catch(() => {});
-    void wasmList().then((wasms) => { known = { ...known, wasms }; }).catch(() => {});
+      canistersRead = 'read';
+    }).catch(() => { canistersRead = 'failed'; });
+    void wasmList().then((wasms) => {
+      known = { ...known, wasms };
+      catalogRead = 'read';
+    }).catch(() => { catalogRead = 'failed'; });
   });
 
   // A restore loads a snapshot: its time, size and origin are part of what the approvers decide on.
@@ -261,7 +282,7 @@
 
   async function approve() {
     const id = get(identity);
-    if (!id || !action || !config) return;
+    if (!id || !action || !config || !compared) return;
     if (!batonCanApproveAction(id.getPrincipal().toText(), action, config, commanders)) {
       toasts.error('You cannot approve this proposal (not eligible, or you already approved)');
       return;
@@ -373,6 +394,10 @@
     </div>
   </header>
 
+  {#if standingLine}
+    <p class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 break-words" role="alert">{standingLine}</p>
+  {/if}
+
   {#if loading}
     <p class="text-sm text-primary-400">Loading…</p>
   {:else if error}
@@ -394,6 +419,9 @@
             <p class="text-xs text-primary-500">
               {progress.overridden ? 'This proposal\'s own policy' : `The Baton's ${progress.policyKind} policy`}: each approval counts its commander's weight{progress.required.length ? `; ${progress.missingRequired.length ? `still needs ${progress.missingRequired.join(', ')}` : 'every required approver approved'}` : ''}.
             </p>
+            {#if comparedLine}
+              <p class="text-xs {compared ? 'text-amber-800' : 'text-primary-500'}">{comparedLine}</p>
+            {/if}
             {#if approvalView?.warnings.length}
               <p class="text-xs text-amber-800">Read the {approvalView.warnings.length} point{approvalView.warnings.length === 1 ? '' : 's'} flagged below before you approve.</p>
             {/if}
@@ -524,7 +552,7 @@
     <section class="space-y-2">
       <h2 class="text-xs font-semibold uppercase tracking-wide text-primary-400">Approvals</h2>
       <ul class="rounded-lg border border-[var(--color-border-primary)] bg-white divide-y divide-[var(--color-border-primary)]">
-        {#each approvals as signer (signer)}
+        {#each approvals as signer, i (i)}
           <li class="px-4 py-2 flex items-center justify-between gap-3">
             <span class="font-mono text-xs text-primary-800 break-all">
               {signer}
@@ -534,7 +562,7 @@
           </li>
         {/each}
         {#if action.status === 'PENDING'}
-          {#each waiting as signer (signer)}
+          {#each waiting as signer, i (i)}
             <li class="px-4 py-2 flex items-center justify-between gap-3">
               <span class="font-mono text-xs text-primary-500 break-all">
                 {signer}

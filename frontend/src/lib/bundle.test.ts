@@ -130,3 +130,16 @@ test('sorting matches Python code-point order and content types are sensible', (
   assert.equal(contentTypeFor('fonts/x.woff2'), 'font/woff2');
   assert.equal(contentTypeFor('LICENSE'), 'application/octet-stream');
 });
+
+test('a path that changes under trim, or holds an unseen character, is refused', () => {
+  for (const bad of ['index.html\u00a0', ' index.html', 'index.html ', 'a\u200bb.js', 'a/\u202eb.js', 'x\n.js']) {
+    assert.throws(() => checkPath(bad), BundleError, JSON.stringify(bad));
+  }
+  assert.equal(checkPath('img/a b.png'), 'img/a b.png');
+});
+
+test('two files at the same path after normalising are refused', () => {
+  assert.throws(() => validateBundle(['index.html', 'a\\b.js', 'a/b.js']), /two files at the same path/);
+  assert.throws(() => validateBundle(['index.html', 'caf\u00e9.js', 'cafe\u0301.js']), /two files at the same path/);
+  validateBundle(['index.html', 'a/b.js', 'a/c.js']);
+});

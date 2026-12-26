@@ -103,7 +103,7 @@
   >
     <h3 class="text-lg font-semibold text-primary-900 mb-1">{title}</h3>
     {#if description}
-      <p class="text-sm text-primary-500 mb-4">{description}</p>
+      <p class="text-sm text-primary-500 mb-4 whitespace-pre-line">{description}</p>
     {:else}
       <div class="mb-4"></div>
     {/if}

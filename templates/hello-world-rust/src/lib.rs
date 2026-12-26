@@ -5,11 +5,16 @@
 //! Baton lists this canister as a commander (`$stand.backend` in the sheet), so
 //! an upgrade the team proposes only runs once this canister approves it —
 //! "the team advises, the user decides". `actions`, `approve` and `reject` are
-//! that vote, driven from the stand's frontend. There is no `propose`: proposing
-//! is the team's side (`casals upgrade --wasm`).
+//! that vote. There is no `propose`: proposing is the team's side
+//! (`casals upgrade --wasm`).
 //!
-//! Config (the Baton's id, set by the sheet's `config` item) lives in stable
-//! memory so it survives the upgrades it is there to approve.
+//! The vote is the user's: `approve`, `reject` and `set_canister_config_json`
+//! answer only a controller of this canister, or the owner a controller names
+//! (config key `owner`, a principal). Anyone else, the anonymous principal
+//! included, is refused, so no one else casts or blocks this stand's vote.
+//!
+//! Config (the Baton's id, set by the sheet's `config` item, and the owner)
+//! lives in stable memory so it survives the upgrades it is there to approve.
 
 use candid::Principal;
 use ic_cdk::api::call::{call, CallResult};
@@ -17,7 +22,7 @@ use ic_stable_structures::memory_manager::{MemoryId, MemoryManager, VirtualMemor
 use ic_stable_structures::{DefaultMemoryImpl, StableCell};
 use std::cell::RefCell;
 
-const VERSION: &str = "1.1.0";
+const VERSION: &str = "1.2.0";
 
 type Memory = VirtualMemory<DefaultMemoryImpl>;
 
@@ -62,10 +67,39 @@ fn config() -> serde_json::Map<String, serde_json::Value> {
     }
 }
 
+const REFUSED: &str = "only a controller of this canister or its owner may do this";
+
+/// A controller of this canister, or the owner a controller named; never the anonymous principal.
+fn allowed(caller: &Principal) -> bool {
+    if *caller == Principal::anonymous() {
+        return false;
+    }
+    if ic_cdk::api::is_controller(caller) {
+        return true;
+    }
+    let owner = config().get("owner").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    !owner.is_empty() && owner == caller.to_text()
+}
+
+/// Only a controller names the owner; its value is a principal, or "" for none.
 #[ic_cdk::update]
 fn set_canister_config_json(args: String) -> String {
+    let caller = ic_cdk::caller();
+    if !allowed(&caller) {
+        return err(REFUSED);
+    }
     let mut cfg = config();
     if let Ok(serde_json::Value::Object(patch)) = serde_json::from_str::<serde_json::Value>(&args) {
+        if let Some(owner) = patch.get("owner") {
+            if !ic_cdk::api::is_controller(&caller) {
+                return err("only a controller of this canister names its owner");
+            }
+            match owner.as_str() {
+                Some("") => {}
+                Some(text) if Principal::from_text(text).is_ok() => {}
+                _ => return err("owner must be a principal, or \"\" for none"),
+            }
+        }
         for (k, v) in patch {
             cfg.insert(k, v);
         }
@@ -120,6 +154,9 @@ async fn actions() -> String {
 /// Once the Baton's quorum is met it runs the pipeline on its own.
 #[ic_cdk::update]
 async fn approve(action_id: String) -> String {
+    if !allowed(&ic_cdk::caller()) {
+        return err(REFUSED);
+    }
     ic_cdk::println!("approve action {}", action_id);
     match baton() {
         Ok(b) => reply(call::<(String,), (String,)>(b, "submit_approval", (action_id.trim().to_string(),)).await),
@@ -130,6 +167,9 @@ async fn approve(action_id: String) -> String {
 /// Reject a pending Baton action (`reject_action`).
 #[ic_cdk::update]
 async fn reject(action_id: String) -> String {
+    if !allowed(&ic_cdk::caller()) {
+        return err(REFUSED);
+    }
     ic_cdk::println!("reject action {}", action_id);
     match baton() {
         Ok(b) => reply(call::<(String,), (String,)>(b, "reject_action", (action_id.trim().to_string(),)).await),

@@ -9,6 +9,7 @@ import {
   type BatonUpdateResult,
 } from './batonClient';
 import { createHttpAgent } from './asyncAgent';
+import { startingUpgradeKey, upgradeOptions } from './batonUpgradeChoices';
 import { icHost, isLocalHost } from './ic-host';
 
 export async function fetchCanisterModuleHash(
@@ -61,18 +62,14 @@ export function wasmCatalogFamily(key: string): string {
   return i >= 0 ? key.slice(0, i) : key;
 }
 
-/** Authorized wasms of the canister's family, else the whole catalog. */
+/** Authorized wasms of the canister's family, else of its type; never the whole catalog for a known canister. */
 export function wasmsForCanister(canister: Pick<CanisterRow, 'wasm'>, catalog: Wasm[]): Wasm[] {
-  const family = wasmCatalogFamily(canister.wasm);
-  const filtered = catalog.filter((w) => family && wasmCatalogFamily(w.key) === family);
-  return filtered.length ? filtered : catalog;
+  return upgradeOptions(canister, catalog);
 }
 
+/** The wasm a selected canister starts on: the one it runs, when offered; else none, for the proposer to choose. */
 export function defaultWasmKeyForCanister(canister: Pick<CanisterRow, 'wasm'>, catalog: Wasm[]): string {
-  const current = canister.wasm.trim();
-  const options = wasmsForCanister(canister, catalog);
-  if (current && options.some((w) => w.key === current)) return current;
-  return options[0]?.key ?? '';
+  return startingUpgradeKey(canister, catalog);
 }
 
 export interface BatonUpgradeTargetInput {
@@ -106,7 +103,7 @@ export async function prepareBatonManagedUpgrade(args: {
     batonId,
     targets,
     identity,
-    autoApprove = true,
+    autoApprove = false,
     onStep,
     smokeTest,
     bakeWindowSeconds,
@@ -174,7 +171,8 @@ export async function prepareBatonManagedUpgrade(args: {
       affected_canisters: payloadTargets.map((t) => t.canister_id),
       payload: {
         targets: payloadTargets,
-        bake_window_seconds: bakeWindowSeconds ?? 0,
+        // Left out unless given: the Baton then uses its own bake window.
+        ...(bakeWindowSeconds != null ? { bake_window_seconds: bakeWindowSeconds } : {}),
       },
     },
     identity,

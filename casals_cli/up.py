@@ -15,14 +15,21 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from casals_cli.bindings import Bindings, load_bindings, resolve_new_access_codes, resolve_orchestra_refs
-from casals_cli.conductor import bootstrap_conductor
+from casals_cli.bindings import (
+    Bindings,
+    load_bindings,
+    other_orchestras,
+    resolve_new_access_codes,
+    resolve_orchestra_refs,
+)
+from casals_cli.conductor import bootstrap_conductor, checkout_build_rows
 from casals_cli.normalize import normalize
-from casals_cli.registry import ensure_registry_uploads
+from casals_cli import pins
+from casals_cli.registry import ensure_registry_uploads, pin_local_rows
 from casals_cli.replica import canister_http_url
 from casals_cli.runlog import detail, logged_run, summary
 from casals_cli.sheetv2 import CONDUCTOR_NAMES, env_block, validate
-from casals_cli.util import cycles_to_tc, load_json_file, tc_to_cycles
+from casals_cli.util import cycles_to_tc, load_json_file, shown, tc_to_cycles
 from casals_cli.wasm_store import ensure_commit
 from casals_cli.ic import query_all
 
@@ -267,7 +274,8 @@ def hand_off_conductor(ic, sheet: dict, bindings: Bindings, deployer: str, view:
 
 def run_up(ic, sheet_path: str, env: str, *, dry_run: bool = False, conductor_override: str | None = None,
            project_root: str | None = None, verbose: bool = False, sheet: dict | None = None,
-           bootstrap: bool = False, **_ignored) -> dict[str, Any]:
+           bootstrap: bool = False, adopt: bool = False, ask=None, allow_unsigned=(), yes: bool = False,
+           **_ignored) -> dict[str, Any]:
     project_root = project_root or os.getcwd()
     loaded = sheet if sheet is not None else load_json_file(sheet_path)
     sheet = resolve_orchestra_refs(ic, loaded, env)
@@ -276,7 +284,8 @@ def run_up(ic, sheet_path: str, env: str, *, dry_run: bool = False, conductor_ov
     sheet_name = str(sheet.get("name") or os.path.splitext(os.path.basename(sheet_path))[0])
     with logged_run(sheet_name, env, verbose=verbose):
         return _execute_up(ic, sheet, sheet_path, sheet_name, env, dry_run=dry_run,
-                           conductor_override=conductor_override, project_root=project_root, bootstrap=bootstrap)
+                           conductor_override=conductor_override, project_root=project_root, bootstrap=bootstrap,
+                           adopt_listed=adopt, ask=ask, allow_unsigned=allow_unsigned, yes=yes)
 
 
 def _print_access_codes(minted: dict[str, str]) -> None:
@@ -299,12 +308,67 @@ def _bindings(ic, sheet_name: str, env: str, deployer: str, conductor_override, 
     return bindings
 
 
-def adopt(ic, doc: dict, backend_id: str, deployer: str) -> None:
-    """The conductor drives adopted canisters, so the deployer who owns them adds it as a controller."""
+def adopted_members(sheet: dict, env: str) -> list[tuple[str, str]]:
+    """(name, id) of each adopted stand canister the environment's `bindings` names."""
+    ids = env_block(sheet, env).get("bindings") or {}
+    out = []
+    for sec in sheet.get("sections") or []:
+        for st in (sec.get("stands") or []) if isinstance(sec, dict) else []:
+            for c in (st.get("canisters") or []) if isinstance(st, dict) else []:
+                name = c.get("name") if isinstance(c, dict) else None
+                if name and (c.get("mode") or "managed") == "adopted" and str(ids.get(name) or "").strip():
+                    out.append((name, str(ids[name]).strip()))
+    return out
+
+
+def confirm_adoptions(ic, sheet: dict, sheet_name: str, env: str, deployer: str, backend_id: str, *,
+                      dry_run: bool, approve: bool, ask=None) -> set[str]:
+    """The adopted canisters `up` will add the conductor to as a controller, each listed with its controllers now
+    and confirmed before anything is created: on a terminal, or with ``approve`` (--adopt; --yes does not answer
+    this). A canister of another orchestra bound on this machine is refused."""
+    members = adopted_members(sheet, env)
+    if not members:
+        return set()
+    owned = other_orchestras(ic, sheet_name, env)
+    taken = [f"{shown(name)} {shown(cid)} (of {shown(owned[cid])})" for name, cid in members if cid in owned]
+    if taken:
+        raise RuntimeError("these adopted canisters belong to another orchestra bound on this machine: "
+                           + "; ".join(taken) + ". An orchestra adopts no other's canisters. Nothing was changed.")
+    rows = []
+    for name, cid in members:
+        current = ic.read_controllers(cid) or []
+        if deployer in current and not (backend_id and backend_id in current):
+            rows.append((name, cid, current))
+    if not rows:
+        return set()
+    who = backend_id or "the new conductor"
+    summary(f"`up` adds {who} as a controller of these adopted canisters; the conductor and its commanders can then "
+            "upgrade, stop and restore them:")
+    for name, cid, current in rows:
+        summary(f"  {shown(name)} {shown(cid)}: controllers now {', '.join(map(shown, current)) or 'none'}; "
+                f"adds {who}")
+    if dry_run:
+        return set()
+    if not approve:
+        if ask is None and sys.stdin.isatty():
+            from casals_cli.upgrade import terminal_ask  # upgrade imports this module
+
+            ask = terminal_ask
+        if not ask:
+            raise RuntimeError("no terminal to ask about the adopted canisters listed: pass --adopt once you have "
+                               "read the list. Nothing was changed.")
+        if not ask(f"Add {who} as a controller of these {len(rows)} canister(s)? [y/N] "):
+            raise RuntimeError("the adopted canisters were not confirmed. Nothing was changed.")
+    return {cid for _, cid, _ in rows}
+
+
+def adopt(ic, doc: dict, backend_id: str, deployer: str, confirmed: set[str]) -> None:
+    """The conductor drives adopted canisters, so the deployer who owns them adds it as a controller: only to those
+    confirm_adoptions listed and the operator confirmed."""
     for sec in doc["sections"]:
         for st in sec["stands"]:
             for c in st.get("canisters") or []:
-                if not c.get("adopted") or c["canister_id"] in (backend_id, ""):
+                if not c.get("adopted") or c["canister_id"] in (backend_id, "") or c["canister_id"] not in confirmed:
                     continue
                 current = ic.read_controllers(c["canister_id"]) or []
                 if backend_id not in current and deployer in current:
@@ -349,12 +413,87 @@ def _print_ui_url(ic, bindings) -> None:
     summary(f"Open {canister_http_url(frontend, url=ic.network_url) if local else f'https://{frontend}.icp0.io/'}")
 
 
-def _execute_up(ic, sheet, sheet_path, sheet_name, env, *, dry_run, conductor_override, project_root, bootstrap):
+def check_registry(sheet, sheet_path, env, project_root, *, allow_unsigned=(), dry_run=False) -> list[dict]:
+    """The registry rows against their pins (pins.enforce, by the environment's network), before anything is created:
+    a refused row stops the run. The plan lists each row's verdict, and a local build's sha256 is what is installed."""
+    verdicts = pins.enforce(sheet, env, allow_unsigned=list(allow_unsigned or []))
+    local = {(r["kind"], r["row"]): r for r in pin_local_rows(sheet, verdicts, sheet_path=sheet_path,
+                                                               project_root=project_root, dry_run=dry_run)}
+    for v in verdicts:
+        built = local.get((v["kind"], v["row"]))
+        detail = f"{built['detail']}: sha256 {built['sha256'] or '?'}" if built else v["detail"]
+        summary(f"  {v['result']:17} {v['kind']:6} {shown(v['row'])}: {shown(detail)}")
+    return verdicts
+
+
+def plan_lines(doc: dict, conductor: dict[str, str]) -> list[str]:
+    """What `up` sets, from the normalized sheet, before anything exists: the conductor's canisters, every canister
+    with its code, controllers, config calls and files, every grant, the multisig and the monitor."""
+    def call(c):
+        return f"{c.get('canister') or '$this'} {c.get('method')} {c.get('arg', '')}".rstrip()
+
+    lines = [f"conductor {name}: {conductor.get(name) or 'new'}" for name in CONDUCTOR_NAMES.values()]
+    if doc.get("multisig_id"):
+        lines.append(f"governance multisig: {doc['multisig_id']}")
+    for sec in doc.get("sections") or []:
+        stands = list(sec.get("stands") or [])
+        if sec.get("template"):
+            stands.append({"name": "(each stand of the template)", "canisters": sec["template"].get("canisters")})
+        for st in stands:
+            for c in st.get("canisters") or []:
+                where = f"{sec['name']}/{st['name']}/{c['name']}"
+                what = "adopted " + c["canister_id"] if c.get("adopted") and c.get("canister_id") else \
+                    (c.get("wasm") or "no wasm")
+                lines.append(f"canister {where}: {what}; controllers {', '.join(c.get('controllers') or []) or 'none'}"
+                             + (f"; install argument {c['install_arg']}" if c.get("install_arg") else ""))
+                lines += [f"  config call: {call(x)}" for x in c.get("config") or []]
+                lines += [f"  file {k}" for k in sorted(c.get("files") or {})]
+                if c.get("content"):
+                    lines.append(f"  content {c['content']}")
+    for g in doc.get("grants") or []:
+        perms = g.get("permissions")
+        lines.append(f"grant {g['scope']}: {g['principal']} {', '.join(perms) if isinstance(perms, list) else perms}")
+    monitor = doc.get("monitor") or {}
+    if monitor:
+        lines.append(f"monitor: {monitor.get('principal') or 'principal asked from ' + str(monitor.get('url'))}")
+    if doc.get("log_viewer"):
+        lines.append(f"log viewer: {doc['log_viewer']}")
+    return [shown(line) for line in lines]
+
+
+def confirm_plan(ic, sheet, env, deployer, bindings, *, dry_run, yes, ask=None) -> list[str]:
+    """Print the plan; unless ``yes`` (--yes) or a dry run, ask on a terminal and stop without one."""
+    ids = {name: bindings.conductor.get(name, "") for name in CONDUCTOR_NAMES.values()}
+    if bindings.casals_backend_id:
+        ids[CONDUCTOR_NAMES["backend"]] = bindings.casals_backend_id
+    doc = normalize(sheet, env, deployer=deployer, ids={k: v or f"<new {k}>" for k, v in ids.items()}, uploads=[])
+    lines = plan_lines(doc, ids)
+    summary("Plan (what `up` sets; the conductor builds it):")
+    for line in lines:
+        summary(f"  {line}")
+    if dry_run or yes:
+        return lines
+    if ask is None and sys.stdin.isatty():
+        from casals_cli.upgrade import terminal_ask  # upgrade imports this module
+
+        ask = terminal_ask
+    if not ask:
+        raise RuntimeError("no terminal to ask: pass --yes once you have read the plan above. Nothing was changed.")
+    if not ask("Build this plan? [y/N] "):
+        raise RuntimeError("the plan was not confirmed. Nothing was changed.")
+    return lines
+
+
+def _execute_up(ic, sheet, sheet_path, sheet_name, env, *, dry_run, conductor_override, project_root, bootstrap,
+                adopt_listed=False, ask=None, allow_unsigned=(), yes=False):
     deployer = ic.deployer_principal()
     summary(f"\n{'Planning' if dry_run else 'Installing'} {sheet_name} on {env} ({ic.network_url})\n")
     errors = validate(sheet, env)
     if errors:
         raise RuntimeError("sheet validation failed:\n  " + "\n  ".join(errors))
+    if not pins.local_network(sheet, env):
+        checkout_build_rows(sheet, project_root)
+    check_registry(sheet, sheet_path, env, project_root, allow_unsigned=allow_unsigned, dry_run=dry_run)
     _summary_step(1, "Checking the sheet — ok")
     bindings = _bindings(ic, sheet_name, env, deployer, conductor_override, bootstrap)
     backend_id = bindings.casals_backend_id
@@ -363,8 +502,12 @@ def _execute_up(ic, sheet, sheet_path, sheet_name, env, *, dry_run, conductor_ov
         _print_ui_url(ic, bindings)
         return {"ok": True, "sheet_name": sheet_name, "env": env, "backend_id": backend_id, "plan": [],
                 "built": True, "bindings": bindings.to_dict()}
-    if dry_run and not backend_id:
-        raise RuntimeError("no conductor yet; run casals up first")
+    confirmed = confirm_adoptions(ic, sheet, sheet_name, env, deployer, backend_id, dry_run=dry_run,
+                                  approve=adopt_listed, ask=ask)
+    plan = confirm_plan(ic, sheet, env, deployer, bindings, dry_run=dry_run, yes=yes, ask=ask)
+    if dry_run and not backend_id:  # a plan with no conductor yet: nothing to compare with or to ask
+        return {"ok": True, "sheet_name": sheet_name, "env": env, "backend_id": "", "conductor": "not created yet",
+                "plan": plan}
     funding = check_funds(ic, sheet, env, deployer, bindings)
     _summary_step(2, "Funding the deployer")
     if not dry_run:
@@ -376,21 +519,23 @@ def _execute_up(ic, sheet, sheet_path, sheet_name, env, *, dry_run, conductor_ov
     store_id = bindings.conductor.get(CONDUCTOR_NAMES["store"], "")
     if not dry_run:
         fund_store(ic, sheet, "store", store_id)
-    if deployer in (ic.read_controllers(store_id) or []):
+    # A dry run writes nothing: no Commit grant, no upload or deletion, no build; it hashes and compares.
+    if not dry_run and deployer in (ic.read_controllers(store_id) or []):
         ensure_commit(ic, store_id, deployer)
     uploads = ensure_registry_uploads(ic, sheet, sheet_path=sheet_path, project_root=project_root,
-                                      store_id=store_id, progress=_progress)
-    _summary_step(4, "Uploading artifacts")
+                                      store_id=store_id, progress=_progress, dry_run=dry_run)
+    _summary_step(4, "Comparing the artifacts with the store (dry run)" if dry_run else "Uploading artifacts")
     ids = {**bindings.conductor, CONDUCTOR_NAMES["backend"]: backend_id}
     doc = normalize(sheet, env, deployer=deployer, ids=ids, uploads=[u for u in uploads if u.get("kind") == "wasm"])
     doc["monitor"] = monitor_principal(doc["monitor"])
     if not dry_run:
-        adopt(ic, doc, backend_id, deployer)
+        adopt(ic, doc, backend_id, deployer, confirmed)
     res = ic.call_update(backend_id, "orchestra_up", json.dumps({**doc, "dry_run": dry_run}), timeout=900)
     if not (isinstance(res, dict) and res.get("ok")):
         raise RuntimeError(f"orchestra_up failed: {res}")
     if dry_run:
-        return {"ok": True, "sheet_name": sheet_name, "env": env, "backend_id": backend_id, "plan": res["plan"]}
+        return {"ok": True, "sheet_name": sheet_name, "env": env, "backend_id": backend_id, "plan": res["plan"],
+                "store": [{k: u[k] for k in ("path", "action", "sha256")} for u in uploads if u["action"] != "skipped"]}
     _summary_step(5, f"Building {len(res['plan'])} row(s)")
     view = wait_built(ic, backend_id)
     changed = hand_off_conductor(ic, sheet, bindings, deployer, view)

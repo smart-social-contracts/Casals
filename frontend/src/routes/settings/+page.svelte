@@ -3,13 +3,11 @@
   import {
     backendCanisterId,
     contactRemove,
-    formatCycles,
     loadView,
     meSet,
     monitorKeyGet,
     monitorKeyRotate,
     orchestraSet,
-    parseCycles,
     type OrchestraView,
   } from '$lib/api';
   import {
@@ -26,6 +24,7 @@
   } from '$lib/hostedMonitor';
   import { isAuthenticated, isController, principal } from '$lib/auth';
   import { buildPrincipalLabels, controllerLabel } from '$lib/controllerLabels';
+  import { cyclesFromTc, tcText } from '$lib/cyclesField';
   import { ensureFx } from '$lib/fx.svelte';
   import { grantAllows } from '$lib/governanceUx';
   import { claimedGrants } from '$lib/commanderAccess';
@@ -78,8 +77,13 @@
   const canEditSubnets = $derived($isController === true || (!!view && canManageSubnetWhitelist(view, $principal)));
   const labels = $derived(view ? buildPrincipalLabels(view) : new Map<string, string>());
 
-  const tc = (cycles: number | undefined) => (cycles ? formatCycles(cycles).replace(/ TC$/, '') : '');
-  const cyclesOf = (s: string) => (s.trim() ? parseCycles(`${s.trim().replace(/\s*tc$/i, '')}tc`) : 0);
+  // Cycles in TC, written and read with a dot whatever the browser's language: the same whole number comes back.
+  const tc = (cycles: number | undefined) => (cycles ? tcText(cycles) : '');
+  function cyclesOf(s: string, what: string): number {
+    const cycles = cyclesFromTc(s);
+    if (cycles === null) throw new Error(`${what}: write it in TC as digits with a dot, like 1.5 (not "${s.trim()}")`);
+    return cycles;
+  }
 
   async function load() {
     loading = true;
@@ -130,9 +134,10 @@
     if (!o) return;
     saving = true;
     try {
-      const policy = { min: cyclesOf(minTc), topup: cyclesOf(topupTc) };
+      const policy = { min: cyclesOf(minTc, 'Top up below'), topup: cyclesOf(topupTc, 'Top-up amount') };
+      const reserve = cyclesOf(reserveTc, 'Reserve');
       await orchestraSet({
-        name: name.trim(), description: description.trim(), currency, policy, reserve: cyclesOf(reserveTc),
+        name: name.trim(), description: description.trim(), currency, policy, reserve,
         snapshots_keep: Number(snapshotsKeep),
       });
       const monitorChanged = monitorUrl !== (o.monitor.url ?? '') || monitorPrincipal !== (o.monitor.principal ?? '');

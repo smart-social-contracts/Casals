@@ -10,6 +10,14 @@ export const newDeploymentPath = (canister: string, wasm = ''): string =>
   `/deployments/new?canister=${encodeURIComponent(canister)}${wasm ? `&wasm=${encodeURIComponent(wasm)}` : ''}`;
 export const deploymentPath = (id: number): string => `/deployments/${id}`;
 
+/** A deployment id an event names, when it is one (a whole number, 0 or more); null otherwise. An event's payload
+ *  holds what the caller sent, so a link is built only from a real id. */
+export function deploymentIdOf(v: unknown): number | null {
+  if (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0) return v;
+  if (typeof v === 'string' && /^(0|[1-9]\d{0,15})$/.test(v) && Number.isSafeInteger(Number(v))) return Number(v);
+  return null;
+}
+
 /** How the chosen WASM relates to what runs now. */
 export type Change = 'newer' | 'older' | 'same' | 'same-code' | 'same-version' | 'unrelated';
 

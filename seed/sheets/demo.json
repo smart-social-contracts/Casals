@@ -141,6 +141,25 @@
         "version": "1.4.0",
         "source": "local:seed/templates/hello-world-basilisk@1.4.0.wasm.gz",
         "sha256": "f95e4cd6729ffcc6931b1ac302fe76dee366ffa10c72b50d9bd2688105859063"
+      },
+      {
+        "$comment": "Hello-world backends whose vote (approve / reject) and config answer only a controller or the owner a controller names.",
+        "family": "hello-world-motoko",
+        "version": "1.3.0",
+        "source": "local:seed/templates/hello-world-motoko@1.3.0.wasm.gz",
+        "sha256": "10fbbb00db0a689fe134d7b20f1dcaaa52fbceb6f9e67a3a7c6a1f3a33bed842"
+      },
+      {
+        "family": "hello-world-rust",
+        "version": "1.2.0",
+        "source": "local:seed/templates/hello-world-rust@1.2.0.wasm.gz",
+        "sha256": "56f785f113e8d19e57a6ffd7b9f697d9bd0d41a2e266b39330573d794d84cc7e"
+      },
+      {
+        "family": "hello-world-basilisk",
+        "version": "1.5.0",
+        "source": "local:seed/templates/hello-world-basilisk@1.5.0.wasm.gz",
+        "sha256": "8a74863c3673a4ecc34472fda5275d33270919af00d373ea3f05456d442f502d"
       }
     ],
     "bundles": [
@@ -187,7 +206,7 @@
               "name": "motoko-backend",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "hello-world-motoko@1.2.0",
+              "wasm": "hello-world-motoko@1.3.0",
               "controllers": [
                 "$self",
                 "$multisig"
@@ -196,7 +215,8 @@
                 {
                   "method": "set_canister_config_json",
                   "args": {
-                    "baton": "$stand.baton"
+                    "baton": "$stand.baton",
+                    "owner": "$principal:operator"
                   },
                   "converged_when": {
                     "query": "get_canister_config_json",
@@ -253,7 +273,7 @@
               "name": "rust-backend",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "hello-world-rust@1.1.0",
+              "wasm": "hello-world-rust@1.2.0",
               "controllers": [
                 "$self",
                 "$multisig"
@@ -262,7 +282,8 @@
                 {
                   "method": "set_canister_config_json",
                   "args": {
-                    "baton": "$stand.baton"
+                    "baton": "$stand.baton",
+                    "owner": "$principal:operator"
                   },
                   "converged_when": {
                     "query": "get_canister_config_json",
@@ -319,7 +340,7 @@
               "name": "python-backend",
               "mode": "managed",
               "kind": "backend",
-              "wasm": "hello-world-basilisk@1.4.0",
+              "wasm": "hello-world-basilisk@1.5.0",
               "controllers": [
                 "$self",
                 "$multisig"
@@ -328,7 +349,8 @@
                 {
                   "method": "set_canister_config_json",
                   "args": {
-                    "baton": "$stand.baton"
+                    "baton": "$stand.baton",
+                    "owner": "$principal:operator"
                   },
                   "converged_when": {
                     "query": "get_canister_config_json",

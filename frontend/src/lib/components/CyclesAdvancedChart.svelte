@@ -974,7 +974,7 @@
               height={overlaySize.h}
               aria-hidden="true"
             >
-              {#each markerPlacements() as m (`${m.event.time}-${m.event.btype}-${m.event.seriesName ?? 'all'}-${m.x}`)}
+              {#each markerPlacements() as m, i (i)}
                 {@const active = hoveredMarker === m.event}
                 <circle
                   cx={m.x}

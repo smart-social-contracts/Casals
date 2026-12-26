@@ -49,9 +49,11 @@ def test_the_baton_is_built_on_the_ic_basilisk_its_template_is_pinned_with():
 
 
 def test_the_suites_run_and_none_may_skip():
-    for suite in ("packages/orchestration/multisig/tests/test_pocketic.py", "tests/test_config_json.py"):
+    for suite in ("packages/orchestration/multisig/tests/test_pocketic.py", "tests/test_config_json.py",
+                  "templates/tests/test_hello_world_votes.py"):
         assert suite in RUNS
-    assert 'none_skipped.py "$RUNNER_TEMP/committee.xml" "$RUNNER_TEMP/hello-world-motoko.xml"' in RUNS
+    assert re.search(r'none_skipped\.py "\$RUNNER_TEMP/committee\.xml" "\$RUNNER_TEMP/hello-world-motoko\.xml" \\\s+'
+                     r'"\$RUNNER_TEMP/hello-world-votes\.xml"', RUNS)
     assert "tests/migration/baton_2_2.py" in RUNS and "tests/migration/baton_release.py" in RUNS
 
 

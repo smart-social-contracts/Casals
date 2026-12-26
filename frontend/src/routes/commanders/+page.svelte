@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { backendCanisterId, callCanister, grantRemove, grantSet, loadView, type CallGrant, type Grant, type OrchestraView } from '$lib/api';
+  import { page } from '$app/stores';
+  import { backendCanisterId, callCanister, grantList, grantRemove, grantSet, loadView, type CallGrant, type Grant, type OrchestraView } from '$lib/api';
   import { callRefusal, type RefusalContext } from '$lib/conductorRefusals';
   import { buildPrincipalLabels, controllerLabel } from '$lib/controllerLabels';
   import { allGrants, isUnclaimed } from '$lib/commanderAccess';
@@ -18,6 +19,19 @@
     type OperatorAccessTab,
     type OperatorScope,
   } from '$lib/governanceUx';
+  import {
+    EVERYTHING_ADDS,
+    assignRefusal,
+    assignScopeOf,
+    choiceOf,
+    choiceSummary,
+    grantChangedSince,
+    noPermissions,
+    permissionsToSend,
+    toggleAllListed,
+    toggleKey,
+    type PermissionChoice,
+  } from '$lib/permissionChoice';
   import GovernanceMapCard from '$lib/components/GovernanceMapCard.svelte';
   import PermissionReferenceTable from '$lib/components/PermissionReferenceTable.svelte';
 
@@ -40,6 +54,7 @@
   }
 
   const catalog = PERMISSIONS;
+  const catalogKeys = catalog.map((p) => p.key);
   let tree = $state<OrchestraView | null>(null);
   let loading = $state(true);
   let error = $state('');
@@ -59,7 +74,16 @@
     }
   }
 
-  onMount(() => { load(); });
+  onMount(async () => {
+    await load();
+    // `?assign=section:<name>` (the Orchestra page's "Add commander"): open the dialog for that place.
+    const param = $page.url.searchParams.get('assign');
+    if (param === null || !tree) return;
+    const asked = assignScopeOf(param);
+    const why = asked ? assignRefusal(asked, tree.sections, isCasalsSection) : `"${param}" does not name a place`;
+    if (why) toasts.error(`Assign: ${why}. Nothing was opened.`);
+    else openAssign(asked!);
+  });
 
   const groupedCatalog = $derived.by(() => groupPermissions(catalog));
 
@@ -128,7 +152,7 @@
   let assignSection = $state('');
   let assignStand = $state('');
   let assignPrincipal = $state('');
-  let assignPerms = $state<Set<string>>(new Set());
+  let assignChoice = $state<PermissionChoice>(noPermissions());
   // 'principal': grant a known principal. 'code': mint an access code; the slot
   // is stored as the code's sha256 checksum until someone redeems it.
   let assignMode = $state<'principal' | 'code'>('principal');
@@ -142,17 +166,25 @@
     assignCodeChecksum = await codeChecksum(assignCode);
   }
 
-  function openAssign() {
+  /** The dialog, for `at` when given (checked with assignRefusal first), else for the first section. */
+  function openAssign(at?: { scope: 'orchestra' | 'section' | 'stand'; name: string }) {
     assignScope = 'section';
     assignSection = sectionOptions[0] ?? '';
     assignStand = '';
+    if (at?.scope === 'orchestra') assignScope = 'orchestra';
+    else if (at?.scope === 'section') assignSection = at.name;
+    else if (at?.scope === 'stand') {
+      assignScope = 'stand';
+      assignSection = tree?.sections.find((s) => s.stands.some((st) => st.name === at.name))?.name ?? '';
+      assignStand = at.name;
+    }
     assignPrincipal = '';
     assignMode = 'principal';
     assignCode = '';
     assignCodeChecksum = '';
     mintedCode = '';
-    // Default a new commander to full access (all permissions checked).
-    assignPerms = new Set(catalog.map((p) => p.key));
+    // Nothing is granted until it is chosen.
+    assignChoice = noPermissions();
     assignOpen = true;
   }
 
@@ -168,14 +200,12 @@
     assignTargetReady && (assignMode === 'code' ? !!assignCodeChecksum : !!assignPrincipal.trim()),
   );
 
-  const assignAllChecked = $derived(catalog.length > 0 && assignPerms.size >= catalog.length);
+  const assignAllListed = $derived(!assignChoice.everything && catalogKeys.every((k) => assignChoice.keys.has(k)));
   function assignToggleAll() {
-    assignPerms = assignAllChecked ? new Set() : new Set(catalog.map((p) => p.key));
+    assignChoice = toggleAllListed(assignChoice, catalogKeys);
   }
   function assignTogglePerm(key: string) {
-    const next = new Set(assignPerms);
-    if (next.has(key)) next.delete(key); else next.add(key);
-    assignPerms = next;
+    assignChoice = toggleKey(assignChoice, key);
   }
 
   async function submitAssign() {
@@ -185,7 +215,7 @@
       const scope = assignScope === 'orchestra' ? 'orchestra'
         : assignScope === 'stand' && assignStand ? `stand:${assignStand}` : `section:${assignSection}`;
       const who = assignMode === 'code' ? assignCodeChecksum : assignPrincipal.trim();
-      await grantSet({ scope, principal: who, permissions: assignAllChecked ? ['*'] : [...assignPerms] });
+      await grantSet({ scope, principal: who, permissions: permissionsToSend(assignChoice, catalogKeys) });
       if (assignMode === 'code') {
         // Keep the dialog open: this is the last time the plaintext code is visible.
         mintedCode = assignCode;
@@ -205,24 +235,30 @@
   // ── Permissions editor modal ────────────────────────────────────────────────
   let permsOpen = $state(false);
   let permsRow = $state<CommanderRow | null>(null);
-  let permsSelected = $state<Set<string>>(new Set());
+  let permsChoice = $state<PermissionChoice>(noPermissions());
 
   function openPerms(row: CommanderRow) {
     permsRow = row;
-    // If full access, pre-check everything; otherwise the explicit subset.
-    permsSelected = new Set(row.allPermissions ? catalog.map((p) => p.key) : row.permissions);
+    // What the grant holds: everything (`'*'`), or its own list.
+    permsChoice = choiceOf(row.permissions);
     permsOpen = true;
   }
 
   function togglePerm(key: string) {
-    const next = new Set(permsSelected);
-    if (next.has(key)) next.delete(key); else next.add(key);
-    permsSelected = next;
+    permsChoice = toggleKey(permsChoice, key);
   }
 
-  const allChecked = $derived(catalog.length > 0 && permsSelected.size >= catalog.length);
+  const allListed = $derived(!permsChoice.everything && catalogKeys.every((k) => permsChoice.keys.has(k)));
   function toggleAll() {
-    permsSelected = allChecked ? new Set() : new Set(catalog.map((p) => p.key));
+    permsChoice = toggleAllListed(permsChoice, catalogKeys);
+  }
+
+  /** Each editor writes its own field and sends the other as the grant holds it (grant_set writes both): only while
+   *  the grant is still what the editor opened. Throws the reason otherwise. */
+  async function checkUnchanged(row: CommanderRow): Promise<void> {
+    const now = (await grantList()).find((g) => g.scope === row.key && g.principal === row.principal);
+    const why = grantChangedSince(row, now);
+    if (why) throw new Error(why);
   }
 
   async function submitRemove(row: CommanderRow) {
@@ -245,7 +281,8 @@
     if (!permsRow) return;
     busy = true;
     try {
-      await grantSet({ scope: permsRow.key, principal: permsRow.principal, permissions: allChecked ? ['*'] : [...permsSelected], calls: permsRow.calls });
+      await checkUnchanged(permsRow);
+      await grantSet({ scope: permsRow.key, principal: permsRow.principal, permissions: permissionsToSend(permsChoice, catalogKeys), calls: permsRow.calls });
       toasts.success('Permissions updated');
       permsOpen = false;
       await load();
@@ -352,6 +389,7 @@
     if (!callsRow) return;
     busy = true;
     try {
+      await checkUnchanged(callsRow);
       await grantSet({ scope: callsRow.key, principal: callsRow.principal, permissions: callsRow.permissions, calls: callsDraft });
       toasts.success('Canister calls saved');
       callsOpen = false;
@@ -386,7 +424,7 @@
     </div>
     <div class="flex items-center gap-2 self-start">
       {#if $isAuthenticated}
-        <button class="btn-primary btn-sm" onclick={openAssign}>
+        <button class="btn-primary btn-sm" onclick={() => openAssign()}>
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
           </svg>
@@ -582,7 +620,7 @@
                 <!-- Permission chips -->
                 <div class="mt-2 flex flex-wrap items-center gap-1.5 pl-1">
                   {#if row.allPermissions}
-                    <span class="badge badge-primary text-[11px]">Full access</span>
+                    <span class="badge badge-primary text-[11px]" title={`Everything: ${EVERYTHING_ADDS}`}>Everything (*)</span>
                   {:else if row.permissions.length === 0}
                     <span class="text-xs text-amber-600">No permissions — cannot act</span>
                   {:else}
@@ -701,8 +739,8 @@
       <!-- Permissions -->
       <div class="border-t border-primary-100 pt-3 space-y-3 {mintedCode ? 'opacity-60 pointer-events-none' : ''}">
         <label class="flex items-center gap-2 cursor-pointer">
-          <input type="checkbox" class="w-4 h-4 rounded border-primary-300" checked={assignAllChecked} onchange={assignToggleAll} />
-          <span class="text-sm font-semibold text-primary-800">Full access (all permissions)</span>
+          <input type="checkbox" class="w-4 h-4 rounded border-primary-300" checked={assignAllListed} onchange={assignToggleAll} disabled={assignChoice.everything} />
+          <span class="text-sm font-semibold text-primary-800">All listed permissions</span>
         </label>
         {#each groupedCatalog as group (group.name)}
           <div>
@@ -710,17 +748,21 @@
             <div class="grid sm:grid-cols-2 gap-1.5">
               {#each group.perms as perm (perm.key)}
                 <label class="flex items-center gap-2 cursor-pointer rounded px-2 py-1.5 hover:bg-primary-50">
-                  <input type="checkbox" class="w-4 h-4 rounded border-primary-300" checked={assignPerms.has(perm.key)} onchange={() => assignTogglePerm(perm.key)} />
+                  <input type="checkbox" class="w-4 h-4 rounded border-primary-300" checked={assignChoice.keys.has(perm.key)} onchange={() => assignTogglePerm(perm.key)} disabled={assignChoice.everything} />
                   <span class="text-sm text-primary-700">{perm.label}</span>
                 </label>
               {/each}
             </div>
           </div>
         {/each}
+        <label class="flex items-start gap-2 cursor-pointer rounded border border-amber-200 bg-amber-50 px-3 py-2">
+          <input type="checkbox" class="mt-0.5 w-4 h-4 rounded border-amber-300" checked={assignChoice.everything} onchange={() => (assignChoice = assignChoice.everything ? noPermissions() : { everything: true, keys: new Set() })} />
+          <span class="text-xs text-amber-900"><span class="font-semibold">Everything (*) instead.</span> Beyond the list above, it gives {EVERYTHING_ADDS}</span>
+        </label>
       </div>
 
       <div class="flex items-center justify-between pt-1 border-t border-primary-100">
-        <span class="text-xs text-primary-400">{assignPerms.size} of {catalog.length} permissions</span>
+        <span class="text-xs text-primary-400">{choiceSummary(assignChoice, catalogKeys)}</span>
         <div class="flex gap-3">
           {#if mintedCode}
             <button class="btn-primary btn-sm" onclick={() => (assignOpen = false)}>Done</button>
@@ -750,8 +792,8 @@
       </div>
 
       <label class="flex items-center gap-2 cursor-pointer border-b border-primary-100 pb-3">
-        <input type="checkbox" class="w-4 h-4 rounded border-primary-300" checked={allChecked} onchange={toggleAll} />
-        <span class="text-sm font-semibold text-primary-800">Full access (all permissions)</span>
+        <input type="checkbox" class="w-4 h-4 rounded border-primary-300" checked={allListed} onchange={toggleAll} disabled={permsChoice.everything} />
+        <span class="text-sm font-semibold text-primary-800">All listed permissions</span>
       </label>
 
       {#each groupedCatalog as group (group.name)}
@@ -760,16 +802,20 @@
           <div class="grid sm:grid-cols-2 gap-1.5">
             {#each group.perms as perm (perm.key)}
               <label class="flex items-center gap-2 cursor-pointer rounded px-2 py-1.5 hover:bg-primary-50">
-                <input type="checkbox" class="w-4 h-4 rounded border-primary-300" checked={permsSelected.has(perm.key)} onchange={() => togglePerm(perm.key)} />
+                <input type="checkbox" class="w-4 h-4 rounded border-primary-300" checked={permsChoice.keys.has(perm.key)} onchange={() => togglePerm(perm.key)} disabled={permsChoice.everything} />
                 <span class="text-sm text-primary-700">{perm.label}</span>
               </label>
             {/each}
           </div>
         </div>
       {/each}
+      <label class="flex items-start gap-2 cursor-pointer rounded border border-amber-200 bg-amber-50 px-3 py-2">
+        <input type="checkbox" class="mt-0.5 w-4 h-4 rounded border-amber-300" checked={permsChoice.everything} onchange={() => (permsChoice = permsChoice.everything ? { everything: false, keys: new Set(catalogKeys) } : { everything: true, keys: new Set() })} />
+        <span class="text-xs text-amber-900"><span class="font-semibold">Everything (*) instead.</span> Beyond the list above, it gives {EVERYTHING_ADDS}</span>
+      </label>
 
       <div class="flex items-center justify-between pt-2 border-t border-primary-100">
-        <span class="text-xs text-primary-400">{permsSelected.size} of {catalog.length} selected</span>
+        <span class="text-xs text-primary-400">{choiceSummary(permsChoice, catalogKeys)}</span>
         <div class="flex gap-3">
           <button class="btn-secondary btn-sm" onclick={() => (permsOpen = false)} disabled={busy}>Cancel</button>
           <button class="btn-primary btn-sm" disabled={busy} onclick={submitPerms}>{busy ? 'Saving…' : 'Save permissions'}</button>

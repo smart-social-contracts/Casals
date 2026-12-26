@@ -5,10 +5,13 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import os
 import shlex
 import subprocess
 import sys
 import unicodedata
+import urllib.error
+import urllib.request
 from typing import Any
 
 # Official install docs — do not embed a command here; the repo is the source.
@@ -56,8 +59,23 @@ def missing_icp_cli_message() -> str:
     return f"casals needs icp-cli on PATH. See {ICP_CLI_REPO}"
 
 
+# What a child process other than icp never gets: the hardware key's PIN, the file that holds it, and access tokens or
+# other secrets named as such. icp itself is run with the whole environment.
+SECRET_NAMES = frozenset({"DFX_HSM_PIN", "ICP_IDENTITY_PASSWORD_FILE"})
+SECRET_PARTS = ("TOKEN", "SECRET", "PASSWORD", "PASSPHRASE", "API_KEY", "PRIVATE_KEY", "CREDENTIAL")
+
+
+def child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment for a child process that is not icp (make, npm, gpg): this process's, without the hardware
+    key's PIN, its password file, and any variable whose name says token, secret, password, passphrase or key."""
+    env = {k: v for k, v in os.environ.items()
+           if k not in SECRET_NAMES and not any(part in k.upper() for part in SECRET_PARTS)}
+    env.update(extra or {})
+    return env
+
+
 def run_icp_cmd(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-    """``subprocess.run`` for an ``icp …`` argv. Missing binary → repo pointer."""
+    """``subprocess.run`` for an ``icp …`` argv, with the whole environment. Missing binary → repo pointer."""
     try:
         return subprocess.run(cmd, **kwargs)
     except FileNotFoundError as exc:
@@ -136,3 +154,30 @@ def tc_to_cycles(tc: float) -> int:
 
 def cycles_to_tc(cycles: int) -> float:
     return cycles / 1_000_000_000_000
+
+
+class _NoDowngrade(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to https once the request was https: an http hop would let anyone on the path change
+    what is downloaded."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if req.full_url.lower().startswith("https://") and not newurl.lower().startswith("https://"):
+            raise urllib.error.URLError(f"refused a redirect from {req.full_url} to {newurl}: not https")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_NoDowngrade)
+
+
+def open_url(request, timeout: float):
+    """urllib's urlopen, except that a redirect from https to http is refused."""
+    return _OPENER.open(request, timeout=timeout)
+
+
+def own_checkout(project_root: str) -> bool:
+    """Whether ``project_root`` is the Casals checkout this CLI itself runs from. Only there does the CLI build
+    (make, npm) or take a file of the checkout that no registry row names: with `pip install`, the working folder is
+    whatever repository the operator stands in, and its build code is not the CLI's."""
+    here = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    return (os.path.realpath(project_root) == here and os.path.isfile(os.path.join(here, "casals_cli", "main.py"))
+            and os.path.isdir(os.path.join(here, "seed", "templates")))

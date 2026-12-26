@@ -12,6 +12,8 @@ import urllib.parse
 from casals_cli.sheetv2 import CONDUCTOR_NAMES
 
 from casals_cli.bindings import bindings_dir
+from casals_cli.bundle import refuse_links
+from casals_cli.util import child_env, own_checkout
 from casals_cli.multisig import ensure_control
 
 ASSET_CANISTERS = {
@@ -54,7 +56,12 @@ def dir_content_hash(path: str) -> str:
 
 
 def ensure_asset_build(key: str, project_root: str, progress=None) -> str:
-    """Build frontend assets if missing; return absolute dist path."""
+    """Build frontend assets if missing; return absolute dist path. Only in the Casals checkout this CLI runs from:
+    elsewhere the folder's own dist or build would be taken for the conductor's UI."""
+    if not own_checkout(project_root):
+        raise RuntimeError(f"the sheet names no bundle for the conductor's UI (conductor.frontend.content and its "
+                           f"registry.bundles row), and the UI is built or taken from disk only in the Casals checkout "
+                           f"this CLI runs from, not in {project_root}: name the release's UI bundle")
     spec = ASSET_CANISTERS[key]
     dist_path = os.path.join(project_root, spec["dist_rel"])
     if os.path.isdir(dist_path) and os.listdir(dist_path):
@@ -62,7 +69,7 @@ def ensure_asset_build(key: str, project_root: str, progress=None) -> str:
     if progress:
         progress(f"  building {spec['dist_rel']}…")
     for cmd in spec["build_cmd"]:
-        result = subprocess.run(cmd, cwd=project_root, capture_output=True, text=True, timeout=900)
+        result = subprocess.run(cmd, cwd=project_root, capture_output=True, text=True, timeout=900, env=child_env())
         if result.returncode != 0:
             raise RuntimeError(
                 f"{' '.join(cmd)} failed:\nstdout: {result.stdout[-800:]}\nstderr: {result.stderr[-800:]}"
@@ -118,7 +125,9 @@ def write_icp_project(
     for icp_name, target in dists.items():
         dest = os.path.join(project_dir, f"{icp_name}_dist")
         shutil.rmtree(dest, ignore_errors=True)
-        shutil.copytree(target, dest)
+        refuse_links(target)
+        shutil.copytree(target, dest, symlinks=True)
+        refuse_links(dest)
         policy = os.path.join(dest, ".ic-assets.json5")
         if _is_local_network(network_url) and os.path.isfile(policy):
             with open(policy, encoding="utf-8") as f:

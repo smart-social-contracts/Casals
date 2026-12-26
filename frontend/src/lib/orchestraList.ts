@@ -101,7 +101,12 @@ export interface ActionContext {
   allows: (row: ListRow, permissionKey: string) => boolean;
   /** What the conductor would refuse this caller on this row, in its own words (conductorRefusals.ts); null when not. */
   refusal?: (row: ListRow, act: ConductorAct) => string | null;
+  /** Set while the list on screen is the cached one and the conductor has not answered (or failed to): why. No
+   *  toolbar action runs on it, since they act on its snapshot ids, controllers and states. */
+  stale?: string;
 }
+
+const LIST_ACTIONS: ListAction[] = ['deploy', 'bundle', 'snapshot', 'revert', 'stop', 'start', 'rename', 'tags', 'delete'];
 
 /** The conductor operation behind each toolbar action that the conductor may refuse on a given canister. */
 const CONDUCTOR_ACT: Partial<Record<ListAction, ConductorAct>> = {
@@ -111,6 +116,7 @@ const CONDUCTOR_ACT: Partial<Record<ListAction, ConductorAct>> = {
 /** For each toolbar action, the conductor's refusal on the first selected row it would refuse; absent when none. */
 export function listActionReasons(selected: ListRow[], ctx: ActionContext): Partial<Record<ListAction, string>> {
   const out: Partial<Record<ListAction, string>> = {};
+  if (ctx.stale) return Object.fromEntries(LIST_ACTIONS.map((a) => [a, ctx.stale!]));
   if (!ctx.refusal) return out;
   for (const [action, act] of Object.entries(CONDUCTOR_ACT) as Array<[ListAction, ConductorAct]>) {
     for (const r of selected) {
@@ -148,7 +154,7 @@ export function listActionState(selected: ListRow[], ctx: ActionContext): Record
     deploy: false, bundle: false, snapshot: false, revert: false, stop: false,
     start: false, rename: false, tags: false, delete: false,
   };
-  if (!selected.length) return off;
+  if (!selected.length || ctx.stale) return off;
   const refused = listActionReasons(selected, ctx);
   const all = (action: ListAction) => !refused[action] && selected.every((r) => canOnRow(r, action, ctx));
   const one = selected.length === 1;

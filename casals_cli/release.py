@@ -124,6 +124,9 @@ def _base_of(source: str) -> str:
 
 
 def member_source(base: str, source: str) -> str:
+    if not base.startswith("local:") and (source.startswith(("local:", "build:", "http://"))):
+        raise ValueError(f"member source {source!r}: a manifest read from {base} names artifacts by release, https "
+                         "or beside it, never local:, build: or http:// (that would read or build on this machine)")
     if source.startswith(SCHEMES) or source.startswith("build:"):
         return source
     if "/" in source.strip("./") and not base.startswith("local:"):
@@ -131,16 +134,50 @@ def member_source(base: str, source: str) -> str:
     return base + source
 
 
-def load_manifest(source: str) -> tuple[dict, str, str]:
+def check_manifest_signed(src: str, raw: bytes, fetch=None, key: bytes | None = None,
+                          fingerprint: str | None = None) -> str:
+    """A manifest read from a release or an https URL is listed, with the sha256 of these bytes, in the checksum file
+    beside it (the release's) signed by the release key; anything else raises. Returns what was checked."""
+    from casals_cli import pins  # pins imports registry, as this module does
+
+    fetch, key = fetch or pins.fetch_url, pins.RELEASE_KEY.read_bytes() if key is None else key
+    fingerprint = fingerprint or pins.RELEASE_KEY_FINGERPRINT
+    m = RELEASE_RE.match(src)
+    if m:
+        name = m.group(4)
+        lines, problem, _ = pins.signed_sums(m.group(1), m.group(2), m.group(3), fetch, key, fingerprint)
+        what = f"{m.group(1)}/{m.group(2)} {m.group(3)}"
+    else:
+        base, name = src.rsplit("/", 1)
+        lines, problem, _ = pins.signed_checksums(base + "/", ("checksums.txt",), base, fetch, key, fingerprint)
+        what = base
+    if problem:
+        raise ValueError(f"release manifest {src}: {problem}; a manifest read from a release or a URL must be listed "
+                         "in its signed checksum file")
+    listed, digest = lines.get((name, "file")), sha256_hex(raw)
+    if listed is None:
+        raise ValueError(f"release manifest {src}: the signed checksum file of {what} does not list {name}")
+    if listed != digest:
+        raise ValueError(f"release manifest {src}: its sha256 is {digest[:12]}, the signed checksums say {listed[:12]}")
+    return f"signed checksums of {what}"
+
+
+def load_manifest(source: str, fetch=None) -> tuple[dict, str, str]:
     """(manifest, sha256 of its bytes, base for relative sources). ``source`` is a
-    path, ``local:``, ``https://`` or ``release:owner/repo@tag[:casals-release.json]``."""
+    path, ``local:``, ``https://`` or ``release:owner/repo@tag[:casals-release.json]``. A manifest read from a
+    release or a URL must be listed in the signed checksum file beside it (check_manifest_signed); over http it is
+    refused."""
     src = source.strip()
     if src.startswith("release:") and not RELEASE_RE.match(src):
         src += ":" + MANIFEST_NAME
+    if src.startswith("http://"):
+        raise ValueError(f"{source}: a release manifest is read over https, from a release or from this machine")
     if src.startswith("release:"):
         raw = _http_get(release_asset_url(src), 1_000_000)
-    elif src.startswith(("https://", "http://")):
+        check_manifest_signed(src, raw, fetch)
+    elif src.startswith("https://"):
         raw = _http_get(src, 1_000_000)
+        check_manifest_signed(src, raw, fetch)
     else:
         path = src[6:] if src.startswith("local:") else src
         if os.path.isdir(path):
@@ -266,7 +303,7 @@ def cmd_release(args) -> None:
     result = verify(args.manifest, args.dir)
     print(json.dumps(result, indent=2))
     if not result["ok"]:
-        emit_error("release manifest does not match its artifacts", members=result["members"])
+        emit_error(result.get("error") or "release manifest does not match its artifacts", members=result["members"])
 
 
 def verify(source: str, directory: str | None = None) -> dict:
@@ -289,8 +326,13 @@ def verify(source: str, directory: str | None = None) -> dict:
                 got = _artifact_hash(path, part)
                 row["result"] = "ok" if got == ref["sha256"] else f"mismatch: the artifact is {got}"
             rows.append(row)
-    ok = not any(r["result"].startswith("mismatch") for r in rows)
-    return {"ok": ok, "release": label(manifest), "manifest_sha256": digest, "members": rows}
+    hashed = [r for r in rows if r["result"] != "not checked"]
+    ok = bool(hashed) and not any(r["result"].startswith("mismatch") for r in rows)
+    out = {"ok": ok, "release": label(manifest), "manifest_sha256": digest, "members": rows}
+    if not hashed:
+        out["error"] = ("nothing was hashed: no artifact of the manifest is at hand; pass the folder that holds them "
+                        "(--dir) to check it")
+    return out
 
 
 # ── casals upgrade --release ─────────────────────────────────────────────────
@@ -355,7 +397,7 @@ def run_release_upgrade(ic, sheet_path: str, env: str, *, release: str, stands: 
                         not_before: str | None = None, message: str | None = None, title: str | None = None,
                         duration_minutes: int | None = None, bake_seconds: int | None = None,
                         dry_run: bool = False, wait: bool = False, conductor_override: str | None = None,
-                        project_root: str, meter=None) -> dict:
+                        project_root: str, meter=None, allow_unsigned=()) -> dict:
     from casals_cli.bindings import load_bindings, resolve_new_access_codes, resolve_orchestra_refs
     from casals_cli.upgrade import _upload_rows
 
@@ -414,7 +456,8 @@ def run_release_upgrade(ic, sheet_path: str, env: str, *, release: str, stands: 
     _progress("upgrade: store upload")
     _upload_rows(ic, slice_, sheet_path=sheet_path, project_root=project_root, store_id=store_id,
                  deployer=ic.deployer_principal(), wasm_families={e["family"] for e in rows["wasms"]},
-                 namespaces={e["path"] for e in rows["bundles"]}, meter=meter)
+                 namespaces={e["path"] for e in rows["bundles"]}, meter=meter, env=env,
+                 allow_unsigned=allow_unsigned)
 
     # 2. the conductor's catalog knows each wasm
     for e in rows["wasms"]:
@@ -482,7 +525,7 @@ def cmd_upgrade_release(ic, args, project_root: str) -> None:
         not_before=args.not_before, message=args.message, title=args.title,
         duration_minutes=args.duration, bake_seconds=args.bake,
         dry_run=args.dry_run, wait=args.wait, conductor_override=getattr(args, "conductor", None),
-        project_root=project_root)
+        project_root=project_root, allow_unsigned=list(getattr(args, "allow_unsigned", None) or []))
     if getattr(args, "json", False):
         print(json.dumps(result, indent=2))
     elif result.get("dry_run"):

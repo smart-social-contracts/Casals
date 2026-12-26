@@ -847,6 +847,14 @@ def _validate_canister(canister: dict, path: str, errors: list[str], *, in_secti
         and all(isinstance(k, str) and k.startswith("/") and isinstance(v, str) for k, v in files.items())
     ):
         errors.append(f"{path}.files must map '/key' to text")
+    elif isinstance(files, dict):
+        from casals_cli.bundle import BundleError, check_path  # bundle imports this module
+
+        for key in files:
+            try:
+                check_path(key[1:])
+            except BundleError:
+                errors.append(f"{path}.files: {key!r} must be '/' and a path of named segments (no '', '.' or '..')")
     if "content" in canister or files:
         if kind != "frontend":
             errors.append(f"{path}: content/files are for kind frontend")
@@ -966,11 +974,22 @@ def _validate_commanders(value: Any, path: str, errors: list[str]) -> None:
                 if bad:
                     errors.append(f"{ep}.permissions: unknown permission: {', '.join(bad)}")
         if "calls" in entry and entry["calls"] is not None:
-            from commanders import normalize_calls
-            try:
-                normalize_calls(entry["calls"])
-            except ValueError as exc:
-                errors.append(f"{ep}.calls: {exc}")
+            _validate_calls(entry["calls"], f"{ep}.calls", errors)
+
+
+def _validate_calls(calls: Any, path: str, errors: list[str]) -> None:
+    """A commander's `calls`: what a `canister.call` grant may call, `[{"canister": ..., "method": ...}]`. A method
+    that starts with `__` is refused: shell and browse have permissions of their own."""
+    if not isinstance(calls, list):
+        errors.append(f"{path} must be a list of {{\"canister\", \"method\"}}")
+        return
+    for i, call in enumerate(calls):
+        if not (isinstance(call, dict) and isinstance(call.get("canister"), str) and call["canister"].strip()
+                and isinstance(call.get("method"), str) and call["method"].strip()):
+            errors.append(f"{path}[{i}] must be {{\"canister\": <id or $canister:name>, \"method\": <name>}}")
+        elif call["method"].strip().startswith("__"):
+            errors.append(f"{path}[{i}].method: {call['method']!r} starts with '__' (shell and browse have their "
+                          "own permissions)")
 
 
 def _validate_baton(value: Any, path: str, errors: list[str], stand: dict | None = None) -> None:
@@ -1157,6 +1176,8 @@ def _validate_environments(sheet: dict, env_targets: list[str], errors: list[str
             found = find_canister(sheet, cname)
             if not found or not isinstance(cid, str) or not cid.strip():
                 errors.append(f"{path}.bindings.{cname}: unknown canister or empty id")
+            elif cid.strip().startswith("$"):
+                errors.append(f"{path}.bindings.{cname}: an adopted canister is named by its id, not by {cid.strip()!r}")
             elif (found[2].get("mode") or "managed") != "adopted":
                 errors.append(f"{path}.bindings.{cname}: only adopted canisters take a declared id")
 
@@ -1191,6 +1212,12 @@ def _validate_monitor_block(block, path: str, errors: list[str]) -> None:
         errors.append(f"{path}.url is the monitor's base URL; the conductor appends /v1/<conductor id>")
 
 
+def _is_namespace(ns: str) -> bool:
+    """A store folder a bundle is published under: named segments, no '', '.' or '..'."""
+    parts = ns.split("/")
+    return bool(ns) and "\\" not in ns and all(p not in ("", ".", "..") for p in parts)
+
+
 def _validate_registry(sheet: dict, env: str | None, errors: list[str]) -> None:
     registry = sheet.get("registry")
     if not isinstance(registry, dict):
@@ -1215,6 +1242,7 @@ def _validate_registry(sheet: dict, env: str | None, errors: list[str]) -> None:
         errors.append("registry.bundles must be a list")
         return
     published = set()
+    namespaces: list[str] = []
     for i, entry in enumerate(bundles):
         path = f"registry.bundles[{i}]"
         if not isinstance(entry, dict):
@@ -1223,8 +1251,18 @@ def _validate_registry(sheet: dict, env: str | None, errors: list[str]) -> None:
         for field in ("path", "source"):
             if not isinstance(entry.get(field), str) or not entry[field].strip():
                 errors.append(f"{path}.{field} is required")
-        if entry.get("path", "").startswith(WASM_NAMESPACE + "/"):
-            errors.append(f"{path}.path may not start with '{WASM_NAMESPACE}/'")
+        ns = str(entry.get("path") or "").strip().strip("/")
+        if isinstance(entry.get("path"), str) and entry["path"].strip() and not _is_namespace(ns):
+            errors.append(f"{path}.path must name a folder of the store ('a/b', named segments): publishing a "
+                          "bundle replaces everything under its path")
+        elif ns == WASM_NAMESPACE or ns.startswith(WASM_NAMESPACE + "/"):
+            errors.append(f"{path}.path may not be or start with '{WASM_NAMESPACE}/': the store keeps the wasms there")
+        else:
+            for other in namespaces:
+                if ns == other or ns.startswith(other + "/") or other.startswith(ns + "/"):
+                    errors.append(f"{path}.path {ns!r} overlaps the bundle path {other!r}: publishing one would "
+                                  "replace the other's files")
+            namespaces.append(ns)
         declared = entry.get("sha256")
         if declared is not None and not _is_hex64(declared):
             errors.append(f"{path}.sha256 must be a 64-hex bundle hash (docs/BUNDLES.md)")
