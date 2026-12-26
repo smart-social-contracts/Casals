@@ -154,8 +154,3 @@ export function actionStatusLabel(action: BatonActionRecord | null | undefined):
   }
   return action.status;
 }
-
-export function finalizeHint(bakeWindowSeconds?: number): string {
-  if (bakeWindowSeconds == null || bakeWindowSeconds <= 0) return '';
-  return `After VERIFY, Baton waits ${bakeWindowSeconds}s before marking COMPLETE. Set bake window to 0 to finalize immediately.`;
-}

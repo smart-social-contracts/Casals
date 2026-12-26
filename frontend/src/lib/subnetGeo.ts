@@ -238,12 +238,6 @@ export async function listIcSubnets(): Promise<IcSubnetSummary[]> {
   return rows;
 }
 
-/** List subnet principals from the IC Dashboard API (paginated). */
-export async function listIcSubnetIds(): Promise<string[]> {
-  const rows = await listIcSubnets();
-  return rows.map((r) => r.subnetId);
-}
-
 /** Prefetch geo for many subnet ids (deduped, parallel, cache-friendly). */
 export async function warmSubnetGeoCache(subnetIds: string[]): Promise<void> {
   const pending = [...new Set(subnetIds.map((s) => s.trim()).filter(Boolean))].filter(
@@ -276,12 +270,6 @@ export function subnetGeoTitle(geo: SubnetGeo | null | undefined): string {
     parts.push(`Data centers: ${geo.dataCenters.slice(0, 8).join('; ')}${geo.dataCenters.length > 8 ? '…' : ''}`);
   }
   return parts.join(' · ');
-}
-
-export function shortSubnetId(id: string): string {
-  const s = (id || '').trim();
-  if (s.length <= 13) return s;
-  return `${s.slice(0, 5)}…${s.slice(-5)}`;
 }
 
 /** First four characters of a subnet principal (e.g. ``4ecn``). */

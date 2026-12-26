@@ -638,13 +638,6 @@ export interface ControlGraphVisibility {
   hiddenPrincipals: ReadonlySet<string>;
 }
 
-export const EMPTY_CONTROL_GRAPH_VISIBILITY: ControlGraphVisibility = {
-  hiddenSections: new Set(),
-  hiddenStands: new Set(),
-  hiddenCanisters: new Set(),
-  hiddenPrincipals: new Set(),
-};
-
 export function isNodeHiddenByScope(node: ControlNode, vis: ControlGraphVisibility): boolean {
   if (node.kind === 'principal' && node.principal && vis.hiddenPrincipals.has(node.principal)) {
     return true;
@@ -682,23 +675,4 @@ export function filterControlGraph(
   const nodes = graph.nodes.filter((n) => nodeVisible(n) && activeIds.has(n.id));
 
   return { nodes, edges };
-}
-
-export function graphDimensions(
-  graph: ControlGraph,
-  width: number,
-  nodeWidth = 168,
-  rowHeight = 108,
-): { width: number; height: number } {
-  const maxRank = graph.nodes.reduce((m, n) => Math.max(m, n.rank), 0);
-  const maxRow = Math.max(
-    1,
-    ...[...new Set(graph.nodes.map((n) => n.rank))].map(
-      (rank) => graph.nodes.filter((n) => n.rank === rank).length,
-    ),
-  );
-  return {
-    width: Math.max(width, maxRow * nodeWidth + 48),
-    height: 56 + (maxRank + 1) * rowHeight + 48,
-  };
 }

@@ -13,7 +13,7 @@ import hashlib
 import mimetypes
 import os
 
-from casals_cli.sheetv2 import CONDUCTOR_NAMES, WASM_NAMESPACE, registry_path, store_key, store_namespace_prefix
+from casals_cli.sheetv2 import WASM_NAMESPACE, registry_path, store_key, store_namespace_prefix
 import re
 import subprocess
 import urllib.error
@@ -212,49 +212,6 @@ def resolve_bundle(source: str, *, sheet_dir: str, project_root: str) -> dict[st
     if src.startswith("release:"):
         return _bundle.read_tgz(_http_get(release_asset_url(src)))[0]
     raise ValueError(f"registry.bundles: unsupported source {source!r} (local:<dir|.tgz>, https://…tgz, release:…)")
-
-
-def iter_registry_entries(sheet: dict) -> list[ResolvedArtifact]:
-    """Resolve all registry.wasms entries from a sheet (no upload)."""
-    registry = sheet.get("registry") or {}
-    wasms = registry.get("wasms") or []
-    out: list[ResolvedArtifact] = []
-    for entry in wasms:
-        if not isinstance(entry, dict):
-            continue
-        family = str(entry.get("family") or "")
-        version = str(entry.get("version") or "")
-        source = str(entry.get("source") or "")
-        expected = (entry.get("sha256") or "").strip() or None
-        data, digest = resolve_source(
-            source,
-            sheet_dir=".",
-            project_root=os.getcwd(),
-            expected_sha256=expected,
-        )
-        icp_name = None
-        if source.startswith("build:"):
-            icp_name = source[6:].strip()
-        out.append(
-            ResolvedArtifact(
-                family=family,
-                version=version,
-                data=data,
-                sha256=digest,
-                path=registry_path(family, version),
-                wasm_type=entry.get("wasm_type"),
-                is_frontend_asset=icp_name == "casals_frontend",
-                icp_canister=icp_name,
-            )
-        )
-    return out
-
-
-def bound_store_hashes(ic, bindings: dict, namespace: str) -> dict[str, str]:
-    """path → sha256 for ``namespace`` from the bound casals-store store; {}
-    when the bindings carry no store id."""
-    store_id = (bindings.get(CONDUCTOR_NAMES["store"]) or "").strip()
-    return _store.store_file_hashes(ic, store_id, namespace) if store_id else {}
 
 
 # ── upload target ────────────────────────────────────────────────────────────
@@ -477,4 +434,3 @@ def publish_bundle(target, entry: dict, *, sheet_dir: str, project_root: str, pr
                      "sha256": existing.get(path, ""), "store": target.label, "bundle_sha256": digest,
                      "kind": "bundle"})
     return rows
-

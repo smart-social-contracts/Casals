@@ -1,7 +1,16 @@
+import pathlib
+import re
+
+import grants
+from casals_cli.access_code import PUBLISHED_ACCESS_CODE_CHECKSUMS, code_checksum
 from fake_chain import ANONYMOUS
 from grants import checksum
 from kit import call, grant, world
 from model import Event, Grant, each
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+# The form `casals code new` prints (casals_cli/commands.py): four groups of five from its alphabet.
+CODE = re.compile(r"\b[A-HJKMNP-TV-Z2-9]{5}(?:-[A-HJKMNP-TV-Z2-9]{5}){3}\b")
 
 
 def test_controller_sets_and_lists_a_grant():
@@ -109,3 +118,33 @@ def test_a_delegate_does_not_change_or_remove_call_grants_it_cannot_give():
     assert Grant["stand:d1|ann"].calls == [{"canister_id": "c1-id", "method": "admin"}]
     grant("lead", "section:s1", "grant.assign", "canister.call", calls=[{"canister_id": "c1-id", "method": "admin"}])
     assert call("grant_remove", "lead", scope="stand:d1", principal="ann")["ok"]  # calls it holds itself
+
+
+def test_permissions_are_a_list_of_names():
+    world()
+    for bad in ({}, {"canister.deploy": 1}, "canister.deploy", [1], [["canister.deploy"]], None):
+        out = call("grant_set", scope="stand:d1", principal="ann", permissions=bad)
+        assert "permissions must be a list of permission names" in out["error"], bad
+    assert Grant["stand:d1|ann"] is None
+    assert not [e for e in each(Event) if e.type == "grant_set"]
+    assert call("grant_set", scope="stand:d1", principal="ann", permissions=["canister.deploy"])["ok"]
+
+
+def shown_codes():
+    files = [*sorted((ROOT / "docs").rglob("*.md")), ROOT / "README.md", ROOT / "AGENTS.md",
+             *sorted((ROOT / "casals_cli").rglob("*.py")), *sorted((ROOT / "casals_cli").rglob("*.json"))]
+    return {(f.relative_to(ROOT).as_posix(), code) for f in files for code in CODE.findall(f.read_text())}
+
+
+def test_every_code_the_docs_and_the_cli_show_is_public():
+    """Every access code the documentation and the CLI show is on the list of public codes, so that it opens nothing off
+    a local network: the conductor's (grants.PUBLIC_CODES) and the CLI's (access_code.PUBLISHED_ACCESS_CODE_CHECKSUMS)."""
+    shown = shown_codes()
+    assert ("docs/OPERATIONS.md", "K7MQ2-XTR4V-9BCDF-HJ3NP") in shown
+    for where, code in sorted(shown):
+        assert code_checksum(code) in grants.PUBLIC_CODES, (where, code)
+        assert code_checksum(code) in PUBLISHED_ACCESS_CODE_CHECKSUMS, (where, code)
+
+
+def test_the_example_slot_code_is_public():
+    assert code_checksum("casals") in grants.PUBLIC_CODES == PUBLISHED_ACCESS_CODE_CHECKSUMS

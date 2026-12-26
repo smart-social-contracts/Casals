@@ -149,16 +149,6 @@ async function _verifyLoginAccess(id: Identity, backendCanisterId?: string): Pro
   return true;
 }
 
-export async function refreshControllerAccess(backendCanisterId?: string) {
-  const id = get(identity);
-  if (!id || !backendCanisterId) {
-    isController.set(false);
-    return;
-  }
-  isController.set(null);
-  isController.set(await checkIsCanisterController(id, backendCanisterId));
-}
-
 export async function initAuth(backendCanisterId?: string) {
   _authClient = await _getAuthClient();
   const authed = await _authClient.isAuthenticated();

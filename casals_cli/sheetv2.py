@@ -35,9 +35,6 @@ CONDUCTOR_NAMES = {
     "frontend": "casals-frontend",
     "store": "casals-store",
 }
-# Canister names of the retired file-registry pair; `ensure_core_layout` pools
-# any rows still carrying them so the canisters are recycled, not leaked.
-LEGACY_CONDUCTOR_NAMES = ("file-registry", "file-registry-frontend")
 # Every canister lives on a stand. The sheet's top-level `conductor` and
 # `governance` blocks are homed on one synthetic infra section (`Casals`) with
 # two stands: `conductor` (casals-backend/-frontend, casals-store) and
@@ -48,7 +45,6 @@ TEMPLATE_STAND: dict = {"__template__": True}  # stand context marker: `$stand.*
 SYNTHETIC_STAND_CONDUCTOR = "conductor"
 SYNTHETIC_SECTION_GOVERNANCE = SYNTHETIC_SECTION_CONDUCTOR
 SYNTHETIC_STAND_GOVERNANCE = "governance"
-SYNTHETIC_STANDS = frozenset({SYNTHETIC_STAND_CONDUCTOR, SYNTHETIC_STAND_GOVERNANCE})
 MULTISIG_NAME = "multisig"
 _NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
 _ENV_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.")
@@ -191,16 +187,6 @@ def bundle_hash(hashes: dict) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def publish_hashes(sheet: dict) -> dict:
-    """``{namespace: bundle sha256}`` for every `registry.bundles` row that
-    declares one (in a stored sheet: the bundle last uploaded / shipped)."""
-    out = {}
-    for entry in (sheet.get("registry") or {}).get("bundles") or []:
-        if isinstance(entry, dict) and entry.get("path") and entry.get("sha256"):
-            out[str(entry["path"])] = str(entry["sha256"]).strip().lower()
-    return out
-
-
 def store_namespace_prefix(namespace: str) -> str:
     """Key prefix under which every file of ``namespace`` lives in the store."""
     ns = (namespace or "").strip().strip("/")
@@ -268,72 +254,10 @@ def env_monitor(sheet: dict, env: str) -> dict | None:
     }
 
 
-def env_public_read(sheet: dict, env: str) -> bool:
-    """``environments.<env>.public_read``: anonymous callers may read the
-    orchestra. Missing is ``False``."""
-    return env_block(sheet, env).get("public_read") is True
-
-
 def env_controller_grants(sheet: dict, env: str) -> bool:
     """``environments.<env>.controller_grants``: the Batons accept controller-grant
     proposals. Missing is ``False``; validation refuses it on ``production``."""
     return env_block(sheet, env).get("controller_grants") is True
-
-
-def declared_subnet(spec: dict | None) -> tuple[str, str]:
-    """``(subnet, subnet_type)`` written on one section or stand. Missing is empty."""
-    if not isinstance(spec, dict):
-        return ("", "")
-    return ((spec.get("subnet") or "").strip(), (spec.get("subnet_type") or "").strip())
-
-
-def target_subnet(section: dict | None, stand: dict | None) -> tuple[str, str]:
-    """Where new canisters in ``stand`` are created.
-
-    Precedence: stand subnet principal, stand subnet type, section principal,
-    section type. An explicit principal on the same object drops that object's
-    type. ``("", "")`` means the conductor's own subnet.
-    """
-    dsub, dtype = declared_subnet(stand)
-    if dsub:
-        return (dsub, "")
-    if dtype:
-        return ("", dtype)
-    ssub, stype = declared_subnet(section)
-    if ssub:
-        return (ssub, "")
-    if stype:
-        return ("", stype)
-    return ("", "")
-
-
-def subnet_selection_active(sheet: dict, env: str) -> bool:
-    """Sheet placement applies on the IC. A local replica is one subnet."""
-    network = (env_block(sheet, env).get("network") or "").strip().lower()
-    return network != "local"
-
-
-def placement_for(sheet: dict, env: str, section_name: str, stand_name: str) -> tuple[str, str] | None:
-    """Resolved placement for a sheet stand, or ``None`` when this create should
-    use the conductor's subnet (local network, or a conductor/governance canister
-    that the sheet does not place)."""
-    if not subnet_selection_active(sheet, env):
-        return None
-    section_name = (section_name or "").strip()
-    stand_name = (stand_name or "").strip()
-    for section in sheet.get("sections") or []:
-        if not isinstance(section, dict) or (section.get("name") or "").strip() != section_name:
-            continue
-        for stand in section.get("stands") or []:
-            if isinstance(stand, dict) and (stand.get("name") or "").strip() == stand_name:
-                return target_subnet(section, stand)
-        return target_subnet(section, {})
-    return None
-
-
-def canister_names(sheet: dict) -> list[str]:
-    """Return every canister name in sheet order."""
-    return [name for _, _, name, _ in _iter_named_canisters(sheet)]
 
 
 def find_canister(sheet: dict, name: str) -> tuple[dict, dict, dict, str] | None:
@@ -342,14 +266,6 @@ def find_canister(sheet: dict, name: str) -> tuple[dict, dict, dict, str] | None
         if cname == name:
             return section, stand, canister, cname
     return None
-
-
-def stand_of(sheet: dict, name: str) -> dict | None:
-    """Return the stand dict containing ``name``, or ``None``."""
-    found = find_canister(sheet, name)
-    if not found:
-        return None
-    return found[1]
 
 
 def baton_hand_off_mode(baton) -> str:
@@ -388,13 +304,6 @@ def sole_managed_names(stand: dict) -> set[str]:
     if baton_hand_off_mode((stand or {}).get("baton")) != HAND_OFF_SOLE:
         return set()
     return {(m.get("name") or "") for m in baton_manages(stand)}
-
-
-def baton_managed_members(stand: dict) -> list[dict]:
-    """Stand members the baton controls (co- or sole): `baton.manages` when `hand_off` is set."""
-    if not baton_hand_off_mode(stand.get("baton")) or stand_member(stand, "baton") is None:
-        return []
-    return baton_manages(stand)
 
 
 def baton_commanders(baton: dict) -> list[dict]:
@@ -1064,34 +973,6 @@ def arrangement_field(section: dict) -> str:
     if isinstance(section, dict) and "arrangements" in section:
         return "arrangements.stand_template"
     return ""
-
-
-def replace_section_arrangement(sheet: dict, section_name: str, arrangements) -> dict:
-    """Copy ``sheet`` with one section's ``arrangements`` replaced.
-
-    ``arrangements`` is ``{"stand_template": {...}}``, or ``None`` to remove it.
-    A top-level ``stand_template`` on that section is dropped.
-    """
-    name = (section_name or "").strip()
-    if not name:
-        raise ValueError("section is required")
-    out = json.loads(json.dumps(sheet or {}))
-    found = None
-    for section in out.get("sections") or []:
-        if isinstance(section, dict) and (section.get("name") or "") == name:
-            found = section
-            break
-    if found is None:
-        raise ValueError(f"unknown section '{name}'")
-    found.pop("stand_template", None)
-    found.pop("arrangement", None)
-    if arrangements is None:
-        found.pop("arrangements", None)
-        return out
-    if not isinstance(arrangements, dict) or not isinstance(arrangements.get("stand_template"), dict):
-        raise ValueError("arrangements must be an object with stand_template")
-    found["arrangements"] = arrangements
-    return out
 
 
 def section_arrangement(section: dict) -> dict | None:
@@ -1799,13 +1680,6 @@ def template_members(template: dict, stand_name: str, members: list[str] | None)
     return out
 
 
-def unknown_members(template: dict, stand_name: str, members: list[str]) -> list[str]:
-    """Members that name no `optional: true` template canister."""
-    optional = [c for c in template.get("canisters") or [] if isinstance(c, dict) and c.get("optional")]
-    return [m for m in members
-            if not any(template_member_match(c.get("name", ""), m, stand_name) is not None for c in optional)]
-
-
 def instantiate_template_stand(template: dict, stand_name: str, members: list[str] | None = None) -> dict:
     """An arrangement rendered for one stand: `{stand}` (and `{n}` for
     numbered members) substituted in every string of each canister — names,
@@ -1822,25 +1696,3 @@ def instantiate_template_stand(template: dict, stand_name: str, members: list[st
     spec["canisters"] = [json.loads(json.dumps(c).replace("{stand}", stand_name)) for c in canisters]
     spec["name"] = stand_name
     return spec
-
-
-def materialize(sheet: dict, live_stands: dict[str, dict]) -> dict:
-    """Copy of the sheet where every live stand (name → {section, members})
-    matching a section's arrangement is a declared stand, and the
-    template's `created_by` holds `stand.create` on the section. Planner,
-    oracle and `show` all reason about this one declared world."""
-    out = json.loads(json.dumps(sheet))
-    for section in out.get("sections") or []:
-        tmpl = section_arrangement(section)
-        if not isinstance(tmpl, dict):
-            continue
-        if tmpl.get("created_by"):
-            section["commanders"] = [*(section.get("commanders") or []),
-                                     {"principal": tmpl["created_by"], "permissions": ["stand.create"]}]
-        stands = section.setdefault("stands", [])
-        declared = {st.get("name") for st in stands}
-        for name, live in sorted(live_stands.items()):
-            if live.get("section") == section.get("name") and name not in declared \
-                    and glob_match(name, tmpl.get("name_pattern") or ""):
-                stands.append(instantiate_template_stand(tmpl, name, live.get("members")))
-    return out

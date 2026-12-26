@@ -57,11 +57,6 @@ async function ensureBatonWasmStore(
   }
 }
 
-export function wasmCatalogFamily(key: string): string {
-  const i = key.indexOf('@');
-  return i >= 0 ? key.slice(0, i) : key;
-}
-
 /** Authorized wasms of the canister's family, else of its type; never the whole catalog for a known canister. */
 export function wasmsForCanister(canister: Pick<CanisterRow, 'wasm'>, catalog: Wasm[]): Wasm[] {
   return upgradeOptions(canister, catalog);

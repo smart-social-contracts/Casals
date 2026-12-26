@@ -229,12 +229,6 @@ export async function multisigListSigners(canisterId: string) {
   };
 }
 
-export async function multisigDefaultExpirySecs(canisterId: string): Promise<number> {
-  const a = await multisigActor(canisterId);
-  const secs = await a.default_proposal_expiry_secs();
-  return Number(secs);
-}
-
 /**
  * The newest proposals, page by page: a page ends early when its proposals are large, so the list follows `next` until
  * it has the newest LIST_WANT. A committee from before the paged call gives them in one `list_proposals`.

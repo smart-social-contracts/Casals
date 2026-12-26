@@ -19,7 +19,7 @@ from typing import Any
 from ic.candid import Types, VecClass, decode, encode, leb128, leb128uDecode
 from ic.principal import Principal
 
-from casals_cli.sheetv2 import store_key, store_namespace_prefix
+from casals_cli.sheetv2 import store_key
 
 CHUNK_BYTES = 1024 * 1024
 
@@ -145,36 +145,6 @@ def list_entries(ic, store_id: str) -> list[dict]:
         if len(page) < LIST_PAGE:
             return out
         start += len(page)
-
-
-def store_size(ic, store_id: str) -> dict:
-    """{"files": n, "bytes": total} over every identity encoding in the store."""
-    entries = list_entries(ic, store_id)
-    return {"files": len(entries), "bytes": sum(e["size"] for e in entries)}
-
-
-def store_file_hashes(ic, store_id: str, namespace: str) -> dict[str, str]:
-    """path → sha256 for every file under ``namespace`` (the registry's listing shape)."""
-    prefix = store_namespace_prefix(namespace)
-    return {
-        e["key"][len(prefix):]: e["sha256"]
-        for e in list_entries(ic, store_id)
-        if e["key"].startswith(prefix) and len(e["key"]) > len(prefix)
-    }
-
-
-def read_file(ic, store_id: str, namespace: str, path: str) -> bytes:
-    """Download one file (all chunks) — for verification and `casals wasm` tooling."""
-    key = store_key(namespace, path)
-    got = _dec(ic.call_candid(store_id, "get", _enc(_GetArg, {"key": key, "accept_encodings": ["identity"]}), query=True), _GetRet)
-    parts = [bytes(got["content"])]
-    total = int(got["total_length"])
-    index = 1
-    while sum(len(p) for p in parts) < total:
-        arg = _enc(_GetChunkArg, {"key": key, "content_encoding": got["content_encoding"], "index": index, "sha256": got["sha256"]})
-        parts.append(bytes(_dec(ic.call_candid(store_id, "get_chunk", arg, query=True), _GetChunkRet)["content"]))
-        index += 1
-    return b"".join(parts)
 
 
 # ── writes ───────────────────────────────────────────────────────────────────

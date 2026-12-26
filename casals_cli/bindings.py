@@ -272,12 +272,3 @@ def find_bindings_for_env(env: str, conductor: str | None = None) -> Bindings | 
     raise RuntimeError(
         f"multiple bindings for env {env!r}; pass --conductor or run from a named sheet"
     )
-
-
-def live_stands(tree: dict) -> dict[str, dict]:
-    """stand name → {section, members, built} from the conductor's `get_tree`
-    (`built` absent = an older conductor: treat the stand as finished)."""
-    return {st.get("name", ""): {"section": sec.get("name", ""), "members": st.get("members") or [],
-                                 "built": bool(st.get("built", True))}
-            for sec in (tree.get("sections") or []) if isinstance(sec, dict)
-            for st in sec.get("stands") or [] if isinstance(st, dict)}
