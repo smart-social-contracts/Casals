@@ -12,7 +12,10 @@ import {
   batonBakeWindowSeconds,
   batonPagePath,
   batonProposalPath,
+  batonStanding,
+  batonStandingLine,
   batonStatusClass,
+  committeeStandingLine,
   comparisonLine,
   comparisonSettled,
 } from './batonProposalView.ts';
@@ -101,4 +104,31 @@ test('the proposal page holds the Baton\'s reply raw: in $state, a proxy would r
   assert.match(expires(proxy(reply)), /rounded: the exact digits were not kept/);
   const page = readFileSync(new URL('../routes/baton/proposal/[id]/+page.svelte', import.meta.url), 'utf8');
   assert.match(page, /let action = \$state\.raw<BatonActionRecord \| null>/);
+});
+
+test('a Baton page acts on a stand\'s release only when its canister is the stand\'s own Baton', () => {
+  const rows = [
+    { canister_id: 'baton-a', stand: 'app', wasm: 'orchestration-baton@2.3.0' },
+    { canister_id: 'backend-a', stand: 'app', wasm: 'app-backend@2' },
+    { canister_id: 'late-baton', stand: 'app', wasm: 'orchestration-baton@2.3.0' },
+    { canister_id: 'lone', stand: 'solo', wasm: 'solo@1' },
+  ];
+  assert.deepEqual(batonStanding(rows, 'baton-a'), { stand: 'app', standBaton: 'baton-a', own: true });
+  assert.equal(batonStandingLine(batonStanding(rows, 'baton-a'), 'baton-a'), '');
+  for (const cid of ['backend-a', 'late-baton']) {
+    const s = batonStanding(rows, cid);
+    assert.equal(s.own, false);
+    assert.match(batonStandingLine(s, cid), new RegExp(`^${cid} is in stand app, but the stand's Baton is baton-a`));
+  }
+  assert.match(batonStandingLine(batonStanding(rows, 'nobody'), 'nobody'), /^Casals does not record nobody as a stand's Baton/);
+  assert.match(batonStandingLine(batonStanding(rows, 'lone'), 'lone'), /stand solo, which has no Baton/);
+});
+
+test('a committee page says when it was opened on a canister other than the orchestra\'s committee', () => {
+  assert.equal(committeeStandingLine('', 'aaaaa-aa'), '');
+  assert.equal(committeeStandingLine('aaaaa-aa', 'aaaaa-aa'), '');
+  assert.equal(committeeStandingLine('aaaaa-aa', null), '');
+  assert.match(committeeStandingLine('rrkah-fqaaa-aaaaa-aaaaq-cai', 'aaaaa-aa'),
+    /^rrkah-fqaaa-aaaaa-aaaaq-cai is not this orchestra's platform committee \(aaaaa-aa\)/);
+  assert.match(committeeStandingLine('rrkah-fqaaa-aaaaa-aaaaq-cai', ''), /^This orchestra has no platform committee/);
 });

@@ -47,6 +47,8 @@
     batonActionKind,
     batonBakeWindowSeconds,
     batonPagePath,
+    batonStanding,
+    batonStandingLine,
     batonStatusClass,
     comparisonLine,
     comparisonSettled,
@@ -111,6 +113,9 @@
   const relPayload = $derived((action?.payload ?? {}) as { maintenance?: { message?: string; duration_seconds?: number }; not_before?: number });
   const inWindow = $derived(relSteps.some((s) => s.window && s.state === 'done'));
   const releaseRunning = $derived(isRelease && !!action?.status && !isBatonTerminal(action.status) && action.status !== 'PENDING');
+  // The stand's release is acted on (cancel, roll back, settle, sync) only from the page of that stand's own Baton.
+  let standing = $state({ stand: '', standBaton: '', own: false });
+  const standingLine = $derived(canistersRead === 'read' ? batonStandingLine(standing, canisterId) : '');
   let releaseStand = $state('');
   let recordedRelease = $state('');
 
@@ -203,8 +208,8 @@
     canistersRead = 'reading';
     catalogRead = 'reading';
     void loadView().then((view) => {
-      const row = view.orchestra.canisters.find((c) => c.canister_id === canisterId);
-      releaseStand = row?.stand ?? '';
+      standing = batonStanding(view.orchestra.canisters, canisterId);
+      releaseStand = standing.own ? standing.stand : '';
       recordedRelease = view.orchestra.stands.find((s) => s.name === releaseStand)?.release ?? '';
       known = { ...known, canisters: view.orchestra.canisters };
       canistersRead = 'read';
@@ -388,6 +393,10 @@
       {/if}
     </div>
   </header>
+
+  {#if standingLine}
+    <p class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 break-words" role="alert">{standingLine}</p>
+  {/if}
 
   {#if loading}
     <p class="text-sm text-primary-400">Loading…</p>

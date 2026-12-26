@@ -24,6 +24,7 @@
     proposalStatusClass,
   } from '$lib/multisigProposalView';
   import { resolveMultisigCanisterId } from '$lib/resolveMultisigId';
+  import { committeeStandingLine } from '$lib/batonProposalView';
   import { toasts } from '$lib/stores/toast';
 
   let canisterId = $state('');
@@ -50,9 +51,13 @@
 
   // What the page compares the action with: Casals' store, its canisters and its catalog. Optional: a signer without
   // grants on Casals still sees every field, with the comparisons it could not make said as such.
+  // The orchestra's own committee, to say when ?id= opened another canister (null until read; unread says nothing).
+  let orchestraCommittee = $state<string | null>(null);
+  const standingLine = $derived(committeeStandingLine(committeeQuery, orchestraCommittee));
   $effect(() => {
     void loadView().then((view) => {
       viewCtx = { ...viewCtx, storeId: view.orchestra.store_id, canisters: view.orchestra.canisters };
+      orchestraCommittee = view.orchestra.multisig_id ?? '';
     }).catch(() => {});
     void wasmList().then((wasms) => { viewCtx = { ...viewCtx, wasms }; }).catch(() => {});
   });
@@ -215,6 +220,10 @@
       {/if}
     </div>
   </header>
+
+  {#if standingLine}
+    <p class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 break-words" role="alert">{standingLine}</p>
+  {/if}
 
   {#if loading}
     <p class="text-sm text-primary-400">Loading…</p>
