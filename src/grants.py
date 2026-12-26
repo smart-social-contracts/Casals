@@ -74,7 +74,10 @@ def grant_list(principal, args):
 @op("grant.assign", at="scope")
 def grant_set(principal, args):
     scope, target = args["scope"], grantee(args["principal"].strip())
-    perms = sorted(set(args.get("permissions", [])))
+    given = args.get("permissions", [])
+    if not isinstance(given, list) or not all(isinstance(p, str) for p in given):
+        raise ValueError("permissions must be a list of permission names")
+    perms = sorted(set(given))
     calls = [{"canister_id": chain.canonical(c["canister_id"], "canister_id"), "method": c["method"]}
              for c in args.get("calls", [])]
     unknown = set(perms) - KEYS - {"*"}

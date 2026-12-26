@@ -13,6 +13,18 @@
   } from '$lib/subnetGeo';
   import { toasts } from '$lib/stores/toast';
   import { copyText } from '$lib/clipboard';
+  import {
+    allowEvery,
+    changed,
+    clearSelection,
+    draftFrom,
+    savedMessage,
+    selectListed,
+    subnetsToSave,
+    toggleSubnet,
+    unlisted,
+    type WhitelistDraft,
+  } from '$lib/subnetWhitelist';
 
   interface Props {
     whitelist: string[];
@@ -28,7 +40,10 @@
   let allSubnetIds = $state<string[]>([]);
   let creatableSubnetIds = $state<Set<string>>(new Set());
   let geoById = $state<Record<string, SubnetGeo | null>>({});
-  let selected = $state<Set<string>>(new Set());
+  let draft = $state<WhitelistDraft>({ allowAll: true, selected: new Set() });
+  const selected = $derived(draft.selected);
+  /** Both reads answered: the dashboard's subnets and the conductor's. Save waits for them. */
+  let readOk = $state(false);
   let copiedSubnetId = $state<string | null>(null);
 
   type SortKey = 'available' | 'subnet' | 'type' | 'countries' | 'nodes';
@@ -99,24 +114,8 @@
     return allSubnetIds.filter(isCreatable);
   }
 
-  function selectionFromWhitelist(stored: string[]): Set<string> {
-    if (stored.length > 0) return new Set(stored);
-    return new Set(creatableSubnetList());
-  }
-
-  function subnetsToPersist(selectedCreatable: string[]): string[] {
-    const allCreatable = creatableSubnetList();
-    if (
-      selectedCreatable.length === allCreatable.length &&
-      allCreatable.every((id) => selectedCreatable.includes(id))
-    ) {
-      return [];
-    }
-    return selectedCreatable;
-  }
-
   $effect(() => {
-    selected = selectionFromWhitelist(whitelist);
+    draft = draftFrom(whitelist, creatableSubnetList());
   });
 
   async function copySubnetId(id: string) {
@@ -134,11 +133,9 @@
   async function load() {
     loading = true;
     error = '';
+    readOk = false;
     try {
-      const [icSubnets, placement] = await Promise.all([
-        listIcSubnets(),
-        orchestraGet().catch(() => ({ creatable_subnets: [] as string[] })),
-      ]);
+      const [icSubnets, placement] = await Promise.all([listIcSubnets(), orchestraGet()]);
       allSubnetIds = icSubnets.map((s) => s.subnetId);
       creatableSubnetIds = new Set(placement.creatable_subnets ?? []);
 
@@ -170,6 +167,7 @@
         }),
       );
       geoById = entries;
+      readOk = true;
     } catch (e: any) {
       error = e?.message ?? String(e);
     } finally {
@@ -178,36 +176,37 @@
   }
 
   function toggle(id: string) {
-    if (!canEdit || !isCreatable(id)) return;
-    const next = new Set(selected);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    selected = next;
+    if (!canEdit || (!isCreatable(id) && !selected.has(id))) return;
+    draft = toggleSubnet(draft, id);
   }
 
   function selectAll() {
     if (!canEdit) return;
-    selected = new Set(allSubnetIds.filter(isCreatable));
+    draft = selectListed(creatableSubnetList());
   }
 
   function clearAll() {
     if (!canEdit) return;
-    selected = new Set();
+    draft = clearSelection();
   }
 
+  function allowAllSubnets() {
+    if (!canEdit) return;
+    draft = allowEvery(creatableSubnetList());
+  }
+
+  const toSave = $derived(subnetsToSave(draft));
+  const keptUnlisted = $derived(unlisted(draft, allSubnetIds));
+
   async function save() {
+    // Only after both reads answered, and never an empty list unless "Allow all subnets" was chosen.
+    if (!readOk || toSave === null) return;
     saving = true;
     try {
-      const selectedCreatable = allSubnetIds.filter((id) => selected.has(id) && isCreatable(id));
-      const subnets = subnetsToPersist(selectedCreatable);
+      const subnets = toSave;
       await orchestraSet({ subnets });
-      const saved = subnets;
-      toasts.success(
-        saved.length
-          ? `Saved whitelist (${saved.length} subnet${saved.length === 1 ? '' : 's'})`
-          : `Saved — all ${selectedCreatable.length} available subnets allowed`,
-      );
-      onsaved?.(saved);
+      toasts.success(savedMessage(subnets));
+      onsaved?.(subnets);
     } catch (e: any) {
       toasts.error(e?.message ?? 'Failed to save subnet whitelist');
     } finally {
@@ -230,15 +229,7 @@
   const selectedCreatableCount = $derived(
     [...selected].filter((id) => isCreatable(id)).length,
   );
-  const baselineSelection = $derived(selectionFromWhitelist(whitelist));
-  const hasUnsavedChanges = $derived.by(() => {
-    const current = new Set([...selected].filter(isCreatable));
-    if (baselineSelection.size !== current.size) return true;
-    for (const id of baselineSelection) {
-      if (!current.has(id)) return true;
-    }
-    return false;
-  });
+  const hasUnsavedChanges = $derived(changed(draft, whitelist));
 
   onMount(load);
 </script>
@@ -248,9 +239,9 @@
     <div>
       <h3 class="text-sm font-semibold text-primary-800">Subnet whitelist</h3>
       <p class="text-xs text-primary-400 mt-0.5 max-w-xl">
-        Choose which subnets may host new orchestra canisters. By default all available subnets
-        are whitelisted. When the saved list is a strict subset, only checked subnets are allowed
-        — sheet <code class="font-mono">subnet</code> targets must be on the list.
+        Choose which subnets may host new orchestra canisters. With no whitelist (Allow all
+        subnets) any subnet may; a saved whitelist allows only the checked subnets — sheet
+        <code class="font-mono">subnet</code> targets must be on it.
       </p>
     </div>
     <div class="flex items-center gap-2 shrink-0">
@@ -269,7 +260,12 @@
         <button type="button" class="btn-secondary btn-sm" onclick={clearAll} disabled={loading}>
           Clear
         </button>
-        <button type="button" class="btn-primary btn-sm" onclick={save} disabled={saving || loading}>
+        <button type="button" class="btn-secondary btn-sm" onclick={allowAllSubnets} disabled={loading || draft.allowAll}
+          title="No whitelist: new canisters may go on any subnet">
+          Allow all subnets
+        </button>
+        <button type="button" class="btn-primary btn-sm" onclick={save} disabled={saving || loading || !readOk || toSave === null}
+          title={!readOk ? 'Saving waits for the subnet list and the conductor to answer' : toSave === null ? 'Tick a subnet, or choose Allow all subnets' : ''}>
           {saving ? 'Saving…' : 'Save whitelist'}
         </button>
       {/if}
@@ -277,7 +273,22 @@
   </div>
 
   {#if error}
-    <p class="text-xs text-red-600">{error}</p>
+    <p class="text-xs text-red-600">{error} — the whitelist cannot be saved until the subnets and the conductor have been read.</p>
+  {/if}
+  {#if keptUnlisted.length}
+    <div class="text-xs text-amber-700 space-y-1">
+      <p>Kept on the whitelist, not listed by the IC dashboard (they have no row below):</p>
+      <ul class="space-y-0.5">
+        {#each keptUnlisted as id (id)}
+          <li class="flex items-center gap-2">
+            <span class="font-mono break-all">{id}</span>
+            {#if canEdit}
+              <button type="button" class="btn-ghost btn-sm px-1.5 text-xs text-red-700" onclick={() => toggle(id)}>remove</button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    </div>
   {/if}
 
   {#if !canEdit}
@@ -370,7 +381,7 @@
   {:else}
     <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
       <p class="text-xs text-primary-500">
-        {selectedCreatableCount} of {creatableCount} available selected
+        {#if draft.allowAll}No whitelist: every subnet allowed{:else}{selectedCreatableCount} of {creatableCount} available selected{/if}
         · showing {visibleRows.length} of {sortedRows.length} subnet{sortedRows.length === 1 ? '' : 's'}
         {#if hasUnsavedChanges}
           <span class="text-amber-600">(unsaved changes)</span>

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { UploadItem } from './api.ts';
-import { compare, matchRecord, nameOf, problems, targetOf, totalSecondsLeft, type PickedBundle, type PickedWasm } from './uploadPlan.ts';
+import { PROPERTIES_FILE } from './assetProperties.ts';
+import { bundleHash, hashesOf } from './bundle.ts';
+import { compare, matchRecord, nameOf, othersRefusal, problems, targetOf, totalSecondsLeft, withProperties, type PickedBundle, type PickedWasm } from './uploadPlan.ts';
 
 const wasm = (family: string, version: string, sha256 = 'a'.repeat(64), size = 10): PickedWasm => ({
   kind: 'wasm', id: `${family}@${version}`, fileName: `${family}-v${version}.wasm.gz`, family, version,
@@ -63,4 +65,75 @@ test('taking up a closed upload matches files by place and sha256, not by name a
   assert.deepEqual(matchRecord(items, [{ ...a, id: 'again' }]).sent.map((p) => p.id), []);
   const doneOnly = [{ ...items[0], state: 'done' } as UploadItem];
   assert.deepEqual(matchRecord(doneOnly, [a]).sent.map((p) => p.id), ['app@1']);
+});
+
+// ── the asset properties file (.casals-assets.json) ────────────────────────
+
+const file = (path: string, text: string) => ({ path, bytes: new TextEncoder().encode(text), sha256: '' });
+const POLICY = '[{"match": "**/*", "security_policy": "standard"}]';
+
+test('a picked bundle with a policy gets the properties file the CLI writes, outside its hash', async () => {
+  const read = [file('index.html', '<p>'), file('.ic-assets.json5', POLICY)];
+  const { files, properties, hash } = await withProperties(read);
+  assert.deepEqual(files.map((f) => f.path), ['index.html', '.ic-assets.json5']);
+  assert.equal(properties?.path, PROPERTIES_FILE);
+  assert.match(new TextDecoder().decode(properties!.bytes), /"\/index.html": \{"allow_raw_access": null, "enable_aliasing": null, "headers": \{"Content-Security-Policy"/);
+  assert.equal(hash, await bundleHash(hashesOf(files)));
+});
+
+test('a properties file the bundle brought is replaced when it has a policy, kept when it has none', async () => {
+  const stale = file(PROPERTIES_FILE, '{"/index.html": {"headers": {"X": "stale"}}}');
+  const withPolicy = await withProperties([file('index.html', '<p>'), file('.ic-assets.json5', POLICY), stale]);
+  assert.doesNotMatch(new TextDecoder().decode(withPolicy.properties!.bytes), /stale/);
+  assert.ok(!withPolicy.files.some((f) => f.path === PROPERTIES_FILE));
+  const without = await withProperties([file('index.html', '<p>'), stale]);
+  assert.equal(without.properties, stale);
+  assert.equal((await withProperties([file('index.html', '<p>')])).properties, null);
+});
+
+test('a policy this page cannot resolve as the CLI does stops the pick and names the command line', async () => {
+  await assert.rejects(
+    withProperties([file('index.html', '<p>'), file('.ic-assets.json5', '[{"match": "**/*", "headers": {"X": 1.5}}]')]),
+    /casals upgrade --content/,
+  );
+});
+
+test('an upload writes the properties file and never removes it', () => {
+  const ns = 'frontend/web/1';
+  const props = { path: PROPERTIES_FILE, sha256: 'p2', bytes: new Uint8Array(5) };
+  const b: PickedBundle = { ...bundle(ns, { 'index.html': 'h1' }), properties: props };
+  const old = { '/frontend/web/1/index.html': 'h1', [`/frontend/web/1/${PROPERTIES_FILE}`]: 'p1' };
+  const c = compare(b, old);
+  assert.deepEqual([c.write, c.remove, c.properties, c.status], [[PROPERTIES_FILE], [], 'write', 'changes']);
+  assert.equal(compare(b, { ...old, [`/frontend/web/1/${PROPERTIES_FILE}`]: 'p2' }).properties, 'same');
+  // A bundle with no policy: the namespace keeps the one it has, and says so.
+  const plain = compare(bundle(ns, { 'index.html': 'h1' }), old);
+  assert.deepEqual([plain.remove, plain.properties, plain.status], [[], 'kept', 'same']);
+  assert.equal(compare(bundle(ns, { 'index.html': 'h1' }), { '/frontend/web/1/index.html': 'h1' }).properties, 'none');
+});
+
+// ── other bundles under the namespace ───────────────────────────────────────
+
+test('an upload to a parent namespace is refused rather than remove other bundles', () => {
+  const b = bundle('frontend/casals-ui', { 'index.html': 'h1', 'app.js': 'j1' });
+  const store = {
+    '/frontend/casals-ui/0.8.0/index.html': 'a', '/frontend/casals-ui/0.8.0/app.js': 'b',
+    '/frontend/casals-ui/0.8.1/index.html': 'c', '/frontend/casals-ui/0.8.1/_app/x.js': 'd',
+    '/frontend/other/1/index.html': 'e',
+  };
+  const c = compare(b, store);
+  assert.deepEqual(c.others, [
+    { namespace: 'frontend/casals-ui/0.8.0', files: 2 },
+    { namespace: 'frontend/casals-ui/0.8.1', files: 2 },
+  ]);
+  assert.match(othersRefusal(c)!, /frontend\/casals-ui\/0\.8\.0 \(2 files\), frontend\/casals-ui\/0\.8\.1 \(2 files\)/);
+  // The top level holds every app: refused too.
+  assert.equal(compare(bundle('frontend', { 'index.html': 'h' }), store).others!.length, 3);
+});
+
+test("a bundle's own folders, and a namespace of its own, are not refused", () => {
+  const store = { '/frontend/web/1/index.html': 'h0', '/frontend/web/1/docs/index.html': 'd0', '/frontend/web/1/old.js': 'o' };
+  const c = compare(bundle('frontend/web/1', { 'index.html': 'h1', 'docs/index.html': 'd1' }), store);
+  assert.deepEqual([c.others, c.remove, othersRefusal(c)], [[], ['old.js'], null]);
+  assert.deepEqual(compare(bundle('frontend/web/2', { 'index.html': 'h' }), store).others, []);
 });

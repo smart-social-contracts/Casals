@@ -5,8 +5,9 @@
 import { get } from 'svelte/store';
 import { uploadFinish, uploadItem, uploadStart, wasmAuthorize } from './api';
 import { identity } from './auth';
+import { PROPERTIES_FILE } from './assetProperties';
 import { bundleHash, contentTypeFor } from './bundle';
-import { catalogKey, nameOf, sizeOf, targetOf, totalSecondsLeft, type Comparison, type Pace, type Picked } from './uploadPlan';
+import { bundleFilesOf, catalogKey, nameOf, sizeOf, targetOf, totalSecondsLeft, type Comparison, type Pace, type Picked } from './uploadPlan';
 import type { StepTimes } from './uploadSteps';
 import { storeFiles, uploadBundleToStore, uploadToStore } from './wasmStoreClient';
 import { pathUnderNamespace, storeKey, upgradeMemoryKeepForWasm } from './wasmStorePath';
@@ -170,7 +171,7 @@ export class UploadJob {
       const writing = new Set(row.plan.write);
       await uploadBundleToStore({
         identity: id, storeCanisterId: storeId, namespace: row.target,
-        files: p.files.filter((f) => writing.has(f.path)).map((f) => ({ ...f, contentType: contentTypeFor(f.path) })),
+        files: bundleFilesOf(p).filter((f) => writing.has(f.path)).map((f) => ({ ...f, contentType: contentTypeFor(f.path) })),
         deletePaths: row.plan.remove,
         onProgress: (x) => {
           row.pieces = x.calls;
@@ -194,11 +195,17 @@ export class UploadJob {
         row.storeSha = item.store_sha256 ?? '';
         if (item.state === 'failed') return this.#fail(row, 'readback', item.error || 'the store holds another file', false);
       } else {
-        // A bundle is many files: list them here, with queries, and hash them as the conductor would.
+        // A bundle is many files: list them here, with queries, and hash them as the conductor would (its
+        // .casals-* files, the manifest and the asset properties, are outside the bundle hash).
         const have: Record<string, string> = {};
+        let properties = '';
         for (const f of await storeFiles(storeId, storeKey(row.target, ''), get(identity) ?? undefined)) {
           const path = pathUnderNamespace(f.key, row.target);
-          if (path) have[path] = f.sha256;
+          if (path === PROPERTIES_FILE) properties = f.sha256;
+          if (path && !path.startsWith('.casals-')) have[path] = f.sha256;
+        }
+        if (p.properties && properties !== p.properties.sha256) {
+          return this.#fail(row, 'readback', `the store's ${PROPERTIES_FILE} under ${row.target} is not the one sent: the frontend's asset headers would differ`);
         }
         row.storeSha = await bundleHash(have);
         row.files = Object.keys(have).length;

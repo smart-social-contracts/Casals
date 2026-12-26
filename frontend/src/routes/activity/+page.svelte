@@ -3,7 +3,8 @@
   import { readCallError } from '$lib/callError';
   import { formatCycles, loadView, orchestraEventsPage, shortPrincipal, type OrchestraEvent } from '$lib/api';
   import { olderCursor, withOlder } from '$lib/activityPaging';
-  import { payloadShortening, readablePayload } from '$lib/eventPayload';
+  import { listText, safeSentence } from '$lib/activityText';
+  import { payloadShortening, payloadValueText, readablePayload } from '$lib/eventPayload';
 
   let events = $state<OrchestraEvent[]>([]);
   let canisterNames = $state<Record<string, string>>({});
@@ -77,8 +78,14 @@
     return e.canister_id ? canisterNames[e.canister_id] ?? e.canister_id : '';
   }
 
-  /** Update events carry the op's arguments; a few get a sentence, the rest their target. */
+  /** Update events carry the op's arguments as the caller sent them: a sentence that cannot be built for one shows
+   *  its type and arguments instead, so the rest of the list still shows. */
   function describe(e: OrchestraEvent): string {
+    return safeSentence(() => sentence(e), () => `${e.type}: ${payloadValueText(e.payload)}`);
+  }
+
+  /** Update events carry the op's arguments; a few get a sentence, the rest their target. */
+  function sentence(e: OrchestraEvent): string {
     const p = readablePayload(e.payload);
     const subject = p.canister ?? p.stand ?? p.section ?? p.key ?? p.name ?? p.principal ?? '';
     switch (e.type) {
@@ -90,7 +97,7 @@
       case 'cycles_top_up':
         return `Topped up ${p.canister ?? `stand ${p.stand}`}${p.amount != null ? ` with ${formatCycles(p.amount)}` : ''}${e.caller === monitorPrincipal ? ' (monitor)' : ''}`;
       case 'cycles_send': return `Sent ${p.all ? 'all spendable cycles' : formatCycles(p.amount)} to ${p.canister_id}`;
-      case 'grant_set': return `Granted ${(p.permissions ?? []).join(', ')} on ${p.scope} to ${shortPrincipal(p.principal)}`;
+      case 'grant_set': return `Granted ${listText(p.permissions ?? [])} on ${p.scope} to ${shortPrincipal(p.principal)}`;
       case 'grant_remove': return `Removed ${shortPrincipal(p.principal)} from ${p.scope}`;
       case 'content_done': return `Content deployed to ${p.canister}`;
       case 'content_failed': return `Content deploy to ${p.canister} failed: ${p.error ?? ''}`;

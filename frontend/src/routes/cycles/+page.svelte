@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { Principal } from '@dfinity/principal';
   import {
     backendCanisterId,
     canisterDestroy,
@@ -34,6 +35,7 @@
   import CopyButton from '$lib/components/CopyButton.svelte';
   import CalculatedAtHint from '$lib/components/CalculatedAtHint.svelte';
   import { ledgerAccountIdFromCanister } from '$lib/ledgerAccount';
+  import { sendPlan } from '$lib/cyclesSend';
   import {
     aggregateBalanceSeries,
     aggregateBurnIntervalSeries,
@@ -88,6 +90,10 @@
   let amount = $state('');
   let topupAmount = $state('');
   let sendTo = $state('');
+  /** "Send everything spendable" ticked: a blank amount never means everything. */
+  let sendAll = $state(false);
+  /** What Send will do, shown before it is sent; null while the form is being filled. */
+  let sendReview = $state<{ text: string; args: { canister_id: string; amount?: number; all?: true } } | null>(null);
   let confirmText = $state('');
   let depositAccount = $state('');
 
@@ -316,6 +322,8 @@
     amount = '';
     confirmText = '';
     sendTo = '';
+    sendAll = false;
+    sendReview = null;
     dialog = d;
     if (d === 'policy' && targets.length === 1) {
       amount = targets[0].min ? `${targets[0].min / 1e12}t` : '';
@@ -372,8 +380,34 @@
     return each((c) => canisterSet({ canister: c.name, policy }));
   });
 
-  const send = () => run('Send', () =>
-    cyclesSend({ canister_id: sendTo.trim(), ...(amount.trim() ? { amount: cycles(amount, 'Amount') } : { all: true }) }));
+  /** First Confirm: check the form and show what will be sent; then Send sends exactly that. */
+  function send() {
+    if (sendReview) {
+      const args = sendReview.args;
+      return run('Send', () => cyclesSend(args));
+    }
+    try {
+      const plan = sendPlan({
+        to: sendTo,
+        amount: amount.trim() ? cycles(amount, 'Amount') : null,
+        all: sendAll,
+        validId: (id) => {
+          try {
+            return Principal.fromText(id).toText() === id;
+          } catch {
+            return false;
+          }
+        },
+        canisters,
+        spendable: shown?.spendable ?? null,
+        format: formatCycles,
+      });
+      if (!plan.ok) throw new Error(plan.error);
+      sendReview = { text: plan.review, args: plan.args };
+    } catch (e: any) {
+      toasts.error(e?.message ?? String(e));
+    }
+  }
 
   const destroy = () => run('Destroy', async () => {
     if (confirmText.trim() !== 'DESTROY') throw new Error('Type DESTROY to confirm');
@@ -683,9 +717,19 @@
         {/if}
         {#if dialog === 'send'}
           <label class="block"><span class="label">Canister id</span>
-            <input class="input w-full font-mono text-sm" bind:value={sendTo} placeholder="aaaaa-aa" /></label>
-          <label class="block"><span class="label">Amount (blank sends everything spendable)</span>
-            <input class="input w-full" bind:value={amount} placeholder="1.5t" /></label>
+            <input class="input w-full font-mono text-sm" bind:value={sendTo} placeholder="aaaaa-aa" disabled={!!sendReview}
+              oninput={() => (sendReview = null)} /></label>
+          <label class="block"><span class="label">Amount (like 1.5t or 500b)</span>
+            <input class="input w-full" bind:value={amount} placeholder="1.5t" disabled={sendAll || !!sendReview}
+              oninput={() => (sendReview = null)} /></label>
+          <label class="flex items-center gap-2 text-sm text-primary-700">
+            <input type="checkbox" class="w-4 h-4 rounded border-primary-300" bind:checked={sendAll} disabled={!!sendReview}
+              onchange={() => { if (sendAll) amount = ''; sendReview = null; }} />
+            Send everything spendable instead
+          </label>
+          {#if sendReview}
+            <p class="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded px-3 py-2" data-testid="send-review">{sendReview.text}</p>
+          {/if}
         {:else if dialog === 'topup'}
           <label class="block"><span class="label">Amount per canister in TC (blank uses each policy's top-up)</span>
             <input class="input w-full" bind:value={amount} placeholder="1t" /></label>
@@ -698,10 +742,15 @@
           <label class="block"><span class="label">Type DESTROY to confirm</span><input class="input w-full" bind:value={confirmText} /></label>
         {/if}
         <div class="flex justify-end gap-2">
-          <button class="btn-secondary btn-sm" disabled={busy} onclick={() => (dialog = null)}>Cancel</button>
-          <button class="{dialog === 'destroy' ? 'btn-danger' : 'btn-primary'} btn-sm" disabled={busy || (dialog === 'send' && !sendTo.trim())}
+          {#if dialog === 'send' && sendReview}
+            <button class="btn-secondary btn-sm" disabled={busy} onclick={() => (sendReview = null)}>Back</button>
+          {:else}
+            <button class="btn-secondary btn-sm" disabled={busy} onclick={() => (dialog = null)}>Cancel</button>
+          {/if}
+          <button class="{dialog === 'destroy' || (dialog === 'send' && sendReview) ? 'btn-danger' : 'btn-primary'} btn-sm"
+            disabled={busy || (dialog === 'send' && (!sendTo.trim() || (!amount.trim() && !sendAll)))}
             onclick={dialog === 'send' ? send : dialog === 'topup' ? topUp : dialog === 'policy' ? setPolicy : destroy}>
-            {busy ? 'Working…' : 'Confirm'}
+            {busy ? 'Working…' : dialog === 'send' ? (sendReview ? 'Send' : 'Review') : 'Confirm'}
           </button>
         </div>
       {/if}

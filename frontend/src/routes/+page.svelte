@@ -23,7 +23,6 @@
     canisterStart,
     canisterDelete,
     canisterBrowse,
-    grantSet,
     getCanisterLogs,
     shortHash,
     shortPrincipal,
@@ -37,7 +36,8 @@
     CanisterLogRecord, Wasm, CanisterCycles, CanisterSnapshots, SnapshotRow,
   } from '$lib/api';
   import { formatBytes } from '$lib/wasmStorePath';
-  import { deploymentPath, newDeploymentPath } from '$lib/deployment';
+  import { REVERT_WORD, revertLines, revertPlan } from '$lib/batchRevert';
+  import { deploymentIdOf, deploymentPath, newDeploymentPath } from '$lib/deployment';
   import { onDeployment } from '$lib/deploymentNews';
   import { batonConsoleUrl, batonIdInStand, governanceConsoleUrl } from '$lib/orchestrationNav';
   import { browserTreeStorage, orchestraOpenPlan, readCachedTree, writeCachedTree } from '$lib/treeCache';
@@ -179,11 +179,15 @@
   function refusal(canister: CanisterRow, act: ConductorAct): string | null {
     return refusalCtx ? conductorRefusal(act, canister, refusalCtx) : null;
   }
+  /** Why the list on screen is the cached one: refreshing, or the refresh's error. '' once the conductor answered. */
+  let stale = $state('');
+
   const actionCtx = $derived({
     isController: $isController === true,
     allows: (row: ListRow, key: string) =>
       !!tree && !!$principal.trim() && canActOnStand(tree, row.section, row.stand, $principal, key),
     refusal: (row: ListRow, act: ConductorAct) => refusal(row.canister, act),
+    stale: stale || undefined,
   });
   const actions = $derived(listActionState(selectedRows, actionCtx));
   const refused = $derived(listActionReasons(selectedRows, actionCtx));
@@ -218,6 +222,46 @@
     if (ok) toasts.success(`${label}: ${ok} canister${ok === 1 ? '' : 's'}`);
     for (const f of failed) toasts.error(`${label} failed — ${f}`);
     await load();
+  }
+
+  /** Toolbar Revert: each selected canister's snapshot read again, shown with its id and time before anything loads;
+   *  more than one canister is typed. */
+  let revertReading = $state(false);
+  async function openRevertSelected() {
+    const rows = selectedRows;
+    if (!rows.length) return;
+    revertReading = true;
+    let listings: Record<string, CanisterSnapshots | Error>;
+    try {
+      listings = Object.fromEntries(await Promise.all(rows.map((r) =>
+        canisterSnapshots(r.canister.name).then(
+          (l): [string, CanisterSnapshots | Error] => [r.canister.name, l],
+          (e: any): [string, CanisterSnapshots | Error] => [r.canister.name, new Error(e?.message ?? String(e))],
+        ))));
+    } finally {
+      revertReading = false;
+    }
+    const plan = revertPlan(rows.map((r) => ({ name: r.canister.name, snapshot: r.canister.snapshot })), listings);
+    const lines = revertLines(plan, snapTime);
+    if (!plan.go.length) {
+      toasts.error(`Revert: nothing to revert. ${lines.join('; ')}`);
+      return;
+    }
+    const n = plan.go.length;
+    openModal({
+      title: n === 1 ? `Revert ${plan.go[0].canister}` : `Revert ${n} canisters`,
+      description:
+        `Load these snapshots. Everything each canister stored since its snapshot is lost, and no snapshot is taken first.\n` +
+        lines.join('\n'),
+      fields: n > 1 ? [{ name: 'confirm', label: `Type "${REVERT_WORD}" to confirm`, required: true }] : [],
+      submitLabel: n === 1 ? 'Revert' : `Revert ${n} canisters`,
+      danger: true,
+      onsubmit: async (v) => {
+        if (n > 1 && text(v.confirm) !== REVERT_WORD) throw new Error('Confirmation does not match');
+        const byName = new Map(plan.go.map((t) => [t.canister, t.snapshot_id]));
+        await runBatch('Revert', rows.filter((r) => byName.has(r.canister.name)), (c) => canisterRestore(c.name, byName.get(c.name)!));
+      },
+    });
   }
 
   function openDeleteSelected() {
@@ -259,10 +303,13 @@
         loadView(),
         wasmList().catch(() => [] as Wasm[]),
       ]);
+      stale = '';
       writeCachedTree(backendCanisterId(), get(principal), tree, browserTreeStorage());
       void loadCycles();
     } catch (e: any) {
-      if (!opts.background || !tree) error = e?.message ?? String(e);
+      const why = e?.message ?? String(e);
+      if (opts.background && tree) stale = `Cached, not refreshed: ${why}`;
+      else error = why;
     } finally {
       loading = false;
     }
@@ -289,6 +336,7 @@
     const plan = orchestraOpenPlan(readCachedTree(backendCanisterId(), get(principal), browserTreeStorage()));
     if (plan.tree && 'orchestra' in plan.tree) {
       tree = plan.tree as unknown as OrchestraView;
+      stale = 'Cached: refreshing from the conductor…';
       loading = false;
       void load({ background: true });
     } else {
@@ -603,14 +651,10 @@
   const openDeleteCanister = (canister: CanisterRow) =>
     confirmDelete('canister', canister.name, 'Casals forgets the canister; it stays on the IC.', () => canisterDelete(canister.name));
 
-  function openAddCommander(scope: string, label: string) {
-    openModal({
-      title: 'Add commander',
-      description: `Grant full access on ${label} (existing commanders are kept). Narrow it on the Operator access page.`,
-      fields: [{ name: 'principal', label: 'Commander principal', required: true, placeholder: 'aaaaa-aa' }],
-      submitLabel: 'Add commander',
-      onsubmit: (v) => grantSet({ scope, principal: text(v.principal), permissions: ['*'] }),
-    });
+  /** A new commander's permissions are chosen on the Operator access page, in its Assign dialog for that place:
+   *  nothing is granted until someone ticks it. */
+  function openAddCommander(scope: string) {
+    void goto(`/commanders?assign=${encodeURIComponent(scope)}`);
   }
 
   async function onCreateCanisterSuccess() {
@@ -808,7 +852,7 @@
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6.827 6.175A2.31 2.31 0 0 1 5.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 0 0-1.134-.175 2.31 2.31 0 0 1-1.64-1.055l-.822-1.316a2.192 2.192 0 0 0-1.736-1.039 48.776 48.776 0 0 0-5.232 0 2.192 2.192 0 0 0-1.736 1.039l-.821 1.316Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 12.75a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0ZM18.75 10.5h.008v.008h-.008V10.5Z"/></svg>
             Snapshot
           </button>
-          <button class="btn-secondary btn-sm" disabled={!actions.revert} title={refused.revert ?? (selectedRows.length && !actions.revert ? 'Every selected canister needs a snapshot taken through Casals' : 'Revert to snapshot')} onclick={() => runBatch('Revert', selectedRows, (c) => canisterRestore(c.name, c.snapshot))}>
+          <button class="btn-secondary btn-sm" disabled={!actions.revert || revertReading} title={refused.revert ?? (selectedRows.length && !actions.revert ? 'Every selected canister needs a snapshot taken through Casals' : 'Revert to snapshot')} onclick={openRevertSelected}>
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3"/></svg>
             Revert
           </button>
@@ -876,6 +920,14 @@
       <span class="text-sm text-red-700">{error}</span>
     </div>
   {/if}
+  {#if stale && tree}
+    <div class="card border-amber-200 bg-amber-50 px-4 py-2 flex flex-wrap items-center gap-3" data-testid="stale-tree">
+      <span class="text-sm text-amber-800">{stale}. The toolbar's actions wait for a fresh list.</span>
+      {#if stale.startsWith('Cached, not refreshed')}
+        <button type="button" class="btn-secondary btn-sm" onclick={() => { stale = 'Cached: refreshing from the conductor…'; void load({ background: true }); }}>Retry</button>
+      {/if}
+    </div>
+  {/if}
 
   <!-- Tree / diagram -->
   {#if loading && !tree}
@@ -909,13 +961,13 @@
           {orchestraName}
           canManage={$isAuthenticated}
           onCreateStand={openCreateStand}
-          onAddSectionCommander={(section) => openAddCommander(`section:${section.name}`, `section "${section.name}"`)}
+          onAddSectionCommander={(section) => openAddCommander(`section:${section.name}`)}
           onRenameSection={openRenameSection}
           onDeleteSection={openDeleteSection}
           onCreateCanister={(stand) => (createCanisterStand = stand)}
           onRegisterCanister={openRegisterCanister}
           onUpgradeStand={openUpgradeStand}
-          onAddStandCommander={(stand) => openAddCommander(`stand:${stand.name}`, `stand "${stand.name}"`)}
+          onAddStandCommander={(stand) => openAddCommander(`stand:${stand.name}`)}
           onRenameStand={openRenameStand}
           onDeleteStand={openDeleteStand}
           canEditArrangement={canEditArrangement}
@@ -1125,8 +1177,8 @@
               {#each canisterEvents[canister.canister_id] as e (e.idx)}
                 <li class="text-xs flex items-start gap-2">
                   <span class="badge {evBadge(e.type)} shrink-0">{e.type}</span>
-                  <span class="text-primary-600 break-words min-w-0">{evSummary(e)}{#if e.payload?.deployment}
-                      <a class="ml-1 underline hover:text-primary-900" href={deploymentPath(e.payload.deployment)} target="_blank">deployment {e.payload.deployment}</a>{/if}</span>
+                  <span class="text-primary-600 break-words min-w-0">{evSummary(e)}{#if deploymentIdOf(e.payload?.deployment) !== null}
+                      <a class="ml-1 underline hover:text-primary-900" href={deploymentPath(deploymentIdOf(e.payload.deployment)!)} target="_blank">deployment {deploymentIdOf(e.payload.deployment)}</a>{/if}</span>
                 </li>
               {/each}
             </ul>

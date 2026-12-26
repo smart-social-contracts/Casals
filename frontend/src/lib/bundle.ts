@@ -4,6 +4,8 @@
 //
 // Pure TypeScript (no IC imports): unit-tested with node:test.
 
+import { escapeUnseen, hasUnseenCharacters } from './candidText.ts';
+
 export const BUNDLE_MANIFEST = '.casals-bundle.json';
 export const BUNDLE_FORMAT = 'casals-bundle/1';
 export const INDEX_HTML = 'index.html';
@@ -59,6 +61,11 @@ export function byCodePoint(a: string, b: string): number {
 
 export function checkPath(path: string): string {
   const p = path.replace(/\\/g, '/');
+  // The store key trims a path: one that changes under trim would be hashed as one file and stored as another.
+  if (p !== p.trim()) throw new BundleError(`bundle path begins or ends with a space: ${JSON.stringify(path)}`);
+  if (hasUnseenCharacters(p)) {
+    throw new BundleError(`bundle path holds a character that does not print as itself: ${escapeUnseen(p)}`);
+  }
   if (!p || p.startsWith('/') || p.startsWith('./')) {
     throw new BundleError(`bundle path must be relative and use '/': ${JSON.stringify(path)}`);
   }
@@ -73,7 +80,15 @@ export function checkPath(path: string): string {
 export function validateBundle(paths: Iterable<string>): void {
   const content = [...paths].filter((p) => p !== BUNDLE_MANIFEST);
   if (content.length === 0) throw new BundleError('bundle is empty');
-  content.forEach(checkPath);
+  const seen = new Map<string, string>();
+  for (const raw of content) {
+    // Two paths that read the same (`a\\b` and `a/b`, or é composed and decomposed) are refused, not both sent.
+    const same = checkPath(raw).normalize('NFC');
+    if (seen.has(same)) {
+      throw new BundleError(`bundle has two files at the same path: ${JSON.stringify(seen.get(same))} and ${JSON.stringify(raw)}`);
+    }
+    seen.set(same, raw);
+  }
   if (!content.includes(INDEX_HTML)) throw new BundleError(`bundle has no ${INDEX_HTML} at its root`);
 }
 

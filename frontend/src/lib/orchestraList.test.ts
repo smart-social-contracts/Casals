@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   flattenTreeRows,
   isFrontend,
+  listActionReasons,
   listActionState,
   readOrchestraView,
   selectableRows,
@@ -215,4 +216,13 @@ test('the chosen view round-trips through storage and falls back to list', () =>
   store.set('casals.orchestra.view', 'tree'); // the retired view name
   assert.equal(readOrchestraView(storage), 'list');
   assert.equal(readOrchestraView(null), 'list');
+});
+
+test('a cached list that is not refreshed enables no toolbar action, and says why', () => {
+  const rows = flattenTreeRows(tree(), { isCore: (n) => n === 'Casals' });
+  const picked = rowsByName(rows, 'motoko-backend');
+  const stale = 'Cached, not refreshed: network error';
+  assert.ok(Object.values(listActionState(picked, ctx({ isController: true, stale }))).every((v) => v === false));
+  assert.equal(listActionReasons(picked, ctx({ isController: true, stale })).revert, stale);
+  assert.equal(listActionState(picked, ctx({ isController: true })).revert, true);
 });
