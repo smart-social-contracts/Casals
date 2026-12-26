@@ -61,6 +61,11 @@ def _resolved_digest(entry: dict, *, sheet_dir: str, project_root: str):
     )
 
 
+class NoRegistryRow(ValueError):
+    """The sheet has no registry.wasms row for a conductor canister's wasm: the only case the build in this checkout
+    stands in for. A row that does not resolve or does not match its sha256 stops the run instead."""
+
+
 def _store_wasm_path(key: str, sheet: dict, *, sheet_dir: str, project_root: str) -> tuple[str, str]:
     """(path, sha256) of the store canister's own wasm: the `registry.wasms`
     entry for the family `conductor.<key>.wasm` names, resolved to a temp file
@@ -71,7 +76,7 @@ def _store_wasm_path(key: str, sheet: dict, *, sheet_dir: str, project_root: str
     version = wasm_ref.split("@")[1] if "@" in wasm_ref else "main"
     entry = _find_registry_entry(sheet, family, version)
     if not entry:
-        raise ValueError(
+        raise NoRegistryRow(
             f"conductor.{key}: wasm {wasm_ref!r} has no registry.wasms entry "
             f"(declare the certified-assets wasm, e.g. local:seed/templates/certified-assets@0.3.0.wasm.gz)"
         )
@@ -253,36 +258,39 @@ def _bootstrap_declared(
     deployer, multisig_id, progress,
 ) -> None:
     project_dir = bindings.icp_project_dir
-    for key in declared:
-        name = CONDUCTOR_NAMES[key]
-        files = frontend_files(sheet, bindings.env, bindings.conductor.get(CONDUCTOR_NAMES["backend"], "")) if key == "frontend" else {}
-        dist = with_files(casals_dist, files) if files else casals_dist
-        try:
-            # Regenerate the private icp project each round so a UI deployed now sees
-            # the backend ids created in earlier rounds.
-            write_icp_project(project_dir, dist, bindings.env, ic.network_url, bindings.conductor)
+    # Every conductor module is resolved and checked against its pin before any canister is touched: a row that does
+    # not resolve or match stops the run here. Only a key with no row at all falls back to this checkout's build.
+    modules: dict[str, tuple[str | None, str | None]] = {}
+    try:
+        for key in declared:
             if key in ASSET_KEYS:
-                bootstrap_asset_canister(ic, bindings, key=key, project_dir=project_dir, dist_path=dist,
-                                         deployer=deployer, multisig_id=multisig_id, progress=progress)
                 continue
-        finally:
-            if dist != casals_dist:
-                shutil.rmtree(dist, ignore_errors=True)
-        existing_id = bindings.conductor.get(name, "")
-        wasm_path = None
-        try:
-            wasm_path, expected_hash = _store_wasm_path(
-                key, sheet, sheet_dir=sheet_dir, project_root=project_root,
-            )
-        except ValueError:
-            expected_hash = None
-        try:
+            try:
+                modules[key] = _store_wasm_path(key, sheet, sheet_dir=sheet_dir, project_root=project_root)
+            except NoRegistryRow:
+                modules[key] = (None, None)
+        for key in declared:
+            name = CONDUCTOR_NAMES[key]
+            files = frontend_files(sheet, bindings.env, bindings.conductor.get(CONDUCTOR_NAMES["backend"], "")) if key == "frontend" else {}
+            dist = with_files(casals_dist, files) if files else casals_dist
+            try:
+                # Regenerate the private icp project each round so a UI deployed now sees
+                # the backend ids created in earlier rounds.
+                write_icp_project(project_dir, dist, bindings.env, ic.network_url, bindings.conductor)
+                if key in ASSET_KEYS:
+                    bootstrap_asset_canister(ic, bindings, key=key, project_dir=project_dir, dist_path=dist,
+                                             deployer=deployer, multisig_id=multisig_id, progress=progress)
+                    continue
+            finally:
+                if dist != casals_dist:
+                    shutil.rmtree(dist, ignore_errors=True)
+            wasm_path, expected_hash = modules[key]
             _bootstrap_wasm_canister(
                 ic,
                 bindings,
                 key=key,
                 name=name,
-                existing_id=existing_id,
+                existing_id=bindings.conductor.get(name, ""),
                 expected_hash=expected_hash,
                 deployer=deployer,
                 multisig_id=multisig_id,
@@ -290,7 +298,8 @@ def _bootstrap_declared(
                 progress=progress,
                 wasm_path=wasm_path,
             )
-        finally:
+    finally:
+        for wasm_path, _ in modules.values():
             if wasm_path:
                 try:
                     os.unlink(wasm_path)
