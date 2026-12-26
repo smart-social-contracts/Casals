@@ -146,19 +146,23 @@ short-lived delegation to a throwaway session key, the session key signs
 everything after, and canisters still see the hardware key's principal.
 
 ```sh
-# 1. a session key and a pending identity for it (no hardware involved)
-icp identity delegation request prod-session > /tmp/prod-session.pub.pem
+# 0. a folder only you can read, for this run's files; removed on exit
+work=$(umask 077; mktemp -d) && trap 'rm -rf "$work"' EXIT
 
-# 2. the one touch: the hardware identity signs a delegation to that key
-#    (the PIN goes through a private temp file that is removed on exit)
-pin=$(umask 077; mktemp) && trap 'rm -f "$pin"' EXIT
-printf '%s' "$DFX_HSM_PIN" > "$pin"
-icp identity delegation sign --identity my-hsm-identity --identity-password-file "$pin" \
-  --key-pem /tmp/prod-session.pub.pem --duration 2h > /tmp/prod-session.chain.json
-rm -f "$pin"
+# 1. a session key and a pending identity for it (no hardware involved); note the key's fingerprint
+icp identity delegation request prod-session > "$work/session.pub.pem"
+fp=$(sha256sum < "$work/session.pub.pem")
+
+# 2. the one touch: the hardware identity signs a delegation to that key, once the key is the one step 1 wrote
+#    (the PIN goes through a file in the private folder that is removed at once)
+[ "$(sha256sum < "$work/session.pub.pem")" = "$fp" ] || { echo "the session key changed since step 1" >&2; exit 1; }
+(umask 077; printf '%s' "$DFX_HSM_PIN" > "$work/pin")
+icp identity delegation sign --identity my-hsm-identity --identity-password-file "$work/pin" \
+  --key-pem "$work/session.pub.pem" --duration 2h > "$work/session.chain.json"
+rm -f "$work/pin"
 
 # 3. attach the chain; the session identity is now usable
-icp identity delegation use --from-json /tmp/prod-session.chain.json prod-session
+icp identity delegation use --from-json "$work/session.chain.json" prod-session
 
 # 4. run Casals as the session identity — no more touches, the key can be unplugged
 casals -e production --identity prod-session up sheet.json --yes
