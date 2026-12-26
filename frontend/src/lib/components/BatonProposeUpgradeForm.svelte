@@ -28,6 +28,7 @@
     wasmsForCanister,
   } from '$lib/batonUpgrade';
   import { batonProposeContent, batonProposeUpgrade } from '$lib/api';
+  import { bakeWindowToSend, canisterIdsOffered, upgradeFormStart } from '$lib/batonUpgradeChoices';
   import { defaultNamespaceFor, knownContentNamespaces, namespaceOk } from '$lib/contentDeploy';
   import { identity, isAuthenticated, loginInternetIdentity, principal } from '$lib/auth';
   import {
@@ -76,14 +77,14 @@
   let namespaceByCanister = $state<Record<string, string>>({});
   let bundleNamespaces = $state<string[]>([]);
   let applyAllWasmKey = $state('');
-  let autoApprove = $state(true);
-  let runPipeline = $state(true);
+  let autoApprove = $state(false);
+  let runPipeline = $state(false);
   let smokeEnabled = $state(false);
   let smokeMethod = $state('');
   let smokeArg = $state('');
   let smokeMustContain = $state('');
   let smokeMustNotContain = $state('');
-  let bakeWindowSeconds = $state('0');
+  let bakeWindowSeconds = $state('');
   let completingBlocker = $state(false);
   let continuingBlocker = $state(false);
 
@@ -161,28 +162,22 @@
     return keys;
   }
 
-  function defaultSelection(): Record<string, boolean> {
-    const sel: Record<string, boolean> = {};
-    for (const c of upgradeCandidates) {
-      if (c.canister_id) sel[c.canister_id] = true;
-    }
-    return sel;
-  }
-
   function resetFields() {
     error = '';
     pipelineStatus = '';
     pipelineLines = [];
     applyAllWasmKey = '';
-    autoApprove = canApprove;
-    runPipeline = true;
+    // Nothing is chosen for the proposer: no canister, no approval or pipeline run, the Baton's own bake window.
+    const start = upgradeFormStart();
+    autoApprove = start.autoApprove;
+    runPipeline = start.runPipeline;
     smokeEnabled = false;
     smokeMethod = '';
     smokeArg = '';
     smokeMustContain = '';
     smokeMustNotContain = '';
-    bakeWindowSeconds = '0';
-    selectedIds = defaultSelection();
+    bakeWindowSeconds = start.bakeWindow;
+    selectedIds = start.selected;
     wasmKeysByCanister = {};
     shipModeByCanister = {};
     namespaceByCanister = {};
@@ -239,9 +234,8 @@
   function applyWasmToAllSelected(key: string) {
     if (!key) return;
     const next = { ...wasmKeysByCanister };
-    for (const c of selectedTargets) {
-      if (c.canister_id && shipMode(c) === 'wasm') next[c.canister_id] = key;
-    }
+    // Only on the selected canisters this module is offered for: never another family's.
+    for (const cid of canisterIdsOffered(wasmTargets, backendWasms, key)) next[cid] = key;
     wasmKeysByCanister = next;
     applyAllWasmKey = key;
   }
@@ -354,7 +348,13 @@
       error = 'Smoke test method name is required';
       return;
     }
-    const bakeSec = Math.max(0, parseInt(String(bakeWindowSeconds).trim() || '0', 10) || 0);
+    let bakeSec: number | undefined;
+    try {
+      bakeSec = bakeWindowToSend(bakeWindowSeconds);
+    } catch (e: unknown) {
+      error = e instanceof Error ? e.message : String(e);
+      return;
+    }
 
     busy = true;
     try {
@@ -667,6 +667,9 @@
                         <option value={w.key}>{w.key} ({shortHash(w.sha256)})</option>
                       {/each}
                     </select>
+                    {#if !options.length}
+                      <p class="text-xs text-amber-800 mt-1">The catalog has no module of this canister's family or type: authorize one on the WASMs page first.</p>
+                    {/if}
                   </div>
                 {/if}
               </li>
@@ -684,7 +687,7 @@
                   onchange={(e) => applyWasmToAllSelected((e.currentTarget as HTMLSelectElement).value)}
                 >
                   <option value="">— pick to apply —</option>
-                  {#each backendWasms as w (w.key)}
+                  {#each backendWasms.filter((w) => canisterIdsOffered(wasmTargets, backendWasms, w.key).length) as w (w.key)}
                     <option value={w.key}>{w.key}</option>
                   {/each}
                 </select>
@@ -737,14 +740,13 @@
           min="0"
           step="1"
           bind:value={bakeWindowSeconds}
+          placeholder="the Baton's"
           disabled={busy}
         />
         <p class="text-xs text-primary-400 mt-1">
           Soak period after VERIFY before COMPLETE. The new WASM is already live during this wait.
-          Use <code class="font-mono">0</code> for immediate completion (recommended locally).
-          {#if config.bake_window_seconds != null}
-            Baton default when omitted: {config.bake_window_seconds}s.
-          {/if}
+          Leave it empty for the Baton's own setting{config.bake_window_seconds != null ? ` (${config.bake_window_seconds}s)` : ''};
+          <code class="font-mono">0</code> completes at once.
         </p>
       </div>
 
