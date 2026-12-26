@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from casals_cli import bundle as _bundle
 from casals_cli import wasm_store as _store
 from casals_cli.ic_assets import properties_file
-from casals_cli.util import MAX_ARTIFACT_BYTES, gunzip
+from casals_cli.util import MAX_ARTIFACT_BYTES, gunzip, open_url
 
 CHUNK_BYTES = 1024 * 1024
 LOCAL_ROOTS_ENV = "CASALS_LOCAL_ROOTS"
@@ -172,7 +172,7 @@ def _http_get(url: str, limit: int | None = None) -> bytes:
     """GET ``url``, at most ``limit`` bytes. A failure names the URL; urllib's own error does not."""
     limit = MAX_ARTIFACT_BYTES if limit is None else limit
     try:
-        with urllib.request.urlopen(url, timeout=120) as resp:
+        with open_url(url, timeout=120) as resp:
             length = resp.headers.get("Content-Length") or ""
             if length.isdigit() and int(length) > limit:
                 raise RuntimeError(f"{url} is {length} bytes, more than the {limit}-byte limit")
@@ -293,6 +293,38 @@ class StoreTarget:
         _store.delete_file(self.ic, self.canister_id, namespace, path)
         if self._keys is not None:
             self._keys.discard(store_key(namespace, path))
+
+
+def pin_local_rows(sheet: dict, verdicts: list[dict], *, sheet_path: str, project_root: str,
+                   dry_run: bool = False) -> list[dict]:
+    """For each row pins.check_pins called "local, not pinned": hash what it resolves to now and write that sha256
+    into the row (in ``sheet``, for this run), so the plan shows the hash of what is installed and every later read
+    of the source is compared with it. A build: row is not built in a dry run. Returns one line per row."""
+    from casals_cli.pins import LOCAL  # pins imports this module
+
+    sheet_dir = os.path.dirname(os.path.abspath(sheet_path))
+    names = {(v["kind"], v["row"]) for v in verdicts if v["result"] == LOCAL}
+    registry = sheet.get("registry") or {}
+    out = []
+    for kind, entries in (("wasm", registry.get("wasms") or []), ("bundle", registry.get("bundles") or [])):
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            row = f"{entry.get('family')}@{entry.get('version')}" if kind == "wasm" else str(entry.get("path") or "")
+            if (kind, row) not in names:
+                continue
+            source = str(entry.get("source") or "").strip()
+            if dry_run and source.startswith("build:"):
+                out.append({"kind": kind, "row": row, "sha256": "", "detail": "local build, not built (dry run)"})
+                continue
+            if kind == "wasm":
+                _, digest = resolve_source(source, sheet_dir=sheet_dir, project_root=project_root)
+            else:
+                digest = _bundle.bundle_hash(_bundle.file_hashes(
+                    resolve_bundle(source, sheet_dir=sheet_dir, project_root=project_root)))
+            entry["sha256"] = digest
+            out.append({"kind": kind, "row": row, "sha256": digest, "detail": "local build, not pinned"})
+    return out
 
 
 def ensure_registry_uploads(

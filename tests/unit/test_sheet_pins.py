@@ -44,3 +44,17 @@ def test_the_artifacts_built_here_are_pinned_in_the_sheets_an_operator_starts_fr
         named = {(w.get("family"), w.get("version")): w for w in rows(sheet)}
         for key in built:
             assert key in named and named[key].get("sha256"), f"{sheet.name}: {key} has no sha256"
+
+
+def test_the_examples_pin_the_templates_they_fetch():
+    """`casals init` writes these: each hello-world row fetches a file of seed/templates at the release's tag and pins
+    the module sha256 of that file here."""
+    checked = 0
+    for example in sorted((ROOT / "casals_cli" / "examples").glob("*.json")):
+        for w in rows(example):
+            source = w.get("source") or ""
+            if "/seed/templates/" in source:
+                path = ROOT / "seed" / "templates" / source.rsplit("/", 1)[1]
+                assert w.get("sha256") == module_sha256(path), f"{example.name}: {w['family']}@{w['version']}"
+                checked += 1
+    assert checked == 3

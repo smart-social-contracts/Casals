@@ -227,11 +227,25 @@ Sources:
 | `release:<owner>/<repo>@<tag>:<asset>` | A GitHub release asset. |
 
 A `.gz` source is inflated; downloads and inflated data are capped at 256 MiB.
-`sha256` is optional: the sha256 of the raw wasm, or the bundle hash
+`sha256` is the sha256 of the raw wasm, or the bundle hash
 ([BUNDLES.md](BUNDLES.md)). When present, a source that resolves to anything
-else is an error. `casals pins` checks each `release:` row's sha256 against the
-release's signed checksum file, and for `production` refuses a row without one
-or with `@latest`.
+else is an error. What else is required depends on the environment's
+`network`, not its name; `casals up`, `casals upgrade` and `casals pins` apply
+the same rule, before anything is installed. On any network but `local`:
+
+- A remote row (`release:`, `https://`) needs a `sha256`. `@latest` and any
+  `http://` source are refused, and so is a redirect from https to http.
+- A `release:` row is checked against the release's checksum file signed by the
+  release key. A differing line, a bad signature, or a check that could not be
+  made is refused, and no flag lifts it. A release with no signed checksum file
+  at all is refused unless the run names the row:
+  `--allow-unsigned <family@version>` (repeatable; only for a row with a
+  `sha256`). The plan then says "release not signed, pinned by sha256 only".
+- A `local:` or `build:` row may omit `sha256`: the plan shows the sha256 of
+  what it installs ("local build, not pinned"), and exactly those bytes are
+  installed.
+
+On a `local` network rows without a pin are reported, not refused.
 
 ## `domains[]`
 

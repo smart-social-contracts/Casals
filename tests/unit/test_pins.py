@@ -39,7 +39,10 @@ def sheet(**rows):
             "source": "release:smart-social-contracts/Casals@v1.0.0:casals-backend-v1.0.0.wasm.gz"}
     bundle = {"path": "frontend/casals-ui/1.0.0", "sha256": BUNDLE,
               "source": "release:smart-social-contracts/Casals@v1.0.0:casals-frontend-v1.0.0.tar.gz"}
-    return {"registry": {"wasms": [{**wasm, **rows.get("wasm", {})}], "bundles": [{**bundle, **rows.get("bundle", {})}]}}
+    # The verdicts go by an environment's network: production and prod are on the main network, dev on a local one.
+    envs = {"production": {"network": "ic"}, "prod": {"network": "ic"}, "dev": {"network": "local"}}
+    return {"environments": envs,
+            "registry": {"wasms": [{**wasm, **rows.get("wasm", {})}], "bundles": [{**bundle, **rows.get("bundle", {})}]}}
 
 
 def release(sign, sums=None, signature=True):
@@ -79,23 +82,40 @@ def test_a_pin_the_release_does_not_name_fails(signer):
 
 def test_a_checksum_file_without_a_valid_signature_proves_nothing(signer):
     _key, _fpr, sign = signer
-    for signature, why in ((False, "is not signed"), (sign(b"another file"), "is not a valid signature")):
-        rows, _ = check(signer, sheet(), signature=signature)
-        assert {r["result"] for r in rows} == {"failed"} and all(why in r["detail"] for r in rows), why
+    rows, _ = check(signer, sheet(), signature=sign(b"another file"))
+    assert {r["result"] for r in rows} == {"failed"} and all("is not a valid signature" in r["detail"] for r in rows)
+    rows, _ = check(signer, sheet(), signature=False)  # a checksum file with no signature: an unsigned release
+    assert {r["result"] for r in rows} == {"refused"} and all("is not signed" in r["detail"] for r in rows)
     key, _fpr, sign = signer
     files, fetch, _ = release(sign)
     rows = pins.check_pins(sheet(), "production", fetch=fetch, key=key, fingerprint=pins.RELEASE_KEY_FINGERPRINT)
     assert all("not a valid signature by 6B7B038D" in r["detail"] for r in rows), "only the release key counts"
 
 
-def test_production_refuses_latest_and_a_missing_hash(signer):
+@pytest.mark.parametrize("env", ["production", "prod"])
+def test_off_a_local_network_latest_a_missing_hash_and_http_are_refused(signer, env):
     latest = {"source": "release:smart-social-contracts/Casals@latest:casals-backend.wasm.gz"}
     doc = sheet(wasm=latest, bundle={"sha256": ""})
-    assert results(check(signer, doc)[0]) == [("casals-backend@1.0.0", "refused"), ("frontend/casals-ui/1.0.0", "refused")]
-    assert results(check(signer, doc, env="staging")[0]) == [("casals-backend@1.0.0", "unpinned"),
-                                                              ("frontend/casals-ui/1.0.0", "unpinned")]
-    local = sheet(wasm={"source": "local:build/app.wasm.gz"})
-    assert check(signer, local)[0][0]["result"] == "not a release"
+    assert results(check(signer, doc, env=env)[0]) == [("casals-backend@1.0.0", "refused"),
+                                                       ("frontend/casals-ui/1.0.0", "refused")]
+    plain = sheet(wasm={"source": "http://example.test/app.wasm"}, bundle={"source": "https://example.test/ui.tgz"})
+    rows = check(signer, plain, env=env)[0]
+    assert results(rows) == [("casals-backend@1.0.0", "refused"), ("frontend/casals-ui/1.0.0", "pinned")]
+    assert "plain http" in rows[0]["detail"]
+
+
+def test_on_a_local_network_nothing_is_refused_for_a_pin(signer):
+    latest = {"source": "release:smart-social-contracts/Casals@latest:casals-backend.wasm.gz"}
+    doc = sheet(wasm=latest, bundle={"sha256": ""})
+    assert results(check(signer, doc, env="dev")[0]) == [("casals-backend@1.0.0", "unpinned"),
+                                                         ("frontend/casals-ui/1.0.0", "unpinned")]
+    assert pins.enforce(doc, "dev") == []
+
+
+def test_a_local_row_needs_no_pin_off_a_local_network_and_one_with_a_pin_is_pinned(signer):
+    doc = sheet(wasm={"source": "build:casals_backend", "sha256": ""}, bundle={"source": "local:dist"})
+    assert results(check(signer, doc)[0]) == [("casals-backend@1.0.0", "local, not pinned"),
+                                              ("frontend/casals-ui/1.0.0", "pinned")]
 
 
 def test_the_release_key_ships_with_the_cli(tmp_path):
@@ -111,4 +131,78 @@ def test_the_output_ends_with_what_was_not_checked(signer):
     doc = sheet(wasm={"source": "local:build/app.wasm.gz"})
     rows, _ = check(signer, doc)
     assert pins.summary(rows) == {"checked": 1, "failed": 0, "refused": 0, "not_checked": 1, "line":
-                                  "1 checked (0 failed), 0 refused, 1 not checked (1 not from a release, 0 unpinned)"}
+                                  "1 checked (0 failed), 0 refused, 1 not checked (1 pinned by sha256 only, 0 unsigned "
+                                  "release(s) allowed, 0 local build(s) not pinned, 0 unpinned)"}
+
+
+def unsigned(signer):
+    """A release with no checksum file at all: every name is a clean 404."""
+    key, fpr, _ = signer
+    return lambda url: None, key, fpr
+
+
+@pytest.mark.parametrize("env", ["production", "prod"])
+def test_a_release_with_no_signed_checksums_is_refused_unless_its_row_is_named(signer, env):
+    fetch, key, fpr = unsigned(signer)
+    rows = pins.check_pins(sheet(), env, fetch=fetch, key=key, fingerprint=fpr)
+    assert {r["result"] for r in rows} == {"refused"}
+    assert "--allow-unsigned casals-backend@1.0.0" in rows[0]["detail"]
+    with pytest.raises(RuntimeError, match="refused"):
+        pins.enforce(sheet(), env, fetch=fetch, key=key, fingerprint=fpr)
+    rows = pins.enforce(sheet(), env, allow_unsigned=["casals-backend@1.0.0", "frontend/casals-ui/1.0.0"],
+                        fetch=fetch, key=key, fingerprint=fpr)
+    assert {r["result"] for r in rows} == {"unsigned, allowed"}
+    assert all("release not signed, pinned by sha256 only" in r["detail"] for r in rows)
+
+
+def test_the_flag_names_only_a_row_that_needs_it(signer):
+    fetch, key, fpr = unsigned(signer)
+    for name in ("casals-backend@2.0.0", "casals-backend", "ic-frontend@1.0.1"):
+        with pytest.raises(ValueError, match="no registry row"):
+            pins.check_pins(sheet(), "production", fetch=fetch, key=key, fingerprint=fpr, allow_unsigned=[name])
+    with pytest.raises(ValueError, match="does not need it"):  # an unsigned release row without a sha256
+        pins.check_pins(sheet(wasm={"sha256": ""}), "production", fetch=fetch, key=key, fingerprint=fpr,
+                        allow_unsigned=["casals-backend@1.0.0"])
+    _key, _fpr, sign = signer
+    _, signed_fetch, _ = release(sign)
+    with pytest.raises(ValueError, match="does not need it"):  # a signed release
+        pins.check_pins(sheet(), "production", fetch=signed_fetch, key=key, fingerprint=fpr,
+                        allow_unsigned=["casals-backend@1.0.0"])
+    with pytest.raises(ValueError, match="local network"):
+        pins.enforce(sheet(), "dev", allow_unsigned=["casals-backend@1.0.0"])
+
+
+def test_no_flag_lifts_a_bad_line_a_bad_signature_or_a_check_that_could_not_be_made(signer):
+    key, fpr, sign = signer
+    _, mismatched, _ = release(sign)
+    with pytest.raises(ValueError, match="does not need it"):
+        pins.check_pins(sheet(wasm={"sha256": "44" * 32}), "production", fetch=mismatched, key=key, fingerprint=fpr,
+                        allow_unsigned=["casals-backend@1.0.0"])
+    _, badsig, _ = release(sign, signature=sign(b"another file"))
+    with pytest.raises(ValueError, match="does not need it"):
+        pins.check_pins(sheet(), "production", fetch=badsig, key=key, fingerprint=fpr,
+                        allow_unsigned=["casals-backend@1.0.0"])
+
+    def down(url):
+        raise RuntimeError("HTTP 503 Service Unavailable")
+
+    rows = pins.check_pins(sheet(), "production", fetch=down, key=key, fingerprint=fpr)
+    assert {r["result"] for r in rows} == {"failed"} and all("could not be read" in r["detail"] for r in rows)
+    with pytest.raises(ValueError, match="does not need it"):
+        pins.check_pins(sheet(), "production", fetch=down, key=key, fingerprint=fpr,
+                        allow_unsigned=["casals-backend@1.0.0"])
+    with pytest.raises(RuntimeError, match="nothing was installed"):
+        pins.enforce(sheet(), "prod", fetch=down, key=key, fingerprint=fpr)
+
+
+def test_a_redirect_from_https_to_http_is_refused():
+    import urllib.error
+    import urllib.request
+
+    from casals_cli import util
+
+    handler = util._NoDowngrade()
+    req = urllib.request.Request("https://github.com/x/releases/download/v1/a.wasm")
+    with pytest.raises(urllib.error.URLError, match="not https"):
+        handler.redirect_request(req, None, 302, "Found", {}, "http://evil.test/a.wasm")
+    assert handler.redirect_request(req, None, 302, "Found", {}, "https://objects.githubusercontent.com/a") is not None

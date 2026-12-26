@@ -9,6 +9,8 @@ import shlex
 import subprocess
 import sys
 import unicodedata
+import urllib.error
+import urllib.request
 from typing import Any
 
 # Official install docs — do not embed a command here; the repo is the source.
@@ -136,3 +138,21 @@ def tc_to_cycles(tc: float) -> int:
 
 def cycles_to_tc(cycles: int) -> float:
     return cycles / 1_000_000_000_000
+
+
+class _NoDowngrade(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to https once the request was https: an http hop would let anyone on the path change
+    what is downloaded."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if req.full_url.lower().startswith("https://") and not newurl.lower().startswith("https://"):
+            raise urllib.error.URLError(f"refused a redirect from {req.full_url} to {newurl}: not https")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_NoDowngrade)
+
+
+def open_url(request, timeout: float):
+    """urllib's urlopen, except that a redirect from https to http is refused."""
+    return _OPENER.open(request, timeout=timeout)

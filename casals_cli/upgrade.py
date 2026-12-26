@@ -24,6 +24,7 @@ from casals_cli.sheetv2 import CONDUCTOR_NAMES, WASM_NAMESPACE, iter_canisters, 
 from casals_cli.bindings import load_bindings, resolve_new_access_codes, resolve_orchestra_refs
 from casals_cli.multisig import propose
 from casals_cli.registry import ensure_registry_uploads
+from casals_cli.up import check_registry
 from casals_cli.util import command_line, emit_error, load_json_file, shown
 from casals_cli.wasm_store import ensure_commit
 from casals_cli.ic import query_all
@@ -48,7 +49,8 @@ def _in_selection(row: dict, stands: list[str], sections: list[str]) -> bool:
 
 
 def _upload_rows(ic, sheet: dict, *, sheet_path: str, project_root: str, store_id: str, deployer: str,
-                 wasm_families: set[str], namespaces: set[str], meter=None) -> dict:
+                 wasm_families: set[str], namespaces: set[str], meter=None, env: str = "",
+                 allow_unsigned=()) -> dict:
     """Upload just the registry rows a release touches; returns the sheet slice
     with each row's sha256 written back to what the store now holds (what the
     conductor must authorize / sync)."""
@@ -61,7 +63,11 @@ def _upload_rows(ic, sheet: dict, *, sheet_path: str, project_root: str, store_i
                     if isinstance(e, dict) and (e.get("path") or "").strip() in namespaces],
     }}
     if not slice_["registry"]["wasms"] and not slice_["registry"]["bundles"]:
+        if allow_unsigned:
+            raise ValueError(f"--allow-unsigned {', '.join(allow_unsigned)}: this upgrade ships no such row")
         return slice_
+    # The rows it ships against their pins, before anything is uploaded (as up does).
+    check_registry(slice_, sheet_path, env, project_root, allow_unsigned=allow_unsigned)
     if deployer in (ic.read_controllers(store_id) or []) and ensure_commit(ic, store_id, deployer):
         _progress(f"  granted Commit on the wasm store {store_id} to {deployer}")
     ensure_registry_uploads(ic, slice_, sheet_path=sheet_path, project_root=project_root, store_id=store_id,
@@ -198,7 +204,7 @@ def unvouched(view: dict, env: str, backend_id: str) -> list[dict]:
 def run_upgrade(ic, sheet_path: str, env: str, *, wasms: list[str], contents: list[str],
                 stands: list[str], sections: list[str], conductor_override: str | None = None,
                 project_root: str, yes: bool = False, meter=None, templates: bool = False,
-                save_templates: list[str] = (), ask=None) -> dict:
+                save_templates: list[str] = (), ask=None, allow_unsigned=()) -> dict:
     sheet = resolve_orchestra_refs(ic, load_json_file(sheet_path), env)
     sheet, _ = resolve_new_access_codes(ic, sheet, env, conductor_override=conductor_override)
     errors = validate(sheet, env)
@@ -264,7 +270,8 @@ def run_upgrade(ic, sheet_path: str, env: str, *, wasms: list[str], contents: li
     # 1. the artifacts are in the store (each row's sha256 written back into `sheet`)
     _progress("upgrade: store upload")
     _upload_rows(ic, sheet, sheet_path=sheet_path, project_root=project_root, store_id=store_id, deployer=deployer,
-                 wasm_families={f for f, _v in wanted}, namespaces=set(contents), meter=meter)
+                 wasm_families={f for f, _v in wanted}, namespaces=set(contents), meter=meter, env=env,
+                 allow_unsigned=allow_unsigned)
     canisters = {c["name"]: c for c in view["canisters"] if c.get("canister_id") and _in_selection(c, stands, sections)}
     rows: list[dict] = []
     for family, version in wanted:
@@ -398,6 +405,7 @@ def cmd_upgrade(ic, args, project_root: str) -> None:
         yes=bool(getattr(args, "yes", False)),
         templates=bool(getattr(args, "templates", False)),
         save_templates=list(getattr(args, "save_template", None) or []),
+        allow_unsigned=list(getattr(args, "allow_unsigned", None) or []),
     )
     if getattr(args, "json", False):
         print(json.dumps(result, indent=2))

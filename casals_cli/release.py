@@ -355,7 +355,7 @@ def run_release_upgrade(ic, sheet_path: str, env: str, *, release: str, stands: 
                         not_before: str | None = None, message: str | None = None, title: str | None = None,
                         duration_minutes: int | None = None, bake_seconds: int | None = None,
                         dry_run: bool = False, wait: bool = False, conductor_override: str | None = None,
-                        project_root: str, meter=None) -> dict:
+                        project_root: str, meter=None, allow_unsigned=()) -> dict:
     from casals_cli.bindings import load_bindings, resolve_new_access_codes, resolve_orchestra_refs
     from casals_cli.upgrade import _upload_rows
 
@@ -414,7 +414,8 @@ def run_release_upgrade(ic, sheet_path: str, env: str, *, release: str, stands: 
     _progress("upgrade: store upload")
     _upload_rows(ic, slice_, sheet_path=sheet_path, project_root=project_root, store_id=store_id,
                  deployer=ic.deployer_principal(), wasm_families={e["family"] for e in rows["wasms"]},
-                 namespaces={e["path"] for e in rows["bundles"]}, meter=meter)
+                 namespaces={e["path"] for e in rows["bundles"]}, meter=meter, env=env,
+                 allow_unsigned=allow_unsigned)
 
     # 2. the conductor's catalog knows each wasm
     for e in rows["wasms"]:
@@ -482,7 +483,7 @@ def cmd_upgrade_release(ic, args, project_root: str) -> None:
         not_before=args.not_before, message=args.message, title=args.title,
         duration_minutes=args.duration, bake_seconds=args.bake,
         dry_run=args.dry_run, wait=args.wait, conductor_override=getattr(args, "conductor", None),
-        project_root=project_root)
+        project_root=project_root, allow_unsigned=list(getattr(args, "allow_unsigned", None) or []))
     if getattr(args, "json", False):
         print(json.dumps(result, indent=2))
     elif result.get("dry_run"):

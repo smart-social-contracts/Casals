@@ -24,7 +24,8 @@ from casals_cli.bindings import (
 )
 from casals_cli.conductor import bootstrap_conductor
 from casals_cli.normalize import normalize
-from casals_cli.registry import ensure_registry_uploads
+from casals_cli import pins
+from casals_cli.registry import ensure_registry_uploads, pin_local_rows
 from casals_cli.replica import canister_http_url
 from casals_cli.runlog import detail, logged_run, summary
 from casals_cli.sheetv2 import CONDUCTOR_NAMES, env_block, validate
@@ -273,7 +274,8 @@ def hand_off_conductor(ic, sheet: dict, bindings: Bindings, deployer: str, view:
 
 def run_up(ic, sheet_path: str, env: str, *, dry_run: bool = False, conductor_override: str | None = None,
            project_root: str | None = None, verbose: bool = False, sheet: dict | None = None,
-           bootstrap: bool = False, adopt: bool = False, ask=None, **_ignored) -> dict[str, Any]:
+           bootstrap: bool = False, adopt: bool = False, ask=None, allow_unsigned=(),
+           **_ignored) -> dict[str, Any]:
     project_root = project_root or os.getcwd()
     loaded = sheet if sheet is not None else load_json_file(sheet_path)
     sheet = resolve_orchestra_refs(ic, loaded, env)
@@ -283,7 +285,7 @@ def run_up(ic, sheet_path: str, env: str, *, dry_run: bool = False, conductor_ov
     with logged_run(sheet_name, env, verbose=verbose):
         return _execute_up(ic, sheet, sheet_path, sheet_name, env, dry_run=dry_run,
                            conductor_override=conductor_override, project_root=project_root, bootstrap=bootstrap,
-                           adopt_listed=adopt, ask=ask)
+                           adopt_listed=adopt, ask=ask, allow_unsigned=allow_unsigned)
 
 
 def _print_access_codes(minted: dict[str, str]) -> None:
@@ -411,13 +413,27 @@ def _print_ui_url(ic, bindings) -> None:
     summary(f"Open {canister_http_url(frontend, url=ic.network_url) if local else f'https://{frontend}.icp0.io/'}")
 
 
+def check_registry(sheet, sheet_path, env, project_root, *, allow_unsigned=(), dry_run=False) -> list[dict]:
+    """The registry rows against their pins (pins.enforce, by the environment's network), before anything is created:
+    a refused row stops the run. The plan lists each row's verdict, and a local build's sha256 is what is installed."""
+    verdicts = pins.enforce(sheet, env, allow_unsigned=list(allow_unsigned or []))
+    local = {(r["kind"], r["row"]): r for r in pin_local_rows(sheet, verdicts, sheet_path=sheet_path,
+                                                               project_root=project_root, dry_run=dry_run)}
+    for v in verdicts:
+        built = local.get((v["kind"], v["row"]))
+        detail = f"{built['detail']}: sha256 {built['sha256'] or '?'}" if built else v["detail"]
+        summary(f"  {v['result']:17} {v['kind']:6} {shown(v['row'])}: {shown(detail)}")
+    return verdicts
+
+
 def _execute_up(ic, sheet, sheet_path, sheet_name, env, *, dry_run, conductor_override, project_root, bootstrap,
-                adopt_listed=False, ask=None):
+                adopt_listed=False, ask=None, allow_unsigned=()):
     deployer = ic.deployer_principal()
     summary(f"\n{'Planning' if dry_run else 'Installing'} {sheet_name} on {env} ({ic.network_url})\n")
     errors = validate(sheet, env)
     if errors:
         raise RuntimeError("sheet validation failed:\n  " + "\n  ".join(errors))
+    check_registry(sheet, sheet_path, env, project_root, allow_unsigned=allow_unsigned, dry_run=dry_run)
     _summary_step(1, "Checking the sheet — ok")
     bindings = _bindings(ic, sheet_name, env, deployer, conductor_override, bootstrap)
     backend_id = bindings.casals_backend_id
