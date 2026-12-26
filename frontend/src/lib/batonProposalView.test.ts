@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+// @ts-expect-error Svelte's internals carry no types: the test takes the very proxy `$state` wraps a value in.
+import { proxy } from 'svelte/internal/client';
+import { batonActionView, type BatonActionRecord } from './batonActionViews.ts';
 import {
   actionIdOfParam,
   batonActionBlurb,
@@ -12,6 +16,7 @@ import {
   comparisonLine,
   comparisonSettled,
 } from './batonProposalView.ts';
+import { parseJsonExact } from './jsonText.ts';
 
 test('baton proposal paths keep the stand canister id', () => {
   assert.equal(
@@ -86,4 +91,14 @@ test('a proposal\'s URL opens the action it names, whatever characters its id ho
     assert.equal(actionIdOfParam(decodeURIComponent(segment)), id);
   }
   assert.equal(actionIdOfParam(undefined), '');
+});
+
+test('the proposal page holds the Baton\'s reply raw: in $state, a proxy would round its numbers', () => {
+  const reply = parseJsonExact('{"action_type":"controller_grant","payload":{"targets":[],"principal":"aaaaa-aa",'
+    + '"revoke":false,"expires_at":1798151486869619181,"reason":"","approval_policy":{"threshold":1,"eligible":[],"required":[]}}}') as BatonActionRecord;
+  const expires = (a: BatonActionRecord) => batonActionView(a).blocks.flatMap((b) => b.rows).find((r) => r.path === 'expires_at')?.value ?? '';
+  assert.match(expires(reply), /\(1798151486869619181 ns\)/);
+  assert.match(expires(proxy(reply)), /rounded: the exact digits were not kept/);
+  const page = readFileSync(new URL('../routes/baton/proposal/[id]/+page.svelte', import.meta.url), 'utf8');
+  assert.match(page, /let action = \$state\.raw<BatonActionRecord \| null>/);
 });

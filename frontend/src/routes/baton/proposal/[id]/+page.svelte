@@ -59,7 +59,8 @@
   let loading = $state(true);
   let error = $state('');
   let missing = $state(false);
-  let action = $state<BatonActionRecord | null>(null);
+  // Raw, as the Baton's reply was parsed: a proxy would hide its numbers' digits from the approval view (jsonText.ts).
+  let action = $state.raw<BatonActionRecord | null>(null);
   let config = $state<BatonConfig | null>(null);
   let commanders = $state<BatonCommander[]>([]);
   let busy = $state(false);
