@@ -312,7 +312,7 @@
     <section class="space-y-2">
       <h2 class="text-xs font-semibold uppercase tracking-wide text-primary-400">Approvals</h2>
       <ul class="rounded-lg border border-[var(--color-border-primary)] bg-white divide-y divide-[var(--color-border-primary)]">
-        {#each approvals as signer (signer)}
+        {#each approvals as signer, i (i)}
           <li class="px-4 py-2 flex items-center justify-between gap-3">
             <span class="font-mono text-xs text-primary-800 break-all">
               {signer}
@@ -322,7 +322,7 @@
           </li>
         {/each}
         {#if proposal.status === 'pending'}
-          {#each waiting as signer (signer)}
+          {#each waiting as signer, i (i)}
             <li class="px-4 py-2 flex items-center justify-between gap-3">
               <span class="font-mono text-xs text-primary-500 break-all">
                 {signer}
@@ -351,7 +351,7 @@
       <section class="space-y-2">
         <h2 class="text-xs font-semibold uppercase tracking-wide text-primary-400">Activity</h2>
         <ul class="rounded-lg border border-[var(--color-border-primary)] bg-white divide-y divide-[var(--color-border-primary)]">
-          {#each trail as event (`${event.kind}-${event.at}`)}
+          {#each trail as event, i (i)}
             <li class="px-4 py-2 flex flex-wrap items-baseline justify-between gap-2">
               <span class="text-sm text-primary-800">{event.kind.replace(/_/g, ' ')}</span>
               <span class="text-xs text-primary-400">{fmtNs(event.at)}</span>

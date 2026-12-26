@@ -264,7 +264,7 @@
               </div>
               {#if c.capabilities?.length}
                 <span class="flex flex-wrap gap-1">
-                  {#each c.capabilities as cap (cap)}
+                  {#each c.capabilities as cap, i (i)}
                     <span class="badge badge-neutral">{cap}</span>
                   {/each}
                 </span>
@@ -281,7 +281,7 @@
         <p class="text-sm text-primary-400">None yet — hand a backend to this Baton from Orchestration.</p>
       {:else}
         <ul class="space-y-1">
-          {#each managed as mid (mid)}
+          {#each managed as mid, i (i)}
             <li class="font-mono text-xs text-primary-700 break-all">{mid}</li>
           {/each}
         </ul>

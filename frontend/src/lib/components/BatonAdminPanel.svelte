@@ -485,7 +485,7 @@
                     </div>
                     {#if c.capabilities.length}
                       <span class="flex flex-wrap gap-1">
-                        {#each c.capabilities as cap (cap)}
+                        {#each c.capabilities as cap, i (i)}
                           <span class="badge badge-neutral">{cap}</span>
                         {/each}
                       </span>
@@ -582,7 +582,7 @@
         {#if managed.length}
           <div class="pt-2 border-t border-primary-200 space-y-3">
             <p class="text-xs text-primary-500 uppercase tracking-wide">Registered canisters</p>
-            {#each managed as mid (mid)}
+            {#each managed as mid, i (i)}
               <div class="rounded-md border border-primary-100 bg-white/60 p-3 space-y-2">
                 <div class="flex flex-wrap items-start justify-between gap-2">
                   <div class="min-w-0">

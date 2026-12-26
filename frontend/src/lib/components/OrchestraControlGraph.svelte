@@ -844,7 +844,7 @@
                         </div>
                         {#if stand.canisters.length}
                           <div class="border-t border-[var(--color-border-primary)]/30 px-2 py-1 space-y-0.5">
-                            {#each stand.canisters as canister (canister.canister_id)}
+                            {#each stand.canisters as canister, i (i)}
                               {@const cid = canister.canister_id}
                               {@const canOn = cid ? canisterVisible(section.name, stand.name, cid) : false}
                               {#if cid}
