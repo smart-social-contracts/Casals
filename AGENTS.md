@@ -1,5 +1,7 @@
 # Casals — Agent Guide
 
+- **Size:** max 530 files and 66,320 lines of code in the whole repo. Files are all files in git. Lines are code and tests, without blank lines, comments, lockfiles and generated files.
+
 Casals is a general-purpose canister lifecycle orchestrator for the Internet
 Computer. It lets projects manage their canisters (create / upgrade / snapshot /
 rollback / stop / start) in a structured hierarchy: **Section → Stand →
