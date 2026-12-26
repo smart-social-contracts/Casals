@@ -441,11 +441,12 @@ def _execute_up(ic, sheet, sheet_path, sheet_name, env, *, dry_run, conductor_ov
     store_id = bindings.conductor.get(CONDUCTOR_NAMES["store"], "")
     if not dry_run:
         fund_store(ic, sheet, "store", store_id)
-    if deployer in (ic.read_controllers(store_id) or []):
+    # A dry run writes nothing: no Commit grant, no upload or deletion, no build; it hashes and compares.
+    if not dry_run and deployer in (ic.read_controllers(store_id) or []):
         ensure_commit(ic, store_id, deployer)
     uploads = ensure_registry_uploads(ic, sheet, sheet_path=sheet_path, project_root=project_root,
-                                      store_id=store_id, progress=_progress)
-    _summary_step(4, "Uploading artifacts")
+                                      store_id=store_id, progress=_progress, dry_run=dry_run)
+    _summary_step(4, "Comparing the artifacts with the store (dry run)" if dry_run else "Uploading artifacts")
     ids = {**bindings.conductor, CONDUCTOR_NAMES["backend"]: backend_id}
     doc = normalize(sheet, env, deployer=deployer, ids=ids, uploads=[u for u in uploads if u.get("kind") == "wasm"])
     doc["monitor"] = monitor_principal(doc["monitor"])
@@ -455,7 +456,8 @@ def _execute_up(ic, sheet, sheet_path, sheet_name, env, *, dry_run, conductor_ov
     if not (isinstance(res, dict) and res.get("ok")):
         raise RuntimeError(f"orchestra_up failed: {res}")
     if dry_run:
-        return {"ok": True, "sheet_name": sheet_name, "env": env, "backend_id": backend_id, "plan": res["plan"]}
+        return {"ok": True, "sheet_name": sheet_name, "env": env, "backend_id": backend_id, "plan": res["plan"],
+                "store": [{k: u[k] for k in ("path", "action", "sha256")} for u in uploads if u["action"] != "skipped"]}
     _summary_step(5, f"Building {len(res['plan'])} row(s)")
     view = wait_built(ic, backend_id)
     changed = hand_off_conductor(ic, sheet, bindings, deployer, view)

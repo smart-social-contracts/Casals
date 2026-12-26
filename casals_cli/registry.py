@@ -305,6 +305,7 @@ def ensure_registry_uploads(
     namespace: str = WASM_NAMESPACE,
     progress=None,
     meter=None,
+    dry_run: bool = False,
 ) -> list[dict]:
     """Upload missing/changed wasms to the store and write each entry's
     ``sha256`` in ``sheet`` to the artifact actually uploaded: what the
@@ -313,7 +314,10 @@ def ensure_registry_uploads(
 
     A row's ``sha256`` is an optional checksum: when declared, a source that
     resolves to anything else is an error (``resolve_source`` raises); when
-    absent, whatever the source resolves to is what gets uploaded."""
+    absent, whatever the source resolves to is what gets uploaded.
+
+    With ``dry_run`` nothing is written: sources are resolved and hashed and compared with the store's listing, and the
+    rows say what a run would upload or delete. A ``build:`` source is not built: its row says so."""
     if not (store_id or "").strip():
         raise RuntimeError("no WASM store bound: the casals-store canister has no id (declare conductor.store)")
     targets = [StoreTarget(ic, store_id)]
@@ -327,6 +331,11 @@ def ensure_registry_uploads(
         family = str(entry.get("family") or "")
         version = str(entry.get("version") or "")
         source = str(entry.get("source") or "")
+        if dry_run and source.strip().startswith("build:"):
+            rows.append({"family": family, "version": version, "path": registry_path(family, version),
+                         "sha256": str(entry.get("sha256") or ""), "store": "store", "kind": "wasm", "bytes": 0,
+                         "action": "not built (dry run)"})
+            continue
         data, digest = resolve_source(
             source,
             sheet_dir=sheet_dir,
@@ -347,6 +356,9 @@ def ensure_registry_uploads(
                     progress(f"  {family}@{version}: already in the {target.label} (sha256 {digest[:12]}…), skipped")
                 rows.append({**row, "action": "skipped"})
                 continue
+            if dry_run:
+                rows.append({**row, "action": "would upload"})
+                continue
             if progress:
                 progress(f"  {family}@{version}: uploading {len(data) / 1_048_576:.1f} MB in {chunks} chunk(s) "
                          f"to the {target.label} (sha256 {digest[:12]}…)")
@@ -356,8 +368,8 @@ def ensure_registry_uploads(
             if not isinstance(entry, dict):
                 continue
             published = publish_bundle(target, entry, sheet_dir=sheet_dir, project_root=project_root,
-                                       progress=progress, meter=meter)
-            if progress:
+                                       progress=progress, meter=meter, dry_run=dry_run)
+            if progress and not dry_run:
                 n_up = sum(1 for r in published if r["action"] == "uploaded")
                 n_del = sum(1 for r in published if r["action"] == "deleted")
                 progress(f"  publish {entry.get('path')} → {target.label}: bundle {str(entry.get('sha256'))[:12]}…, "
@@ -367,7 +379,8 @@ def ensure_registry_uploads(
     return rows
 
 
-def publish_bundle(target, entry: dict, *, sheet_dir: str, project_root: str, progress=None, meter=None) -> list[dict]:
+def publish_bundle(target, entry: dict, *, sheet_dir: str, project_root: str, progress=None, meter=None,
+                   dry_run: bool = False) -> list[dict]:
     """`registry.bundles` entry: the bundle at `source` becomes namespace `path`
     in ``target`` — exactly. Files with the same sha256 are skipped, changed
     or new ones uploaded, files the store has that left the bundle deleted,
@@ -388,6 +401,13 @@ def publish_bundle(target, entry: dict, *, sheet_dir: str, project_root: str, pr
     existing = target.file_hashes(ns)
     plan = _bundle.diff(existing, hashes)
     uploads = [p for p in sorted(hashes) if p in plan["upload"]]
+    if dry_run:  # what a run would change, nothing written
+        return [{"family": ns, "version": "", "path": f"{ns}/{path}", "sha256": hashes[path], "store": target.label,
+                 "bundle_sha256": digest, "kind": "bundle", "action": "would upload" if path in uploads else "skipped"}
+                for path in sorted(hashes)] + \
+               [{"family": ns, "version": "", "path": f"{ns}/{path}", "sha256": existing.get(path, ""),
+                 "store": target.label, "bundle_sha256": digest, "kind": "bundle", "action": "would delete"}
+                for path in plan["delete"]]
     if meter is not None:
         from casals_cli.wasm_store import CHUNK_BYTES
         chunk_units = sum(max(1, (len(files[p]) + CHUNK_BYTES - 1) // CHUNK_BYTES) for p in uploads)
