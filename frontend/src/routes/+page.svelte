@@ -23,7 +23,6 @@
     canisterStart,
     canisterDelete,
     canisterBrowse,
-    grantSet,
     getCanisterLogs,
     shortHash,
     shortPrincipal,
@@ -603,14 +602,10 @@
   const openDeleteCanister = (canister: CanisterRow) =>
     confirmDelete('canister', canister.name, 'Casals forgets the canister; it stays on the IC.', () => canisterDelete(canister.name));
 
-  function openAddCommander(scope: string, label: string) {
-    openModal({
-      title: 'Add commander',
-      description: `Grant full access on ${label} (existing commanders are kept). Narrow it on the Operator access page.`,
-      fields: [{ name: 'principal', label: 'Commander principal', required: true, placeholder: 'aaaaa-aa' }],
-      submitLabel: 'Add commander',
-      onsubmit: (v) => grantSet({ scope, principal: text(v.principal), permissions: ['*'] }),
-    });
+  /** A new commander's permissions are chosen on the Operator access page, in its Assign dialog for that place:
+   *  nothing is granted until someone ticks it. */
+  function openAddCommander(scope: string) {
+    void goto(`/commanders?assign=${encodeURIComponent(scope)}`);
   }
 
   async function onCreateCanisterSuccess() {
@@ -909,13 +904,13 @@
           {orchestraName}
           canManage={$isAuthenticated}
           onCreateStand={openCreateStand}
-          onAddSectionCommander={(section) => openAddCommander(`section:${section.name}`, `section "${section.name}"`)}
+          onAddSectionCommander={(section) => openAddCommander(`section:${section.name}`)}
           onRenameSection={openRenameSection}
           onDeleteSection={openDeleteSection}
           onCreateCanister={(stand) => (createCanisterStand = stand)}
           onRegisterCanister={openRegisterCanister}
           onUpgradeStand={openUpgradeStand}
-          onAddStandCommander={(stand) => openAddCommander(`stand:${stand.name}`, `stand "${stand.name}"`)}
+          onAddStandCommander={(stand) => openAddCommander(`stand:${stand.name}`)}
           onRenameStand={openRenameStand}
           onDeleteStand={openDeleteStand}
           canEditArrangement={canEditArrangement}
