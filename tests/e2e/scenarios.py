@@ -11,7 +11,7 @@ from casals_cli.multisig import propose
 from casals_cli.release import TERMINAL
 from casals_cli.replica import canister_http_url
 from casals_cli.sheetv2 import CONDUCTOR_NAMES
-from run_e2e import REPO, Fail, sh
+from run_e2e import ENV, REPO, Fail, sh
 
 ACCESS_CODE_ALIAS, ACCESS_CODE, CLAIMER = "invited_operator", "casals", "casals-e2e-claimer"
 LOG_VIEWER = "casals-e2e-log-viewer"
@@ -23,8 +23,31 @@ def check_controllers(o) -> None:
             raise Fail(f"{c['name']}: live controllers differ from the row {c['controllers']}")
 
 
+def own_adopted(o) -> dict[str, str]:
+    """The sheet's own `mode: adopted` members (not the conductor's three) and the ids its bindings give them."""
+    bindings = o.sheet["environments"][ENV].get("bindings", {})
+    return {c["name"]: bindings.get(c["name"], "") for s in o.sheet.get("sections") or []
+            for st in s.get("stands") or [] for c in st.get("canisters") or [] if c.get("mode") == "adopted"}
+
+
 def fresh(o) -> None:
-    o.casals("up", o.sheet_path, "--yes")
+    """The first `up`, unattended. With adopted canisters, --yes alone is refused before anything is created (the
+    question about adopting them is answered only by --adopt), then --yes --adopt builds. Without, --yes builds."""
+    adopted = own_adopted(o)
+    if adopted:
+        before = {cid: sorted(o.ic.read_controllers(cid) or []) for cid in adopted.values()}
+        out = o.refused("up", o.sheet_path, "--yes")
+        if "pass --adopt" not in out or "Nothing was changed" not in out:
+            raise Fail(f"up --yes with adopted canisters {sorted(adopted)} was not refused for want of --adopt:\n"
+                       f"{out[-1200:]}")
+        after = {cid: sorted(o.ic.read_controllers(cid) or []) for cid in adopted.values()}
+        if after != before:
+            raise Fail(f"the refused up changed the adopted canisters' controllers: {before} -> {after}")
+        if os.path.exists(os.path.join(o.home, f"{o.name}.{ENV}.json")):
+            raise Fail("the refused up left conductor bindings: a conductor was created")
+        o.casals("up", o.sheet_path, "--yes", "--adopt")
+    else:
+        o.casals("up", o.sheet_path, "--yes")
     view = o.view()
     unready = [c["name"] for c in view["canisters"] if c["status"] != "ready"]
     if unready or not view["built_at"]:

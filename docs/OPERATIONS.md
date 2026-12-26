@@ -43,7 +43,9 @@ Before it creates anything, `casals up` prints its plan: the conductor's
 canisters, each canister with its code, controllers, install argument, config
 calls and files, every grant, the monitor, and each registry row with its pin.
 On a terminal it then asks; `--yes` builds without asking, and without a
-terminal it stops unless `--yes` is given. `--dry-run` prints the plan, also
+terminal it stops unless `--yes` is given. A sheet with adopted canisters is
+also asked whether the conductor becomes their controller: `--adopt` answers
+that, `--yes` does not. `--dry-run` prints the plan, also
 before a conductor exists, and changes nothing.
 
 `casals up` prints a short step log and ends with the UI address. The full

@@ -91,14 +91,27 @@ class Orchestra:
         return os.path.join(REPO, row["source"].removeprefix("local:"))
 
     def casals(self, *args: str, check: bool = True) -> dict:
+        """`casals …` as an unattended run: no terminal to answer a question (stdin is empty)."""
         env = {**os.environ, "CASALS_HOME": self.home}
         cmd = [sys.executable, "-m", "casals_cli.main", "--json", "-e", ENV, "--identity", IDENTITY, *args]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=None, text=True, timeout=7200, env=env, cwd=REPO)
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=None, text=True, timeout=7200, env=env, cwd=REPO,
+                             stdin=subprocess.DEVNULL)
         out = res.stdout or ""
         data = json.loads(out[out.index("{"):]) if "{" in out else {}
         if check and (res.returncode != 0 or data.get("ok") is False):
             raise Fail(f"casals {' '.join(args)} failed:\n{out[-1200:]}")
         return data
+
+    def refused(self, *args: str) -> str:
+        """Run `casals …` unattended where it must refuse: its exit is not 0, and its output (stdout and stderr, where
+        the error is written) is returned."""
+        env = {**os.environ, "CASALS_HOME": self.home}
+        cmd = [sys.executable, "-m", "casals_cli.main", "--json", "-e", ENV, "--identity", IDENTITY, *args]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=7200, env=env, cwd=REPO,
+                             stdin=subprocess.DEVNULL)
+        if res.returncode == 0:
+            raise Fail(f"casals {' '.join(args)} was not refused:\n{res.stdout[-1200:]}")
+        return res.stdout + res.stderr
 
     def icp(self, *args: str, identity: str = IDENTITY, check: bool = True) -> subprocess.CompletedProcess:
         return sh("icp", *args, "-e", ENV, "--identity", identity, check=check)
