@@ -2,7 +2,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
   import { get } from 'svelte/store';
-  import { backendCanisterId, candidUiUrl } from '$lib/api';
+  import { backendCanisterId, candidUiUrl, orchestraGet } from '$lib/api';
   import { resolveMultisigCanisterId } from '$lib/resolveMultisigId';
   import {
     multisigLoadSnapshot,
@@ -12,6 +12,7 @@
     type MultisigProposal,
   } from '$lib/multisigClient';
   import { isSignInRequired, proposalPagePath, proposalStatusClass } from '$lib/multisigProposalView';
+  import { committeeStandingLine } from '$lib/batonProposalView';
   import { identity, isAuthenticated, principal, loginInternetIdentity } from '$lib/auth';
   import { toasts } from '$lib/stores/toast';
   import MultisigProposeForm from '$lib/components/MultisigProposeForm.svelte';
@@ -118,6 +119,14 @@
     void $principal;
     void load(committeeQuery);
   });
+
+  // The orchestra's own committee, to say when ?id= opened another canister (null until read; unread says nothing).
+  let orchestraCommittee = $state<string | null>(null);
+  const standingLine = $derived(committeeStandingLine(committeeQuery, orchestraCommittee));
+  $effect(() => {
+    if (!committeeQuery) return;
+    void orchestraGet().then((o) => { orchestraCommittee = o.multisig_id ?? ''; }).catch(() => {});
+  });
 </script>
 
 <svelte:head>
@@ -169,6 +178,10 @@
 
   {#if canisterId}
     <p class="font-mono text-xs text-primary-400 break-all">{canisterId}</p>
+  {/if}
+
+  {#if standingLine}
+    <p class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 break-words" role="alert">{standingLine}</p>
   {/if}
 
   {#if loading}

@@ -15,7 +15,7 @@
   import StandReleaseForm from '$lib/components/StandReleaseForm.svelte';
   import { formatActionTimestamp, isBatonTerminal } from '$lib/batonPipelineLog';
   import { batonSupportsQuorumApproval } from '$lib/batonApproval';
-  import { batonActionSummary, batonProposalPath, batonStatusClass } from '$lib/batonProposalView';
+  import { batonActionSummary, batonProposalPath, batonStanding, batonStandingLine, batonStatusClass } from '$lib/batonProposalView';
   import { isAuthenticated, principal, loginInternetIdentity } from '$lib/auth';
   import { canActOnCanister } from '$lib/commanderPermissions';
   import { findStandForCanister } from '$lib/orchestrationNav';
@@ -51,7 +51,10 @@
   const batonRow = $derived(tree?.orchestra.canisters.find((x) => x.canister_id === canisterId) ?? null);
   // The baton's own version first: Casals' row lags behind an upgrade the multisig ran.
   const batonVersion = $derived(config?.version || (batonRow?.wasm.split('@')[1] ?? ''));
-  const releaseStand = $derived(batonRow && /^([2-9]|\d{2,})\./.test(batonVersion) ? batonRow.stand : '');
+  // A stand's release is proposed from the page of its own Baton only (the conductor acts on that one).
+  const standing = $derived(tree ? batonStanding(tree.orchestra.canisters, canisterId) : null);
+  const standingLine = $derived(standing && canisterId ? batonStandingLine(standing, canisterId) : '');
+  const releaseStand = $derived(batonRow && standing?.own && /^([2-9]|\d{2,})\./.test(batonVersion) ? batonRow.stand : '');
   const releaseMembers = $derived(
     tree && releaseStand
       ? tree.orchestra.canisters.filter((x) => x.stand === releaseStand && x.canister_id && !x.wasm.startsWith('orchestration-'))
@@ -141,6 +144,9 @@
         >
           {canisterId}
         </button>
+      {/if}
+      {#if standingLine}
+        <p class="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 break-words max-w-2xl" role="alert">{standingLine}</p>
       {/if}
     </div>
     <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -258,7 +264,7 @@
               </div>
               {#if c.capabilities?.length}
                 <span class="flex flex-wrap gap-1">
-                  {#each c.capabilities as cap (cap)}
+                  {#each c.capabilities as cap, i (i)}
                     <span class="badge badge-neutral">{cap}</span>
                   {/each}
                 </span>
@@ -275,7 +281,7 @@
         <p class="text-sm text-primary-400">None yet — hand a backend to this Baton from Orchestration.</p>
       {:else}
         <ul class="space-y-1">
-          {#each managed as mid (mid)}
+          {#each managed as mid, i (i)}
             <li class="font-mono text-xs text-primary-700 break-all">{mid}</li>
           {/each}
         </ul>

@@ -24,6 +24,7 @@
     proposalStatusClass,
   } from '$lib/multisigProposalView';
   import { resolveMultisigCanisterId } from '$lib/resolveMultisigId';
+  import { committeeStandingLine } from '$lib/batonProposalView';
   import { toasts } from '$lib/stores/toast';
 
   let canisterId = $state('');
@@ -50,9 +51,13 @@
 
   // What the page compares the action with: Casals' store, its canisters and its catalog. Optional: a signer without
   // grants on Casals still sees every field, with the comparisons it could not make said as such.
+  // The orchestra's own committee, to say when ?id= opened another canister (null until read; unread says nothing).
+  let orchestraCommittee = $state<string | null>(null);
+  const standingLine = $derived(committeeStandingLine(committeeQuery, orchestraCommittee));
   $effect(() => {
     void loadView().then((view) => {
       viewCtx = { ...viewCtx, storeId: view.orchestra.store_id, canisters: view.orchestra.canisters };
+      orchestraCommittee = view.orchestra.multisig_id ?? '';
     }).catch(() => {});
     void wasmList().then((wasms) => { viewCtx = { ...viewCtx, wasms }; }).catch(() => {});
   });
@@ -216,6 +221,10 @@
     </div>
   </header>
 
+  {#if standingLine}
+    <p class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 break-words" role="alert">{standingLine}</p>
+  {/if}
+
   {#if loading}
     <p class="text-sm text-primary-400">Loading…</p>
   {:else if noCommittee}
@@ -303,7 +312,7 @@
     <section class="space-y-2">
       <h2 class="text-xs font-semibold uppercase tracking-wide text-primary-400">Approvals</h2>
       <ul class="rounded-lg border border-[var(--color-border-primary)] bg-white divide-y divide-[var(--color-border-primary)]">
-        {#each approvals as signer (signer)}
+        {#each approvals as signer, i (i)}
           <li class="px-4 py-2 flex items-center justify-between gap-3">
             <span class="font-mono text-xs text-primary-800 break-all">
               {signer}
@@ -313,7 +322,7 @@
           </li>
         {/each}
         {#if proposal.status === 'pending'}
-          {#each waiting as signer (signer)}
+          {#each waiting as signer, i (i)}
             <li class="px-4 py-2 flex items-center justify-between gap-3">
               <span class="font-mono text-xs text-primary-500 break-all">
                 {signer}
@@ -342,7 +351,7 @@
       <section class="space-y-2">
         <h2 class="text-xs font-semibold uppercase tracking-wide text-primary-400">Activity</h2>
         <ul class="rounded-lg border border-[var(--color-border-primary)] bg-white divide-y divide-[var(--color-border-primary)]">
-          {#each trail as event (`${event.kind}-${event.at}`)}
+          {#each trail as event, i (i)}
             <li class="px-4 py-2 flex flex-wrap items-baseline justify-between gap-2">
               <span class="text-sm text-primary-800">{event.kind.replace(/_/g, ' ')}</span>
               <span class="text-xs text-primary-400">{fmtNs(event.at)}</span>

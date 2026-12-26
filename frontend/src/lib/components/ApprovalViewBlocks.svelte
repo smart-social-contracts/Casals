@@ -8,14 +8,16 @@
 
   interface Props {
     view: ApprovalView;
+    /** What the reader is about to do: approving on a proposal's page, sending in the form's review. */
+    before?: 'approving' | 'sending';
   }
 
-  let { view }: Props = $props();
+  let { view, before = 'approving' }: Props = $props();
 </script>
 
 {#if view.warnings.length}
-  <section class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 space-y-1.5" aria-label="Look at these before approving">
-    <h2 class="text-xs font-semibold uppercase tracking-wide text-amber-900">Look at these before approving</h2>
+  <section class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 space-y-1.5" aria-label="Look at these before {before}">
+    <h2 class="text-xs font-semibold uppercase tracking-wide text-amber-900">Look at these before {before}</h2>
     <ul class="list-disc pl-5 space-y-1 text-sm text-amber-900">
       {#each view.warnings as w, i (i)}
         <li class="break-words">{w}</li>

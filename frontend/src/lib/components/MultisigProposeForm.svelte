@@ -1,6 +1,9 @@
 <script lang="ts">
-  import { controllersToMergeAgainst, parsePrincipalLines } from '$lib/controllerMerge';
+  import { controllersToMergeAgainst, listChange, LiveReads, parsePrincipalLines, setBoxText } from '$lib/controllerMerge';
   import { proposeRefusal } from '$lib/committeePropose';
+  import type { ApprovalView } from '$lib/approvalView';
+  import { multisigActionView, type MultisigViewContext } from '$lib/multisigActionViews';
+  import ApprovalViewBlocks from '$lib/components/ApprovalViewBlocks.svelte';
   import { readCallError } from '$lib/callError';
   import type { Identity } from '@dfinity/agent';
   import { backendCanisterId, loadView, orchestraGet, wasmList, type OrchestraView as Tree, type Wasm } from '$lib/api';
@@ -62,6 +65,20 @@
   let controllersLoading = $state(false);
   let controllersError = $state('');
   let knownControllersText = $state('');
+  // Only the newest read, for the canister selected now, reaches the form.
+  const reads = new LiveReads();
+
+  // What will be sent, built once and shown before it is: Send sends this very action, and the fields stay hidden
+  // until the proposer goes back to them.
+  interface Review {
+    action: Record<string, unknown>;
+    view: ApprovalView;
+    /** For a controller change: what it changes against the list read just now, or why that could not be said. */
+    change: { added: string[]; removed: string[] } | null;
+    changeNote: string;
+  }
+  // Raw: the action is kept exactly as built (not proxied), and only replaced whole.
+  let review = $state.raw<Review | null>(null);
 
   // Upgrade canister: catalog + store come from Casals; the committee only
   // streams what an operator already authorized.
@@ -206,9 +223,7 @@
 
   const submitDisabled = $derived(
     busy ||
-      (controllersLoading &&
-        (actionType === 'AddCanisterControllers' ||
-          actionType === 'RemoveCanisterControllers')) ||
+      (controllersLoading && isControllerAction) ||
       (isUpgradeAction && (catalogLoading || !selectedWasm || !storeId || !targetCanister)),
   );
 
@@ -229,6 +244,7 @@
   }
 
   function clearControllerFetchState() {
+    reads.drop();
     liveControllers = [];
     controllersLoading = false;
     controllersError = '';
@@ -241,27 +257,32 @@
       return;
     }
 
+    const read = reads.begin(targetCanister);
     controllersLoading = true;
     controllersError = '';
     liveControllers = [];
+    if (actionType === 'SetCanisterControllers') controllersText = '';
 
     try {
-      const list = await resolveCanisterControllers(targetCanister, get(identity));
+      const list = await resolveCanisterControllers(read.target, get(identity));
+      if (!reads.counts(read, targetCanister)) return;
       liveControllers = list;
       if (list.length) {
-        patchTreeControllers(targetCanister, list);
+        patchTreeControllers(read.target, list);
       }
+      if (actionType === 'SetCanisterControllers') controllersText = setBoxText(list);
     } catch (e: unknown) {
+      if (!reads.counts(read, targetCanister)) return;
       controllersError = e instanceof Error ? e.message : String(e);
       liveControllers = [];
     } finally {
-      controllersLoading = false;
+      if (reads.counts(read, targetCanister)) controllersLoading = false;
     }
   }
 
   function syncControllersTextForAction() {
     if (actionType === 'SetCanisterControllers') {
-      controllersText = currentControllers.join('\n');
+      controllersText = setBoxText(liveControllers);
     } else if (
       actionType === 'AddCanisterControllers' ||
       actionType === 'RemoveCanisterControllers'
@@ -297,7 +318,10 @@
   }
 
   async function onActionTypeChange() {
+    const before = targetCanister;
     pickDefaultTarget();
+    // A list read for the canister selected before is not this canister's.
+    if (targetCanister !== before) clearControllerFetchState();
     syncControllersTextForAction();
     if (isBundleAction) {
       clearControllerFetchState();
@@ -318,6 +342,8 @@
   }
 
   async function onCanisterChange() {
+    // Nothing of the canister selected before stays: its live list, a pasted list, or the Set box filled from them.
+    clearControllerFetchState();
     syncControllersTextForAction();
     if (isBundleAction) {
       await syncBundleTarget();
@@ -375,11 +401,12 @@
     } catch {
       live = null;
     }
-    return controllersToMergeAgainst(live, knownControllersText);
+    return { base: controllersToMergeAgainst(live, knownControllersText), live: live && live.length ? live : null };
   }
 
   function resetFields() {
     error = '';
+    review = null;
     targetCanister = '';
     pickDefaultTarget();
     wasmKey = '';
@@ -407,11 +434,23 @@
       preparing = false;
       await loadLiveControllers();
     } else {
+      review = null;
       clearControllerFetchState();
     }
   }
 
-  async function submit(event: Event) {
+  /** What the review compares the action with: the same context the proposal's page gives its approvers. */
+  function viewContext(): MultisigViewContext {
+    return {
+      conductorId: backendCanisterId(),
+      storeId: storeId || (loadedTree ?? tree)?.orchestra.store_id || undefined,
+      canisters: allRows,
+      wasms: catalog.length ? catalog : undefined,
+    };
+  }
+
+  /** Builds the action from the fields and shows it; nothing is sent until the proposer sends what is shown. */
+  async function prepare(event: Event) {
     event.preventDefault();
     error = '';
     const id = get(identity);
@@ -422,8 +461,9 @@
     busy = true;
     try {
       let controllers = currentControllers;
+      let live: string[] | null = null;
       if (needsControl) {
-        controllers = await resolveControllersForSubmit(id);
+        ({ base: controllers, live } = await resolveControllersForSubmit(id));
         if (!multisigControlsTarget(controllers)) {
           throw multisigNotControllerError(controllers);
         }
@@ -467,11 +507,39 @@
       // What the committee refuses is said before sending, in its own words; it checks again either way.
       const refused = proposeRefusal(action as Record<string, unknown>, { openByMe: openProposalsByMe });
       if (refused) throw new Error(refused);
-      const proposalId = await multisigPropose(canisterId, action, id);
-      open = false;
-      await onsuccess?.(proposalId);
+      let change: Review['change'] = null;
+      let changeNote = '';
+      const sent = (action as { SetCanisterControllers?: { controllers?: { toText(): string }[] } }).SetCanisterControllers;
+      if (sent) {
+        const after = (sent.controllers ?? []).map((p) => p.toText());
+        if (live) change = listChange(live, after);
+        else changeNote = 'The canister\'s list could not be read from the Internet Computer just now, so this is not compared with it: the list above replaces whatever the canister has when the proposal runs.';
+      }
+      review = { action, view: multisigActionView(action, viewContext()), change, changeNote };
     } catch (e: unknown) {
       // A refusal traps in the committee: its sentence, without the replica's wrapping.
+      error = readCallError(e instanceof Error ? e.message : String(e)).reason;
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** Sends the action the review shows, as it was built. */
+  async function send() {
+    if (!review) return;
+    error = '';
+    const id = get(identity);
+    if (!id) {
+      error = 'Login required';
+      return;
+    }
+    busy = true;
+    try {
+      const proposalId = await multisigPropose(canisterId, review.action, id);
+      open = false;
+      review = null;
+      await onsuccess?.(proposalId);
+    } catch (e: unknown) {
       error = readCallError(e instanceof Error ? e.message : String(e)).reason;
     } finally {
       busy = false;
@@ -488,10 +556,42 @@
     <p class="absolute right-0 top-full z-20 mt-2 w-[min(100vw-2rem,22rem)] rounded-lg border border-[var(--color-border-primary)] bg-white p-3 shadow-lg text-sm text-primary-400">
       Loading…
     </p>
+  {:else if open && review}
+    <div
+      class="absolute right-0 top-full z-20 mt-2 w-[min(100vw-2rem,40rem)] max-h-[80vh] overflow-y-auto rounded-lg border border-[var(--color-border-primary)] bg-white p-3 shadow-lg space-y-3"
+      role="dialog"
+      aria-label="Review the proposal before sending it"
+    >
+      <div class="space-y-1">
+        <p class="text-sm font-medium text-primary-900">{review.view.summary}</p>
+        {#if review.view.blurb}
+          <p class="text-xs text-primary-600">{review.view.blurb}</p>
+        {/if}
+        <p class="text-xs text-[var(--color-text-secondary)]">This is the proposal as it will be sent, field by field, as its approvers will see it.</p>
+      </div>
+      <ApprovalViewBlocks view={review.view} before="sending" />
+      {#if review.change}
+        <p class="text-xs text-primary-800 break-all">
+          Against the list read from the Internet Computer just now:
+          adds {review.change.added.join(', ') || 'none'}; removes {review.change.removed.join(', ') || 'none'}.
+        </p>
+      {:else if review.changeNote}
+        <p class="text-xs text-amber-800">{review.changeNote}</p>
+      {/if}
+      {#if error}
+        <p class="text-xs text-red-700">{error}</p>
+      {/if}
+      <div class="flex gap-2">
+        <button type="button" class="btn-ghost btn-sm" disabled={busy} onclick={() => { review = null; error = ''; }}>Back</button>
+        <button type="button" class="btn-primary btn-sm flex-1" disabled={busy} onclick={send}>
+          {busy ? 'Sending…' : 'Send proposal'}
+        </button>
+      </div>
+    </div>
   {:else if open}
     <form
       class="absolute right-0 top-full z-20 mt-2 w-[min(100vw-2rem,22rem)] rounded-lg border border-[var(--color-border-primary)] bg-white p-3 shadow-lg space-y-2"
-      onsubmit={submit}
+      onsubmit={prepare}
     >
       <label class="label" for="ms-type">Action</label>
       <select
@@ -629,7 +729,12 @@
         {#if liveControllers.length}
           <p class="text-xs text-[var(--color-text-secondary)]">Read from the Internet Computer just now.</p>
         {:else if cachedControllers.length}
-          <p class="text-xs text-amber-800">Casals' record, which can be out of date. The proposal is built from the list read from the Internet Computer when you send it.</p>
+          <p class="text-xs text-amber-800">
+            Casals' record, which can be out of date: shown only, never used.
+            {actionType === 'SetCanisterControllers'
+              ? 'The list below is filled from the Internet Computer once it is read.'
+              : 'Add and Remove are merged against the list read from the Internet Computer when you review.'}
+          </p>
         {/if}
         {#if controllersLoading}
           <p class="text-xs text-[var(--color-text-secondary)]">Loading current controllers…</p>
@@ -661,8 +766,19 @@
         {/if}
 
         {#if actionType === 'SetCanisterControllers'}
-          <label class="label" for="ms-ctls">Controllers (one per line)</label>
-          <textarea id="ms-ctls" class="input text-xs font-mono min-h-[72px]" bind:value={controllersText}></textarea>
+          <label class="label" for="ms-ctls">Controllers after (the whole list, one per line)</label>
+          <textarea
+            id="ms-ctls"
+            class="input text-xs font-mono min-h-[72px]"
+            bind:value={controllersText}
+            readonly={controllersLoading}
+            placeholder={controllersLoading ? 'Reading the list from the Internet Computer…' : 'One principal per line'}
+          ></textarea>
+          {#if !controllersLoading && !liveControllers.length}
+            <p class="text-xs text-[var(--color-text-secondary)]">
+              The canister's list could not be read, so nothing is filled in: type the whole list it should have.
+            </p>
+          {/if}
         {:else if actionType === 'AddCanisterControllers'}
           <label class="label" for="ms-add-ctls">Principals to add (one per line)</label>
           <textarea id="ms-add-ctls" class="input text-xs font-mono min-h-[72px]" bind:value={controllersText}></textarea>
@@ -713,7 +829,7 @@
       {/if}
 
       <button type="submit" class="btn-primary btn-sm w-full" disabled={submitDisabled}>
-        {busy ? 'Submitting…' : 'Submit'}
+        {busy ? 'Preparing…' : 'Review'}
       </button>
     </form>
   {/if}

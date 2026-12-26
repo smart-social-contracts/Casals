@@ -6,6 +6,8 @@ import {
   batonCanApproveAction,
   batonEligibleApprovers,
   effectiveApprovalPolicy,
+  policyToSave,
+  samePolicy,
   SUBMIT_APPROVAL,
 } from './batonApproval.ts';
 
@@ -82,5 +84,37 @@ describe('the top commander gets no bypass', () => {
   it('an approval it records without being a voting commander counts for nothing', () => {
     const up = { action_id: 'u', status: 'PENDING', approvals: [TOP], payload: {} };
     assert.equal(batonApprovalProgressView(up, config, []).quorumMet, false);
+  });
+});
+
+describe('the settings panel sends the approval policy only when it changed, and as stored', () => {
+  const stored = { threshold: 2, eligible: [TOP, 'bbbbb-bb', 'ccccc-cc'], required: ['bbbbb-bb'] };
+
+  it('a Save of another setting sends no policy, whatever the order, case or repeats in the fields', () => {
+    assert.equal(policyToSave(stored, { threshold: '2', eligible: ['ccccc-cc', 'BBBBB-BB', TOP, TOP], required: ['bbbbb-bb'] }), null);
+    assert.equal(policyToSave({ threshold: 1, eligible: [], required: [] }, { threshold: '1', eligible: [], required: [] }), null);
+  });
+
+  it('a changed policy keeps every principal the fields name, a voting commander or not', () => {
+    assert.deepEqual(policyToSave(stored, { threshold: '3', eligible: stored.eligible, required: stored.required }),
+      { threshold: 3, eligible: [TOP, 'bbbbb-bb', 'ccccc-cc'], required: ['bbbbb-bb'] });
+    assert.deepEqual(policyToSave({ threshold: 1, eligible: [], required: [] }, { threshold: '1', eligible: [], required: ['bbbbb-bb'] }),
+      { threshold: 1, eligible: [], required: ['bbbbb-bb'] });
+  });
+
+  it('refuses what the Baton would refuse, instead of changing the policy to fit', () => {
+    assert.throws(() => policyToSave(stored, { threshold: '2', eligible: [TOP, 'bbbbb-bb'], required: ['ccccc-cc'] }),
+      /required approver not in eligible list: ccccc-cc/);
+    assert.throws(() => policyToSave(stored, { threshold: '3', eligible: [TOP, 'bbbbb-bb'], required: [] }), /threshold cannot exceed/);
+    for (const t of ['0', '', '2x', '-1', '1.5']) {
+      assert.throws(() => policyToSave(stored, { threshold: t, eligible: [], required: [] }), /threshold must be >= 1/, t);
+    }
+  });
+
+  it('two policies are the same with the same threshold and the same principals in each list', () => {
+    assert.equal(samePolicy(stored, { threshold: 2, eligible: ['CCCCC-CC', 'bbbbb-bb', TOP], required: ['bbbbb-bb'] }), true);
+    assert.equal(samePolicy(stored, { ...stored, threshold: 1 }), false);
+    assert.equal(samePolicy(stored, { ...stored, required: [] }), false);
+    assert.equal(samePolicy(stored, { ...stored, eligible: [] }), false);
   });
 });

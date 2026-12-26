@@ -124,11 +124,22 @@ function catalogByPath(ctx: BatonViewContext, path: string): KnownWasm | undefin
   return (ctx.wasms ?? []).find((w) => normPath(w.path) === want);
 }
 
+/**
+ * Said once, among the warnings, when the page has not got Casals' records to compare with (the read failed, the
+ * reader may not read them, or it has not returned): what was not compared never looks as if it had been.
+ */
+export const NOT_COMPARED_CANISTERS =
+  'Casals\' records of its canisters could not be read: no canister id here is compared with them, so a canister Casals does not know, or a role or kind that is another canister\'s, is not flagged.';
+export const NOT_COMPARED_CATALOG =
+  'Casals\' catalog could not be read: no store path, sha256 or key here is compared with it.';
+
 function canisterRows(ctx: BatonViewContext): (value: unknown, at: Walk) => ApprovalRow[] {
   return (value, at) => {
     if (typeof value !== 'string' || !value.trim()) return [rawRow(at, value, 'a canister id should be text')];
     const cid = value.trim();
-    if (ctx.canisters && !known(ctx, cid)) {
+    if (!ctx.canisters) {
+      at.warnings.push(NOT_COMPARED_CANISTERS);
+    } else if (!known(ctx, cid)) {
       return [warn(at, 'Canister', cid, `${cid} is not a canister Casals knows.`)];
     }
     return [row(at, 'Canister', canisterName(ctx, cid))];
@@ -230,6 +241,10 @@ function bakeWindowField(ctx: BatonViewContext): Spec[string] {
 
 function storeFileChecks(ctx: BatonViewContext, at: Walk, path: string, hash: unknown, key?: unknown): ApprovalRow[] {
   const rows: ApprovalRow[] = [];
+  if (!ctx.wasms) {
+    at.warnings.push(NOT_COMPARED_CATALOG);
+    return rows;
+  }
   const entry = catalogByPath(ctx, path);
   if (ctx.wasms && !entry) {
     rows.push(warn(at, 'Catalog', `no catalog entry has the path ${path}`, `The Baton installs ${path}, a store file Casals' catalog does not list.`));
@@ -561,7 +576,12 @@ export function grantPayloadSpec(ctx: BatonViewContext): Spec {
     },
     targets: (value, at) => {
       if (!Array.isArray(value)) return [rawRow(at, value, 'targets should be a list of canister ids')];
-      return [row(at, 'Canisters', value.map((cid) => (typeof cid === 'string' ? canisterName(ctx, cid.trim()) : rawText(cid))).join('\n') || '(none)', { long: value.length > 3 })];
+      const text = value.map((cid) => (typeof cid === 'string' ? canisterName(ctx, cid.trim()) : rawText(cid))).join('\n') || '(none)';
+      if (!ctx.canisters) at.warnings.push(NOT_COMPARED_CANISTERS);
+      const strangers = ctx.canisters ? value.filter((cid) => typeof cid === 'string' && cid.trim() && !known(ctx, cid.trim())).map((cid) => String(cid).trim()) : [];
+      return strangers.length
+        ? [warn(at, 'Canisters', text, `${strangers.join(', ')} ${strangers.length === 1 ? 'is not a canister' : 'are not canisters'} Casals knows.`, { long: value.length > 3 })]
+        : [row(at, 'Canisters', text, { long: value.length > 3 })];
     },
     revoke: {
       show: (value, at) => [row(at, 'Grant or revoke', value === true ? 'revoke' : value === false ? 'grant' : `${pythonTruthy(value) ? 'revoke' : 'grant'} (stored as ${rawText(value, at)})`)],
