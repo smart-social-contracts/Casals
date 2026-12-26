@@ -974,11 +974,22 @@ def _validate_commanders(value: Any, path: str, errors: list[str]) -> None:
                 if bad:
                     errors.append(f"{ep}.permissions: unknown permission: {', '.join(bad)}")
         if "calls" in entry and entry["calls"] is not None:
-            from commanders import normalize_calls
-            try:
-                normalize_calls(entry["calls"])
-            except ValueError as exc:
-                errors.append(f"{ep}.calls: {exc}")
+            _validate_calls(entry["calls"], f"{ep}.calls", errors)
+
+
+def _validate_calls(calls: Any, path: str, errors: list[str]) -> None:
+    """A commander's `calls`: what a `canister.call` grant may call, `[{"canister": ..., "method": ...}]`. A method
+    that starts with `__` is refused: shell and browse have permissions of their own."""
+    if not isinstance(calls, list):
+        errors.append(f"{path} must be a list of {{\"canister\", \"method\"}}")
+        return
+    for i, call in enumerate(calls):
+        if not (isinstance(call, dict) and isinstance(call.get("canister"), str) and call["canister"].strip()
+                and isinstance(call.get("method"), str) and call["method"].strip()):
+            errors.append(f"{path}[{i}] must be {{\"canister\": <id or $canister:name>, \"method\": <name>}}")
+        elif call["method"].strip().startswith("__"):
+            errors.append(f"{path}[{i}].method: {call['method']!r} starts with '__' (shell and browse have their "
+                          "own permissions)")
 
 
 def _validate_baton(value: Any, path: str, errors: list[str], stand: dict | None = None) -> None:
