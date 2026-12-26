@@ -192,3 +192,65 @@ describe('the rest of the committee actions', () => {
     assert.match(v.warnings.join(' '), /does not know the action FutureAction/);
   });
 });
+
+describe('signer and commander changes, against the committee and the Baton as they are now', () => {
+  const S1 = 'qhbym-qaaaa-aaaaa-aaafq-cai';
+  const S2 = 'qsgjb-riaaa-aaaaa-aaaga-cai';
+  const S3 = 'qvhpv-4qaaa-aaaaa-aaagq-cai';
+  const BATON = 'renrk-eyaaa-aaaaa-aaada-cai';
+  const now: MultisigViewContext = { ...ctx, signers: [S1, S2, S3], threshold: 2 };
+  const label = (v: ApprovalView, name: string) => rows(v).find((r) => r.label === name);
+
+  it('ManageSigners shows the signers now and after, and warns when the threshold goes down', () => {
+    const v = multisigActionView({ ManageSigners: { add: [p(SIGNER)], remove: [p(S2)], new_threshold: [1n] } }, now);
+    assert.equal(label(v, 'Signers now')!.value, [S1, S2, S3].join('\n'));
+    assert.equal(label(v, 'Signers after')!.value, [S1, S3, SIGNER].join('\n'));
+    const th = label(v, 'Threshold')!;
+    assert.equal(th.tone, 'warn');
+    assert.equal(th.value, '2 of 3 now → 1 of 3 after');
+    assert.ok(v.warnings.some((w) => /goes down from 2 to 1.*any signer runs any proposal as soon as it is sent/.test(w)));
+  });
+
+  it('a threshold the committee would refuse is flagged, an unchanged one is shown plainly', () => {
+    const refused = multisigActionView({ ManageSigners: { add: [], remove: [p(S2), p(S3)], new_threshold: [] } }, now);
+    assert.equal(label(refused, 'Threshold')!.value, '2 of 3 now → 2 of 1 after');
+    assert.ok(refused.warnings.some((w) => /refuses a threshold below one or above the number of its signers/.test(w)));
+    const plain = multisigActionView({ ManageSigners: { add: [p(SIGNER)], remove: [], new_threshold: [] } }, now);
+    assert.equal(label(plain, 'Threshold')!.value, '2 of 3 now → 2 of 4 after');
+    assert.equal(label(plain, 'Threshold')!.tone, undefined);
+  });
+
+  it('says when the signers now could not be read, and compares a decided proposal with nothing', () => {
+    const action = { ManageSigners: { add: [], remove: [p(S2)], new_threshold: [] } };
+    assert.ok(multisigActionView(action, ctx).warnings.some((w) => /signers and threshold now could not be read/.test(w)));
+    const decided = multisigActionView(action, { ...now, decided: true });
+    assert.equal(label(decided, 'Signers now'), undefined);
+    assert.ok(!decided.warnings.some((w) => /could not be read/.test(w)));
+  });
+
+  it('AddCommander on a commander that exists says it is replaced, with the capabilities and weight it loses', () => {
+    const batonCommanders = { [BATON]: [
+      { principal: S1, capabilities: ['submit_approval:managed_upgrade', 'execute:managed_upgrade'], weight: 2 },
+      { principal: S2, capabilities: ['propose:managed_upgrade'] },
+    ] };
+    const v = multisigActionView({ AddCommander: { baton_id: p(BATON), commander: p(S1), capabilities: ['propose:managed_upgrade'] } }, { ...ctx, batonCommanders });
+    const replaced = label(v, 'Replaces')!;
+    assert.equal(replaced.tone, 'warn');
+    assert.equal(replaced.value, `${S1}: submit_approval:managed_upgrade, execute:managed_upgrade · weight 2`);
+    assert.ok(v.warnings.some((w) => /is a commander of this Baton already: it is replaced.*weighs 1 instead of 2/.test(w)));
+    assert.equal(label(v, 'Commanders after')!.value, `${S2}: propose:managed_upgrade · weight 1\n${S1}: propose:managed_upgrade · weight 1`);
+    assert.match(v.blurb, /is replaced: its capabilities and weight become these/);
+    const fresh = multisigActionView({ AddCommander: { baton_id: p(BATON), commander: p(S3), capabilities: ['propose:managed_upgrade'] } }, { ...ctx, batonCommanders });
+    assert.equal(label(fresh, 'Replaces'), undefined);
+    assert.equal(label(fresh, 'New commander')!.value, S3);
+  });
+
+  it('RemoveCommander of a principal that is not a commander, and a Baton whose commanders were not read', () => {
+    const batonCommanders = { [BATON]: [{ principal: S1, capabilities: ['propose:managed_upgrade'], weight: 1 }] };
+    const v = multisigActionView({ RemoveCommander: { baton_id: p(BATON), commander: p(S3) } }, { ...ctx, batonCommanders });
+    assert.equal(label(v, 'Not a commander')!.tone, 'warn');
+    assert.equal(label(v, 'Commanders after')!.value, `${S1}: propose:managed_upgrade · weight 1`);
+    const unread = multisigActionView({ AddCommander: { baton_id: p(BATON), commander: p(S3), capabilities: ['propose:managed_upgrade'] } }, ctx);
+    assert.ok(unread.warnings.some((w) => /commanders now could not be read: whether this replaces a commander/.test(w)));
+  });
+});

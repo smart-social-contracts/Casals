@@ -47,6 +47,48 @@ function validCapability(c: unknown): boolean {
   return typeof c === 'string' && /^[a-z0-9_:.-]{1,64}$/.test(c);
 }
 
+/**
+ * What the proposer types before sending an action that destroys canisters or changes who controls a canister or who
+ * signs for the committee: the stand's or canister's name (its id when Casals knows no name), `destroy N` for a batch,
+ * `change signers` for the signers. Null for the other actions. `nameOf` gives Casals' name for a canister id, or ''.
+ */
+export function confirmationFor(action: Record<string, unknown>, nameOf: (id: string) => string = () => ''): string | null {
+  const kind = Object.keys(action)[0] ?? '';
+  const a = (action[kind] ?? {}) as Record<string, unknown>;
+  const named = (v: unknown) => {
+    const id = idText(v);
+    return nameOf(id).trim() || id;
+  };
+  switch (kind) {
+    case 'DestroyStand': return typeof a.stand === 'string' && a.stand.trim() ? a.stand.trim() : null;
+    case 'DestroyCanister': return named(a.canister_id) || null;
+    case 'DestroyCanisters': return `destroy ${Array.isArray(a.canister_ids) ? a.canister_ids.length : 0}`;
+    case 'SetCanisterControllers': return named(a.canister_id) || null;
+    case 'UpdateBatonSettings': return named(a.baton_id) || null;
+    case 'ManageSigners': return 'change signers';
+    default: return null;
+  }
+}
+
+/** Whether what was typed confirms: the text itself, spaces at either end aside. */
+export function confirms(typed: string, expected: string | null): boolean {
+  return expected === null || typed.trim() === expected;
+}
+
+/**
+ * When the action runs once it is sent. The committee records the proposer's approval with the proposal and runs it
+ * as soon as the approvals reach the threshold (main.mo: propose, runIfApproved): at a threshold of 1, sending runs it.
+ * `threshold` is null when it could not be read.
+ */
+export function whenItRuns(threshold: number | null): string {
+  if (threshold === null || !Number.isFinite(threshold)) {
+    return 'The committee\'s threshold could not be read: if it needs one approval, sending runs this at once.';
+  }
+  if (threshold <= 1) return 'This committee needs one approval, and yours comes with the proposal: sending runs this at once.';
+  const more = threshold - 1;
+  return `This committee needs ${threshold} approvals. Yours comes with the proposal; it runs when ${more} more ${more === 1 ? 'signer approves' : 'signers approve'}.`;
+}
+
 /** The committee's refusal of proposing `action`, or null. `openByMe`: the caller's pending, unexpired proposals. */
 export function proposeRefusal(action: Record<string, unknown>, ctx: { openByMe?: number } = {}): string | null {
   const kind = Object.keys(action)[0] ?? '';
