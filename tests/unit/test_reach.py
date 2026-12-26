@@ -24,7 +24,7 @@ def test_a_scoped_creator_cannot_send_calls_outside_its_stand():
     grant("ann", "stand:d1", "canister.create")
     before = state["balance"]
     out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1", config=TO_MGMT)
-    assert "the config call update_settings goes to aaaaa-aa, not to a canister of stand 'd1'" in out["error"]
+    assert "the config call update_settings goes to aaaaa-aa, a system canister or one of the conductor's own" in out["error"]
     assert Canister["x"] is None and state["balance"] == before and not state["canisters"]
     out = call("canister_create", "ann", stand="d1", name="x", wasm="app@1",
                config=[{"canister": "$canister:c2", "method": "set", "arg": "()"}])
@@ -48,15 +48,87 @@ def test_a_scoped_creator_names_only_controllers_of_its_stand():
                                                                                    "c1-id"]
 
 
-def test_a_controller_or_an_orchestra_wide_grant_reaches_any_canister():
+TO_C2 = [{"canister": "$canister:c2", "method": "set", "arg": "()"}]
+
+
+def test_an_orchestra_wide_grant_reaches_other_stands_own_canisters_and_names_controllers():
     catalog()
     grant("ops", "orchestra", "*")
-    state["replies"][("aaaaa-aa", "update_settings")] = "()"
-    assert call("canister_create", "ops", stand="d1", name="x", wasm="app@1", config=TO_MGMT,
+    state["replies"][("c2-id", "set")] = "()"
+    assert call("canister_create", "ops", stand="d1", name="x", wasm="app@1", config=TO_C2,
                 controllers=["$self", "someone"])["ok"]
-    assert call("canister_create", stand="d1", name="y", wasm="app@1", config=TO_MGMT)["ok"]
+    assert call("canister_set", "ops", canister="c1", config=TO_C2)["ok"]
     grant("ann", "orchestra", "canister.create")  # orchestra-wide, but not everything
-    assert "goes to aaaaa-aa" in call("canister_create", "ann", stand="d1", name="z", wasm="app@1", config=TO_MGMT)["error"]
+    out = call("canister_create", "ann", stand="d1", name="z", wasm="app@1", config=TO_C2)
+    assert "goes to c2-id, not to a canister of stand 'd1'" in out["error"]
+
+
+# Where the conductor would act as itself beyond the stands' own canisters: the canisters no stand holds, a canister
+# outside the orchestra, and a row nobody vouched for.
+SYSTEM_OR_OWN = "a system canister or one of the conductor's own, which no stand holds"
+NOT_OWN = {"aaaaa-aa": SYSTEM_OR_OWN, "ryjl3-tyaaa-aaaaa-aaaba-cai": SYSTEM_OR_OWN, "conductor": SYSTEM_OR_OWN,
+           "store": SYSTEM_OR_OWN, "page": SYSTEM_OR_OWN, "msig": "a Baton, a multisig or an adopted canister",
+           "outside-id": "no canister of this orchestra",
+           "t-id": "a Baton, a multisig or an adopted canister",  # registered with no code the conductor knows
+           "r-id": "a canister somebody registered and no controller of the conductor vouched for"}
+
+
+def everywhere():
+    catalog()
+    orchestra().frontend_id = "page"
+    grant("ann", "stand:d1", "canister.create")
+    assert call("canister_register", "ann", stand="d1", name="theirs", canister_id="t-id")["ok"]  # nobody vouched
+    Canister(name="registered", canister_id="r-id", adopted=True, wasm="app@1", status="ready").stand = Stand["d2"]
+    grant("ops", "orchestra", "*")
+    for cid in NOT_OWN:
+        state["replies"][(cid, "set")] = "()"
+
+
+def to(cid):
+    return [{"canister": cid, "method": "set", "arg": "()"}]
+
+
+def test_an_orchestra_wide_grant_sends_no_config_call_beyond_the_stands_own_canisters():
+    everywhere()
+    for cid, why in NOT_OWN.items():
+        out = call("canister_create", "ops", stand="d1", name="x", wasm="app@1", config=to(cid))
+        assert f"the config call set goes to {cid}, {why}" in out.get("error", ""), (cid, out)
+        out = call("canister_set", "ops", canister="c1", config=to(cid))
+        assert f"goes to {cid}, {why}" in out.get("error", ""), (cid, out)
+    assert Canister["x"] is None and not state["canisters"] and Canister["c1"].config == []
+    assert not [c for c in state["calls"] if c[0] == "call"]
+
+
+def test_a_controller_sends_config_calls_to_all_of_them():
+    everywhere()
+    for n, cid in enumerate(NOT_OWN):
+        assert call("canister_create", stand="d1", name=f"x{n}", wasm="app@1", config=to(cid))["ok"], cid
+        assert call("canister_set", canister="c1", config=to(cid))["ok"], cid
+
+
+def test_a_template_an_orchestra_wide_grant_writes_goes_nowhere_else_either():
+    tenants()
+    orchestra().frontend_id = "page"
+    grant("ops", "orchestra", "*")
+    template = json.loads(json.dumps(Section["Tenants"].template))
+    for cid in ("aaaaa-aa", "$self", "store", "page", "msig", "outside-id"):
+        template["canisters"][0]["config"] = to(cid)
+        out = call("section_set", "ops", section="Tenants", template=template)
+        assert "the stand template: member {stand}-backend: the config call set goes to" in out.get("error", ""), cid
+    assert Section["Tenants"].template_by != "ops"
+    # One kept from before the check, or with a name that resolves only at the build, is refused when the stand builds.
+    template["canisters"][0]["config"] = to("aaaaa-aa")
+    Section["Tenants"].template, Section["Tenants"].template_by = template, "ops"
+    Section["Tenants"].template_by_controller = "no"
+    call("stand_create", section="Tenants", name="t1")
+    run_timers()
+    assert "t1-backend: the config call set goes to aaaaa-aa, a system canister" in Stand["t1"].build_error
+    assert not any(c[:3] == ("call", "aaaaa-aa", "set") for c in state["calls"])
+    state["replies"][("aaaaa-aa", "set")] = "()"
+    assert call("section_set", section="Tenants", template=template)["ok"]  # the same, from a controller
+    call("stand_create", section="Tenants", name="t2")
+    run_timers()
+    assert Stand["t2"].built_at and not Stand["t2"].build_error
 
 
 def test_config_set_later_stays_on_the_stand():

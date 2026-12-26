@@ -116,11 +116,14 @@ Rules that span keys:
   canister of its stand (`$this`, `$stand.<role>`), and its `controllers` are
   those, `$self` or `$multisig`, unless whoever last wrote the template is a
   controller of the conductor or holds `*` on the whole orchestra (a sheet's
-  template is the deployer's). The conductor checks it when it hands the member
-  off; a stand whose template breaks it stops with the reason in
-  `build_error`. `canister_create` and `canister_set` hold their `config` and
-  `controllers` to the same rule for any other caller, before anything is
-  created.
+  template is the deployer's). A `*` holder's calls may go to another stand's
+  own canister too, and it may name other controllers; only a controller of the
+  conductor sends a config call anywhere else (see the next items). The
+  conductor checks a template when it is saved, for the targets it already
+  names, and when it hands each member off; a stand whose template breaks it
+  stops with the reason in `build_error`. `canister_create` and `canister_set`
+  hold their `config` and `controllers` to the same rule for any other caller,
+  before anything is created.
 - A canister counts as its stand's own only when the conductor created it or a
   controller of the conductor adopted it (the sheet's adopted canisters, or
   `canister_register` by a controller, which also vouches for a row registered
@@ -130,7 +133,10 @@ Rules that span keys:
   multisig; `canister_register` refuses them.
 - No `config` call goes to a Baton, a multisig or an adopted canister (whose
   code the conductor does not know) unless whoever wrote it is a controller of
-  the conductor: they act on their own proposals and approvals. A template last
+  the conductor: they act on their own proposals and approvals. Nor, for anyone
+  but a controller of the conductor (a `*` holder included), to a canister that
+  is no stand's own: the canisters no stand holds (above), a canister outside
+  the orchestra, or a row nobody vouched for. A template last
   saved by a section editor who is not a controller therefore no longer
   configures its stands' Batons; a controller saves it again (`section_set`).
 - Whether the writer of a template, or of a canister's `config`, is a controller

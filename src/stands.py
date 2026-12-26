@@ -6,12 +6,12 @@ import limits
 import progress
 from auth import KEYS, Unauthorized, check_delegation, find
 from canisters import (check_deposit, check_destroyable, check_policy, check_whitelisted, deposit_for, destroy, hand_off,
-                       provision, require_control)
+                       provision, require_control, target_refusal)
 from content import check_files, sync
 from grants import rescope, upsert
 from locks import check_free
-from model import (Canister, Event, Grant, Section, Stand, check_name, matching, rename, resolve, set_build, set_writer,
-                   size, wrote, writer_controller)
+from model import (Canister, Event, Grant, Section, Stand, check_name, first, matching, rename, resolve, set_build,
+                   set_writer, size, wrote, writer_controller)
 from op import op
 from rounds import schedule, step
 
@@ -177,6 +177,26 @@ def forget(stand):
     stand.delete()
 
 
+def check_template_targets(template):
+    """A template's member config calls that name their target already (not the member itself, nor through {stand} or
+    $stand), as anyone but a controller of the conductor writes them: each goes to a canister that is some stand's
+    own (canisters.target_refusal), as at the build."""
+    for member in (template or {}).get("canisters") or []:
+        if not isinstance(member, dict):
+            continue
+        for call in member.get("config") or []:
+            named = call.get("canister") if isinstance(call, dict) else None
+            if not isinstance(named, str) or not named or "{stand}" in named or "$stand." in named or "$this" in named:
+                continue
+            target = resolve(named)
+            if "$" in target:
+                continue  # a name that resolves to nothing yet: the build checks it
+            why = target_refusal(target, first(Canister, "canister_id", target))
+            if why:
+                raise Unauthorized(f"the stand template: member {member.get('name')}: the config call "
+                                   f"{call.get('method')} goes to {target}, {why}")
+
+
 def edit(row, args, scope, principal):
     # A section's or stand's own editor would otherwise lift what bounds it.
     if "limits" in args and not chain.is_controller(principal):
@@ -190,6 +210,8 @@ def edit(row, args, scope, principal):
         for member in (args["template"] or {}).get("canisters") or []:
             if isinstance(member, dict) and member.get("policy"):
                 check_policy(member["policy"], principal)  # each member's, as a canister's own (canister_set)
+        if not chain.is_controller(principal):
+            check_template_targets(args["template"])
     if "policy" in args:
         check_policy(args["policy"], principal)
     if "name" in args:
@@ -205,7 +227,9 @@ def edit(row, args, scope, principal):
     for key in {"description", "policy", "subnet", "template"} & args.keys():
         setattr(row, key, args[key])
     if "template" in args and isinstance(row, Section):
-        # Its members' calls stay on their stand unless this principal is orchestra-wide (canisters.check_config).
+        # Its members' calls go only to stands' own canisters, and stay on their stand unless this principal holds `*`
+        # on the whole orchestra: checked here for what names a canister already (check_template_targets) and at each
+        # build for all of it (canisters.check_config, with the writer recorded here).
         wrote(row, "template_by", principal, changed=args["template"] != before)
     if own_limits is not None:
         row.limits = own_limits
