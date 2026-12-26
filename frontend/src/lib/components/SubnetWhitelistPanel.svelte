@@ -276,9 +276,19 @@
     <p class="text-xs text-red-600">{error} — the whitelist cannot be saved until the subnets and the conductor have been read.</p>
   {/if}
   {#if keptUnlisted.length}
-    <p class="text-xs text-amber-700">
-      Kept on the whitelist, not listed by the IC dashboard: <span class="font-mono">{keptUnlisted.join(', ')}</span>
-    </p>
+    <div class="text-xs text-amber-700 space-y-1">
+      <p>Kept on the whitelist, not listed by the IC dashboard (they have no row below):</p>
+      <ul class="space-y-0.5">
+        {#each keptUnlisted as id (id)}
+          <li class="flex items-center gap-2">
+            <span class="font-mono break-all">{id}</span>
+            {#if canEdit}
+              <button type="button" class="btn-ghost btn-sm px-1.5 text-xs text-red-700" onclick={() => toggle(id)}>remove</button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    </div>
   {/if}
 
   {#if !canEdit}

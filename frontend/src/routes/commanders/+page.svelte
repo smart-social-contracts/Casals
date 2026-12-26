@@ -21,6 +21,7 @@
   } from '$lib/governanceUx';
   import {
     EVERYTHING_ADDS,
+    assignRefusal,
     assignScopeOf,
     choiceOf,
     choiceSummary,
@@ -76,8 +77,12 @@
   onMount(async () => {
     await load();
     // `?assign=section:<name>` (the Orchestra page's "Add commander"): open the dialog for that place.
-    const asked = assignScopeOf($page.url.searchParams.get('assign'));
-    if (asked && tree) openAssign(asked);
+    const param = $page.url.searchParams.get('assign');
+    if (param === null || !tree) return;
+    const asked = assignScopeOf(param);
+    const why = asked ? assignRefusal(asked, tree.sections, isCasalsSection) : `"${param}" does not name a place`;
+    if (why) toasts.error(`Assign: ${why}. Nothing was opened.`);
+    else openAssign(asked!);
   });
 
   const groupedCatalog = $derived.by(() => groupPermissions(catalog));
@@ -161,19 +166,17 @@
     assignCodeChecksum = await codeChecksum(assignCode);
   }
 
+  /** The dialog, for `at` when given (checked with assignRefusal first), else for the first section. */
   function openAssign(at?: { scope: 'orchestra' | 'section' | 'stand'; name: string }) {
     assignScope = 'section';
     assignSection = sectionOptions[0] ?? '';
     assignStand = '';
     if (at?.scope === 'orchestra') assignScope = 'orchestra';
-    else if (at?.scope === 'section' && sectionOptions.includes(at.name)) assignSection = at.name;
+    else if (at?.scope === 'section') assignSection = at.name;
     else if (at?.scope === 'stand') {
-      const sec = tree?.sections.find((s) => s.stands.some((st) => st.name === at.name));
-      if (sec && !isCasalsSection(sec.name)) {
-        assignScope = 'stand';
-        assignSection = sec.name;
-        assignStand = at.name;
-      }
+      assignScope = 'stand';
+      assignSection = tree?.sections.find((s) => s.stands.some((st) => st.name === at.name))?.name ?? '';
+      assignStand = at.name;
     }
     assignPrincipal = '';
     assignMode = 'principal';

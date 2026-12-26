@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PERMISSIONS } from './governanceUx.ts';
 import {
+  assignRefusal,
   assignScopeOf,
   choiceOf,
   choiceSummary,
@@ -59,4 +60,13 @@ test('an editor writes only when the grant is still what it opened', () => {
   assert.match(grantChangedSince(opened, { ...opened, permissions: ['stand.edit'] })!, /permissions changed/);
   assert.match(grantChangedSince(opened, { ...opened, calls: [] })!, /canister calls changed/);
   assert.match(grantChangedSince(opened, undefined)!, /removed/);
+});
+
+test('?assign= for a place that cannot be assigned opens nothing, and says why', () => {
+  const sections = [{ name: 'web', stands: [{ name: 'prod' }] }, { name: 'Casals', stands: [{ name: 'core' }] }];
+  const isCasals = (n: string) => n === 'Casals';
+  assert.equal(assignRefusal({ scope: 'stand', name: 'prod' }, sections, isCasals), null);
+  assert.equal(assignRefusal({ scope: 'orchestra', name: '' }, sections, isCasals), null);
+  assert.match(assignRefusal({ scope: 'section', name: 'gone' }, sections, isCasals)!, /not in this orchestra/);
+  assert.match(assignRefusal({ scope: 'stand', name: 'core' }, sections, isCasals)!, /Casals' own/);
 });

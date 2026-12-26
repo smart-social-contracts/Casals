@@ -64,6 +64,21 @@ export function assignScopeOf(param: string | null): { scope: 'orchestra' | 'sec
   return m ? { scope: m[1] as 'section' | 'stand', name: m[2] } : null;
 }
 
+/** Why the Assign dialog cannot open for `at`: an unknown section or stand, or one of Casals' own; null when it can. */
+export function assignRefusal(
+  at: { scope: 'orchestra' | 'section' | 'stand'; name: string },
+  sections: { name: string; stands: { name: string }[] }[],
+  isCasals: (section: string) => boolean,
+): string | null {
+  if (at.scope === 'orchestra') return null;
+  const sec = at.scope === 'section'
+    ? sections.find((s) => s.name === at.name)
+    : sections.find((s) => s.stands.some((st) => st.name === at.name));
+  if (!sec) return `${at.scope} "${at.name}" is not in this orchestra`;
+  if (isCasals(sec.name)) return `${at.scope} "${at.name}" is Casals' own and cannot be assigned here`;
+  return null;
+}
+
 export interface GrantFields {
   permissions: string[];
   calls: { canister_id: string; method: string }[];
