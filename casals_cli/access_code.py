@@ -41,7 +41,7 @@ def code_checksum(code: str) -> str:
 # Digests of access codes that have been public, so they open nothing on a real network. The first is the example
 # code this repository publishes, ``code_checksum("casals")``: every access-code slot in casals.json (local),
 # casals_cli/examples/ and tests/e2e/orchestras/ uses it. The last is the code docs/OPERATIONS.md and `casals code`'s
-# help show (tests/unit/test_public_codes.py checks that every code the docs and the CLI show is here). Hardcoded so
+# help show (tests/unit/test_grants.py checks that every code the docs and the CLI show is here). Hardcoded so
 # validation does not scan the tree. A local network may still use them. Any other network must not put them on a
 # commanders principal or a principals alias.
 PUBLISHED_ACCESS_CODE_CHECKSUMS = frozenset({
@@ -59,15 +59,3 @@ def is_published_code(value) -> bool:
         return normalize_code_checksum(value) in PUBLISHED_ACCESS_CODE_CHECKSUMS
     except ValueError:
         return False
-
-
-def checksums_equal(a: str, b: str) -> bool:
-    """Constant-time comparison of two checksum strings."""
-    a_b = (a or "").encode("utf-8")
-    b_b = (b or "").encode("utf-8")
-    if len(a_b) != len(b_b):
-        return False
-    acc = 0
-    for x, y in zip(a_b, b_b):
-        acc |= x ^ y
-    return acc == 0

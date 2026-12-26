@@ -79,11 +79,6 @@ export function asRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
-/** The fields a spec knows, in its order: what the coverage tests compare with the canister's code. */
-export function specFields(spec: Spec): string[] {
-  return Object.keys(spec);
-}
-
 /**
  * Rows for every field of `value`: the spec's fields first, in the spec's order,
  * then every other field as sent. Not an object at all: one raw row. Keys in

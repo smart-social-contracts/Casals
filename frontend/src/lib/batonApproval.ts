@@ -174,18 +174,6 @@ export function batonApprovalProgressView(
   };
 }
 
-export function formatApprovalSummary(
-  action: BatonActionRecord,
-  config: BatonConfig,
-  commanders: BatonCommander[] = [],
-): string {
-  const p = batonApprovalProgressView(action, config, commanders);
-  const parts = [`weight ${p.approvalWeight} of ${p.threshold}`];
-  if (p.required.length) parts.push(`required: ${p.required.map((x) => x.slice(0, 8) + '…').join(', ')}`);
-  if (p.missingRequired.length) parts.push(`missing required: ${p.missingRequired.map((x) => x.slice(0, 8) + '…').join(', ')}`);
-  return parts.join(' · ');
-}
-
 export function approvalResultMessage(res: BatonUpdateResult): string {
   if (!res.ok) return res.error || 'Approval failed';
   if (res.status === 'APPROVED') return 'Quorum reached — action approved';

@@ -32,11 +32,6 @@ export function payloadValueText(v: unknown): string {
   return String(v);
 }
 
-/** The argument names of a payload, without the bookkeeping keys the conductor adds. */
-export function payloadKeys(p: Record<string, unknown>): string[] {
-  return Object.keys(p).filter((k) => k !== DROPPED_KEY);
-}
-
 /**
  * One sentence saying what the event does not keep whole, or null when it keeps everything: the shortened arguments
  * with their full sizes, how many were left out, or (older events) that only the names were kept.

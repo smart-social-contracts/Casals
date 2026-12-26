@@ -5,7 +5,7 @@
 // computed by the off-chain monitor; here we just hold the latest snapshot so any
 // component can show the equivalent without re-fetching.
 
-import { cyclesToFiat, formatFiat, monitorFx, monitorRefreshFx } from './api';
+import { monitorFx, monitorRefreshFx } from './api';
 
 export const fx = $state<{
   currency: string;
@@ -45,8 +45,4 @@ export async function loadFx(): Promise<void> {
 export async function ensureFx(): Promise<void> {
   await monitorRefreshFx();
   await loadFx();
-}
-
-export function fiatLabel(cycles: number | undefined | null): string {
-  return formatFiat(cyclesToFiat(cycles, fx.microPerTcycle), fx.currency);
 }

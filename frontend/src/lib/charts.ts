@@ -150,20 +150,6 @@ function dedupeBurnPoints(
   return out;
 }
 
-/** Per-canister cumulative burn over a sample window. */
-export function burnSeriesFromSamples(samples: BurnSample[]): SeriesPoint[] {
-  if (!samples.length) return [];
-  const pts = dedupeBurnPoints(
-    samples.map((s) => ({ t: s.ts, cycles: s.cycles, deposited: s.deposited })),
-  );
-  return cumulativeBurnFromBaseline(pts);
-}
-
-/** Per-canister burn per sample interval (for bar charts). */
-export function burnIntervalSeriesFromSamples(samples: BurnSample[]): SeriesPoint[] {
-  return intervalBurnFromCumulative(burnSeriesFromSamples(samples));
-}
-
 /**
  * Sum net burn across canisters at each sample time using forward-fill
  * (same aggregation model as balance, but uses deposited + cycles).
@@ -220,53 +206,6 @@ export function aggregateBurnIntervalSeries(samples: BurnSample[]): SeriesPoint[
   return intervalBurnFromCumulative(aggregateBurnSeries(samples));
 }
 
-/** Fixed bucket widths for burn bar charts (fine → coarse). */
-export const BURN_BUCKET_CHOICES: { secs: number; label: string }[] = [
-  { secs: 15 * 60, label: '15m' },
-  { secs: 30 * 60, label: '30m' },
-  { secs: 3600, label: '1h' },
-  { secs: 3 * 3600, label: '3h' },
-  { secs: 6 * 3600, label: '6h' },
-  { secs: 12 * 3600, label: '12h' },
-  { secs: 86400, label: '1d' },
-  { secs: 3 * 86400, label: '3d' },
-  { secs: 7 * 86400, label: '1w' },
-];
-
-/** Bucket choices that yield a readable bar count for the visible span. */
-export function burnBucketChoicesForSpan(spanSecs: number): { secs: number; label: string }[] {
-  const span = Math.max(1, spanSecs);
-  const minBars = 3;
-  const maxBars = 72;
-  const choices = BURN_BUCKET_CHOICES.filter((b) => {
-    const bars = span / b.secs;
-    return bars >= minBars && bars <= maxBars;
-  });
-  if (choices.length) return choices;
-  const fallback = BURN_BUCKET_CHOICES.find((b) => b.secs <= span) ?? BURN_BUCKET_CHOICES[0];
-  return [fallback];
-}
-
-/** Pick the bucket width that yields ~20 bars for the span. */
-export function defaultBurnBucketIndex(
-  choices: { secs: number; label: string }[],
-  spanSecs: number,
-): number {
-  if (!choices.length) return 0;
-  const span = Math.max(1, spanSecs);
-  const target = 20;
-  let best = 0;
-  let bestDist = Infinity;
-  for (let i = 0; i < choices.length; i++) {
-    const dist = Math.abs(span / choices[i].secs - target);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = i;
-    }
-  }
-  return best;
-}
-
 /** Label for a histogram bar bucket (``bucketEndSec`` is the bar's time coordinate). */
 export function formatBarBucketLabel(bucketEndSec: number, bucketSecs: number): string {
   const start = bucketEndSec - bucketSecs;
@@ -291,73 +230,8 @@ export function formatBucketRangeLabel(startSec: number, endSec: number): string
   return `${start.toLocaleString(undefined, { ...dateOpts, ...timeOpts })} – ${end.toLocaleString(undefined, { ...dateOpts, ...timeOpts })}`;
 }
 
-/** Sum per-interval burn points into wider fixed-width buckets. */
-export function bucketBurnSeries(points: SeriesPoint[], bucketSecs: number): SeriesPoint[] {
-  if (!points.length || bucketSecs <= 0) return points;
-  const sorted = dedupeSeriesPoints(points);
-  const buckets = new Map<number, number>();
-  for (const p of sorted) {
-    const bucketEnd = (Math.floor(p.t / bucketSecs) + 1) * bucketSecs;
-    buckets.set(bucketEnd, (buckets.get(bucketEnd) ?? 0) + p.v);
-  }
-  return [...buckets.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([t, v]) => ({ t, v }));
-}
-
 export type { TreemapInput, TreemapRect } from './treemap';
 export { treemapLayout } from './treemap';
-
-/** Fixed Y-axis step for cycles balance charts (0.2 TC in raw cycles). */
-export const TC_Y_TICK_STEP = 0.2 * 1e12;
-
-export type ChartWindowKey = '1h' | '1d' | '1w' | '1month' | 'inception';
-
-const NICE_X_INTERVALS_SECS = [
-  60,
-  2 * 60,
-  5 * 60,
-  10 * 60,
-  15 * 60,
-  30 * 60,
-  3600,
-  2 * 3600,
-  6 * 3600,
-  12 * 3600,
-  86400,
-  2 * 86400,
-  7 * 86400,
-  14 * 86400,
-  30 * 86400,
-  90 * 86400,
-  180 * 86400,
-  365 * 86400,
-];
-
-/** Pick a readable X tick interval for long/inception ranges (~8 ticks). */
-export function dynamicXTickInterval(spanSecs: number): number {
-  if (spanSecs <= 0) return 3600;
-  const target = spanSecs / 8;
-  for (const interval of NICE_X_INTERVALS_SECS) {
-    if (interval >= target) return interval;
-  }
-  return NICE_X_INTERVALS_SECS[NICE_X_INTERVALS_SECS.length - 1];
-}
-
-export function xTickIntervalForWindow(window: ChartWindowKey, spanSecs: number): number {
-  switch (window) {
-    case '1h':
-      return 60;
-    case '1d':
-      return 3600;
-    case '1w':
-      return 6 * 3600;
-    case '1month':
-      return 86400;
-    case 'inception':
-      return dynamicXTickInterval(spanSecs);
-  }
-}
 
 export function buildXTicks(tStart: number, tEnd: number, intervalSecs: number): number[] {
   if (intervalSecs <= 0 || tEnd <= tStart) return [];
@@ -731,14 +605,6 @@ export interface ChartMarkerLegendItem {
   text: string;
   color: string;
 }
-
-export const CHART_EVENT_BTYPES = new Set([
-  'cycles_topup',
-  'cycles_return',
-  'treasury_spent',
-  'cycles_icp_convert',
-  'treasury_cycles_deposit',
-]);
 
 export function snapPlotPointToSeries(
   series: Series[],

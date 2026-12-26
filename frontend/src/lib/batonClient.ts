@@ -18,8 +18,6 @@ export const BATON_CAPABILITIES = [
   'manage_managed_canisters',
 ] as const;
 
-export type BatonCapability = (typeof BATON_CAPABILITIES)[number];
-
 const batonIdlFactory = ({ IDL: I }: { IDL: typeof IDL }) =>
   I.Service({
     get_config: I.Func([], [I.Text], ['query']),
@@ -236,13 +234,6 @@ export async function batonSkipBakeAndComplete(
   return parseUpdate(await a.skip_bake_and_complete(actionId));
 }
 
-export async function batonFindBlockingAction(
-  canisterId: string,
-): Promise<BatonActionRecord | null> {
-  const actions = await batonListActions(canisterId);
-  return actions.find((a) => a.status && !isBatonTerminal(a.status)) ?? null;
-}
-
 export interface BatonPipelineProgress {
   execute: BatonUpdateResult;
   action: BatonActionRecord | null;
@@ -406,18 +397,6 @@ export function batonCanApprove(
   }
   const cmd = commanders.find((c) => c.principal.toLowerCase() === principal.toLowerCase());
   return cmd?.capabilities?.includes('submit_approval:managed_upgrade') ?? false;
-}
-
-export function batonCanExecute(
-  principal: string,
-  config: BatonConfig,
-  commanders: BatonCommander[],
-): boolean {
-  if (config.top_commander && principal.toLowerCase() === config.top_commander.toLowerCase()) {
-    return true;
-  }
-  const cmd = commanders.find((c) => c.principal.toLowerCase() === principal.toLowerCase());
-  return cmd?.capabilities?.includes('execute:managed_upgrade') ?? false;
 }
 
 /** Top commander (install root) plus registered deputies for display. */

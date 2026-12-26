@@ -50,11 +50,6 @@ export function actionKind(action: Record<string, unknown> | null | undefined): 
   return multisigActionKind(action);
 }
 
-/** What the action does, in one sentence (multisigActionViews.ts). */
-export function actionBlurb(action: Record<string, unknown> | null | undefined, ctx: MultisigViewContext = {}): string {
-  return action ? multisigActionView(action, ctx).blurb : '';
-}
-
 /** The list's one-line name of an action. Pass the conductor's id: a content_deploy reads as a bundle deploy only when it goes there. */
 export function actionSummary(action: Record<string, unknown>, ctx: MultisigViewContext = {}): string {
   return multisigActionKind(action) ? multisigActionView(action, ctx).summary : 'unknown';

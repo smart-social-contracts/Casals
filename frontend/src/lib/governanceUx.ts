@@ -253,34 +253,6 @@ export const MULTISIG_PROPOSAL_REFERENCE: ReferenceEntry[] = [
   },
 ];
 
-export const BATON_CAPABILITY_REFERENCE: ReferenceEntry[] = [
-  {
-    id: 'propose:managed_upgrade',
-    label: 'Propose managed upgrade',
-    description: 'Start a Baton managed-upgrade pipeline action.',
-  },
-  {
-    id: 'submit_approval:managed_upgrade',
-    label: 'Approve managed upgrade',
-    description: 'Add an approval signature to a pending Baton upgrade action.',
-  },
-  {
-    id: 'manage_commanders',
-    label: 'Manage Baton commanders',
-    description: 'Add or remove commanders on this Baton (top commander or policy).',
-  },
-  {
-    id: 'manage_managed_canisters',
-    label: 'Manage handed-off canisters',
-    description: 'Register or update canisters under Baton control.',
-  },
-  {
-    id: 'read_cycle_balance',
-    label: 'Read cycle balance',
-    description: 'Query cycle balances for managed canisters.',
-  },
-];
-
 export const GOVERNANCE_MAP_LAYERS = [
   {
     title: 'Casals operator roles',

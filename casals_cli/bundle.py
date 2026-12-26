@@ -24,7 +24,6 @@ import io
 import json
 import os
 import tarfile
-from typing import Iterable
 
 from casals_cli.sheetv2 import BUNDLE_MANIFEST, bundle_hash as _shared_bundle_hash
 
@@ -222,11 +221,6 @@ def check_manifest(files: dict[str, bytes], man: dict) -> None:
 # ── sources ──────────────────────────────────────────────────────────────────
 
 
-def is_bundle_file(path_or_url: str) -> bool:
-    p = path_or_url.split("?", 1)[0].lower()
-    return p.endswith((".tgz", ".tar.gz", ".tar"))
-
-
 def read_bundle(path: str) -> dict[str, bytes]:
     """A bundle from disk: a directory or a ``.tgz``/``.tar``. Validated."""
     if os.path.isdir(path):
@@ -262,10 +256,6 @@ def diff(hashes_a: dict[str, str], hashes_b: dict[str, str]) -> dict[str, list[s
         "upload": sorted(p for p, h in b.items() if a.get(p) != h),
         "delete": sorted(p for p in a if p not in b),
     }
-
-
-def iter_lines(hashes: dict[str, str]) -> Iterable[str]:
-    yield from manifest_text(hashes).splitlines()
 
 
 def main(argv: list[str] | None = None) -> int:

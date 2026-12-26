@@ -251,14 +251,6 @@ export function backendCanisterId(): string {
   return (import.meta.env.VITE_CANISTER_ID as string | undefined) || _canisterEnv()['PUBLIC_CANISTER_ID:casals_backend'] || '';
 }
 
-/** This UI's own asset canister id. */
-export function frontendCanisterId(): string {
-  const fromEnv = _canisterEnv()['PUBLIC_CANISTER_ID:casals_frontend'];
-  if (fromEnv || typeof window === 'undefined') return fromEnv ?? '';
-  const m = window.location.hostname.match(/^([a-z0-9-]+)\.(?:icp0\.io|icp\.net|localhost|local\.localhost)$/i);
-  return m ? m[1] : '';
-}
-
 async function _actorWith(id?: Identity): Promise<any> {
   const canisterId = backendCanisterId();
   if (!canisterId) throw new Error('Conductor canister id not found (ic_env cookie or VITE_CANISTER_ID).');
@@ -311,8 +303,6 @@ export const orchestraEvents = (args: { take?: number; type?: string; canister_i
 export const orchestraEventsPage = (args: { take?: number; type?: string; canister_id?: string; before?: number } = {}) =>
   query<{ events: OrchestraEvent[]; more?: boolean }>('orchestra_events', args)
     .then((r) => ({ events: r.events, more: r.more === true }));
-export const orchestraResolve = (args: { name: string } | { path: string }) =>
-  query<{ name: string; canister_id: string; stand: string; section: string }>('orchestra_resolve', args);
 /** The whole orchestra as an `orchestra_up` document (readers of everything only). */
 export const orchestraExport = () =>
   queryAll<ExportDoc>('orchestra_export').then((doc) => ({ ...doc, sections: mergeSections(doc.sections) as ExportDoc['sections'] }));
@@ -334,7 +324,6 @@ export const standCreate = (args: { section: string; name: string; description?:
 export const standSet = (args: { stand: string; name?: string; description?: string; policy?: Policy; subnet?: string }) =>
   update('stand_set', args);
 export const standDelete = (stand: string) => update('stand_delete', { stand });
-export const standDestroy = (stand: string) => update<{ swept: number }>('stand_destroy', { stand });
 
 export const canisterCreate = (args: { stand: string; name: string; wasm: string; install_arg?: string; controllers?: string[]; config?: unknown[] }) =>
   update<{ canister_id: string }>('canister_create', args);
@@ -375,8 +364,6 @@ export const deploymentStart = (args: { canister: string; wasm: string; reinstal
   update<{ id: number; canister_id: string }>('deployment_start', args);
 export const deploymentUndo = (canister: string, id: number) => update<{ id: number }>('deployment_undo', { canister, id });
 export const deploymentGet = (id: number) => query<Deployment>('deployment_get', { id });
-export const canisterControllers = (canister: string, controllers: string[]) =>
-  update('canister_controllers', { canister, controllers });
 export const canisterStart = (canister: string) => update('canister_start', { canister });
 export const canisterStop = (canister: string) => update('canister_stop', { canister });
 export const canisterSnapshot = (canister: string) => update<{ snapshot_id: string }>('canister_snapshot', { canister });
@@ -541,7 +528,6 @@ export async function loadView(as?: Identity): Promise<OrchestraView> {
 }
 
 export const allCanisters = (v: OrchestraView): CanisterRow[] => v.orchestra.canisters;
-export const allStands = (v: OrchestraView): StandView[] => v.sections.flatMap((s) => s.stands);
 
 // ---------------------------------------------------------------------------
 // Off-chain monitor (casals-monitor): cycle history, treasury flow, FX
@@ -729,14 +715,6 @@ export function formatCycles(n: number | undefined | null): string {
   return `${_fixed(tc, abs > 0 && abs < 0.01 ? 4 : abs < 1 ? 3 : 2)} TC`;
 }
 
-/** ICP from ledger e8s. */
-export function formatIcp(e8s: number | undefined | null): string {
-  if (e8s === undefined || e8s === null) return '—';
-  const icp = e8s / 1e8;
-  const abs = Math.abs(icp);
-  return `${_fixed(icp, abs >= 100 ? 2 : abs > 0 && abs < 0.0001 ? 8 : 4)} ICP`;
-}
-
 export const CURRENCY_SYMBOLS: Record<string, string> = {
   USD: '$', EUR: '€', GBP: '£', CHF: 'CHF ', JPY: '¥', CNY: '¥', CAD: 'CA$', AUD: 'A$',
 };
@@ -767,10 +745,6 @@ export function parseCycles(s: string): number {
 /** True when a balance is under its threshold; null when either is unknown. */
 export function cyclesIsLow(cycles: number | undefined, min: number | undefined): boolean | null {
   return cycles === undefined || !min ? null : cycles < min;
-}
-
-export function formatIsoTs(secs: number | undefined | null): string {
-  return secs ? new Date(secs * 1000).toISOString() : '';
 }
 
 const MAINNET_CANDID_UI = 'a4gq6-oaaaa-aaaab-qaa4q-cai';

@@ -120,20 +120,6 @@ def _parse_permissions(stored: str) -> list:
     return [k for k in granted if k in PERMISSION_KEYS]
 
 
-def grants_all_permissions(stored) -> bool:
-    """True when a stored grant is full access.
-
-    Legacy "" and "*" are full access. The no-access sentinel is not, even
-    though normalizing "" (an input with no keys) produces that sentinel —
-    call this on the stored string, not on a re-normalized "".
-    """
-    if stored is None or stored == "":
-        return True
-    if isinstance(stored, str) and stored.strip() == NO_PERMISSIONS:
-        return False
-    return _normalize_permissions(stored) == "*"
-
-
 def _normalize_permissions(perms) -> str:
     """Turn an incoming permissions value (list or str) into the stored form.
 
@@ -169,40 +155,3 @@ def _normalize_permissions(perms) -> str:
     if set(keys) >= set(PERMISSION_KEYS):
         return "*"
     return ",".join(keys)
-
-
-def union_stored_permissions(a: str, b: str) -> str:
-    """Union of two stored grants.
-
-    "" is legacy full access and absorbs the other side. The no-access
-    sentinel contributes no keys, so a holder of nothing adds nothing; two
-    empty grants stay empty. "*" absorbs a partial grant.
-    """
-    a = "" if a is None else a
-    b = "" if b is None else b
-    if a == "" or b == "":
-        return ""
-    if a == NO_PERMISSIONS and b == NO_PERMISSIONS:
-        return NO_PERMISSIONS
-    if a == NO_PERMISSIONS:
-        return b
-    if b == NO_PERMISSIONS:
-        return a
-    if a == "*" or b == "*":
-        return "*"
-    return _normalize_permissions(f"{a},{b}")
-
-
-def _has_permission(stored: str, permission: str) -> bool:
-    """Return True if `stored` grants `permission` (empty permission always True)."""
-    if not permission:
-        return True
-    granted = _parse_permissions(stored)
-    if permission in granted:
-        return True
-    # Governance commanders (can appoint sub-commanders) may manage the
-    # platform-wide subnet whitelist even on legacy permission rows that
-    # pre-date the ``subnet.whitelist`` key.
-    if permission == "subnet.whitelist" and "commander.assign" in granted:
-        return True
-    return False

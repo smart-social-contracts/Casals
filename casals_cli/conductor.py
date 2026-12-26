@@ -39,8 +39,6 @@ ICP_CANISTER_MAP = {
     "store": "casals_store",
 }
 
-WASM_KEYS = frozenset({"backend"})    # Basilisk wasm built here
-STORE_KEYS = frozenset({"store"})     # asset canister from a registry.wasms artifact
 ASSET_KEYS = frozenset({"frontend"})  # asset canister synced from a built dist
 
 
@@ -115,20 +113,6 @@ def _store_wasm_path(key: str, sheet: dict, *, sheet_dir: str, project_root: str
     tmp.write(data)
     tmp.close()
     return tmp.name, digest
-
-
-def conductor_alive(ic, canister_id: str, expected_hash: str | None) -> bool:
-    if not canister_id:
-        return False
-    try:
-        live_hash = ic.read_module_hash(canister_id)
-    except Exception:
-        return False
-    if live_hash is None:
-        return False
-    if expected_hash and live_hash.lower() != expected_hash.lower():
-        return False
-    return True
 
 
 def _bootstrap_wasm_canister(
