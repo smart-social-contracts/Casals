@@ -219,7 +219,8 @@ export async function listIcSubnets(): Promise<IcSubnetSummary[]> {
     url.searchParams.set('limit', '100');
     if (after) url.searchParams.set('after', after);
     const res = await fetch(url.toString());
-    if (!res.ok) break;
+    // A list cut short is not the list: the whitelist editor would read the missing subnets as gone.
+    if (!res.ok) throw new Error(`the IC dashboard answered ${res.status} for its subnet list: try Refresh`);
     const body = (await res.json()) as { data?: SubnetListItem[]; after?: string };
     for (const row of body.data ?? []) {
       const sid = (row.subnet_id || '').trim();
