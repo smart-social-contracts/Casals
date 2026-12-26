@@ -59,8 +59,23 @@ def missing_icp_cli_message() -> str:
     return f"casals needs icp-cli on PATH. See {ICP_CLI_REPO}"
 
 
+# What a child process other than icp never gets: the hardware key's PIN, the file that holds it, and access tokens or
+# other secrets named as such. icp itself is run with the whole environment.
+SECRET_NAMES = frozenset({"DFX_HSM_PIN", "ICP_IDENTITY_PASSWORD_FILE"})
+SECRET_PARTS = ("TOKEN", "SECRET", "PASSWORD", "PASSPHRASE", "API_KEY", "PRIVATE_KEY", "CREDENTIAL")
+
+
+def child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment for a child process that is not icp (make, npm, gpg): this process's, without the hardware
+    key's PIN, its password file, and any variable whose name says token, secret, password, passphrase or key."""
+    env = {k: v for k, v in os.environ.items()
+           if k not in SECRET_NAMES and not any(part in k.upper() for part in SECRET_PARTS)}
+    env.update(extra or {})
+    return env
+
+
 def run_icp_cmd(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-    """``subprocess.run`` for an ``icp …`` argv. Missing binary → repo pointer."""
+    """``subprocess.run`` for an ``icp …`` argv, with the whole environment. Missing binary → repo pointer."""
     try:
         return subprocess.run(cmd, **kwargs)
     except FileNotFoundError as exc:

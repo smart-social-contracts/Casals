@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from casals_cli import bundle as _bundle
 from casals_cli import wasm_store as _store
 from casals_cli.ic_assets import properties_file
-from casals_cli.util import MAX_ARTIFACT_BYTES, gunzip, open_url, own_checkout
+from casals_cli.util import MAX_ARTIFACT_BYTES, child_env, gunzip, open_url, own_checkout
 
 CHUNK_BYTES = 1024 * 1024
 LOCAL_ROOTS_ENV = "CASALS_LOCAL_ROOTS"
@@ -146,6 +146,7 @@ def _build_canister_artifact(canister: str, project_root: str) -> bytes:
             capture_output=True,
             text=True,
             timeout=900,
+            env=child_env(),
         )
         if result.returncode != 0:
             raise RuntimeError(f"make {make_target} failed:\n{result.stderr[-800:]}")

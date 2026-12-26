@@ -13,7 +13,7 @@ from casals_cli.sheetv2 import CONDUCTOR_NAMES
 
 from casals_cli.bindings import bindings_dir
 from casals_cli.bundle import refuse_links
-from casals_cli.util import own_checkout
+from casals_cli.util import child_env, own_checkout
 from casals_cli.multisig import ensure_control
 
 ASSET_CANISTERS = {
@@ -69,7 +69,7 @@ def ensure_asset_build(key: str, project_root: str, progress=None) -> str:
     if progress:
         progress(f"  building {spec['dist_rel']}…")
     for cmd in spec["build_cmd"]:
-        result = subprocess.run(cmd, cwd=project_root, capture_output=True, text=True, timeout=900)
+        result = subprocess.run(cmd, cwd=project_root, capture_output=True, text=True, timeout=900, env=child_env())
         if result.returncode != 0:
             raise RuntimeError(
                 f"{' '.join(cmd)} failed:\nstdout: {result.stdout[-800:]}\nstderr: {result.stderr[-800:]}"

@@ -25,7 +25,6 @@ On a ``local`` network nothing is refused for a missing pin; rows are reported.
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 import tempfile
@@ -35,7 +34,7 @@ from pathlib import Path
 
 from casals_cli.registry import RELEASE_RE
 from casals_cli.sheetv2 import env_block, strip_comments
-from casals_cli.util import emit_error, emit_json, load_json_file, open_url
+from casals_cli.util import child_env, emit_error, emit_json, load_json_file, open_url
 
 # The release key's primary fingerprint (smart-social-contracts/.github, pgp-key.asc and sign-release.sh). The key
 # itself is release-key.asc beside this file.
@@ -120,7 +119,7 @@ def gpg_signer(data: bytes, sig: bytes, key: bytes) -> str:
     with tempfile.TemporaryDirectory() as home:
         for name, content in (("data", data), ("data.asc", sig), ("key.asc", key)):
             Path(home, name).write_bytes(content)
-        env = {**os.environ, "GNUPGHOME": home}
+        env = child_env({"GNUPGHOME": home})
         try:
             subprocess.run(["gpg", "--batch", "--quiet", "--import", "key.asc"], cwd=home, env=env,
                            capture_output=True, check=True, timeout=60)
