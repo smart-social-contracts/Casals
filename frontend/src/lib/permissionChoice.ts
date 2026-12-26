@@ -8,8 +8,9 @@ export const EVERYTHING = '*';
 
 /** What `'*'` holds beyond the listed permissions, as the conductor checks it (src/auth.py, src/grants.py). */
 export const EVERYTHING_ADDS =
-  'every permission, also ones added later; on the whole orchestra it reaches any canister; and wherever it is ' +
-  'held, it may grant canister calls it does not hold itself, and change or remove the calls others hold.';
+  'every permission, also ones added later; on the whole orchestra its config calls reach other stands\' own ' +
+  'canisters; and wherever it is held, it may grant canister calls it does not hold itself, and change or remove ' +
+  'the calls others hold.';
 
 export interface PermissionChoice {
   /** `'*'`: the boxes do not count then. */
