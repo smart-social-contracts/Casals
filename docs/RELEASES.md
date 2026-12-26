@@ -22,7 +22,14 @@ family across many stands.
 ## The manifest: `casals-release.json`
 
 The product's CI publishes the manifest next to its artifacts, in the same
-GitHub release, and lists it in the signed `checksums.txt`.
+GitHub release, and lists it in the signed `checksums.txt`. The CLI requires
+that: a manifest read from a release (or an `https://` URL, with
+`checksums.txt` and its `.asc` beside it) is used only when the checksum file,
+signed by the release key, lists it with the sha256 of the bytes read. A
+manifest over `http://` is refused. A manifest read from a release or a URL
+names its artifacts beside it, by release or by https: a `local:`, `build:` or
+`http://` member source is refused. Only a manifest on this machine may name
+`local:` or `build:` sources.
 
 ```json
 {
@@ -74,6 +81,9 @@ casals release build --product realm --version 0.7.0 \
   --bundle frontend=dist/realm_frontend.tgz --checks checks.json -o casals-release.json
 casals release verify casals-release.json        # recomputes every hash beside it
 ```
+
+`verify` fails when it hashed nothing (no artifact beside the manifest or in
+`--dir`).
 
 ## Moving a stand
 

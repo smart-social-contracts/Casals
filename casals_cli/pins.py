@@ -41,7 +41,7 @@ from casals_cli.util import emit_error, emit_json, load_json_file, open_url
 # itself is release-key.asc beside this file.
 RELEASE_KEY_FINGERPRINT = "6B7B038DEB77849F1F615E67CA38831314D6AA09"
 RELEASE_KEY = Path(__file__).with_name("release-key.asc")
-LINE = re.compile(r"^([0-9a-f]{64})\s+\*?(\S+)\s*\((module|bundle)\)\s*$")
+LINE = re.compile(r"^([0-9a-f]{64})\s+\*?(\S+)\s*(?:\((module|bundle)\))?\s*$")
 SUMS_MAX = 1 << 20  # a checksum file or signature is a few KB
 REMOTE = ("release:", "https://", "http://")
 ALLOWED = "unsigned, allowed"
@@ -84,28 +84,33 @@ def signed_sums(owner: str, repo: str, tag: str, fetch, key: bytes, fingerprint:
     holds, else ``({}, why not, how)``: how is "unsigned" when the release has no signed checksum file (a clean 404
     for the file or its signature) and "failed" for anything else (a bad signature, another key, a check that could not
     be made)."""
-    base = f"https://github.com/{owner}/{repo}/releases/download/{tag}/"
+    return signed_checksums(f"https://github.com/{owner}/{repo}/releases/download/{tag}/",
+                            (f"checksums-{tag}.txt", "checksums.txt"), f"{owner}/{repo} {tag}", fetch, key, fingerprint)
+
+
+def signed_checksums(base: str, names, what: str, fetch, key: bytes, fingerprint: str) -> tuple[dict, str, str]:
+    """signed_sums for the first of ``names`` under ``base`` (a release, or the folder of an https file):
+    ``{(file, "module"|"bundle"|"file"): sha256}`` once its signature by ``fingerprint`` holds."""
     try:
-        for name in (f"checksums-{tag}.txt", "checksums.txt"):
+        for name in names:
             sums = fetch(base + name)
             if sums is not None:
                 break
         else:
-            return {}, f"{owner}/{repo} {tag} has no checksum file", "unsigned"
+            return {}, f"{what} has no checksum file", "unsigned"
         sig = fetch(base + name + ".asc")
     except Exception as exc:  # noqa: BLE001 - network or server: nothing was checked
-        return {}, f"{owner}/{repo} {tag}: the signed checksums could not be read ({exc})", "failed"
+        return {}, f"{what}: the signed checksums could not be read ({exc})", "failed"
     if sig is None:
-        return {}, f"{owner}/{repo} {tag}: {name} is not signed (no {name}.asc)", "unsigned"
+        return {}, f"{what}: {name} is not signed (no {name}.asc)", "unsigned"
     signer = gpg_signer(sums, sig, key)
     if signer != fingerprint:
-        return {}, (f"{owner}/{repo} {tag}: {name}.asc is not a valid signature by {fingerprint} "
-                    f"(got {signer or 'none'})"), "failed"
+        return {}, f"{what}: {name}.asc is not a valid signature by {fingerprint} (got {signer or 'none'})", "failed"
     lines = {}
     for raw in sums.decode("utf-8", "replace").splitlines():
         m = LINE.match(raw.strip())
         if m:
-            lines[(m.group(2), m.group(3))] = m.group(1)
+            lines[(m.group(2), m.group(3) or "file")] = m.group(1)
     return lines, "", ""
 
 

@@ -12,28 +12,6 @@ MODULE, BUNDLE = "11" * 32, "22" * 32
 BASE = "https://github.com/smart-social-contracts/Casals/releases/download/v1.0.0/"
 
 
-@pytest.fixture(scope="module")
-def signer(tmp_path_factory):
-    """A key of its own, in a keyring of its own, standing in for the release key."""
-    if not shutil.which("gpg"):
-        pytest.skip("no gpg")
-    home = str(tmp_path_factory.mktemp("gnupg"))
-    env = {**os.environ, "GNUPGHOME": home}
-    subprocess.run(["gpg", "--batch", "--passphrase", "", "--quick-gen-key", "Test Release <release@test.invalid>",
-                    "ed25519", "sign", "never"], env=env, check=True, capture_output=True)
-    fpr = next(line.split(":")[9] for line in subprocess.run(
-        ["gpg", "--batch", "--with-colons", "--list-keys"], env=env, check=True, capture_output=True,
-        text=True).stdout.splitlines() if line.startswith("fpr:"))
-    key = subprocess.run(["gpg", "--batch", "--armor", "--export", fpr], env=env, check=True, capture_output=True).stdout
-
-    def sign(data: bytes) -> bytes:
-        return subprocess.run(["gpg", "--batch", "--armor", "--detach-sign", "--local-user", fpr], input=data, env=env,
-                              check=True, capture_output=True).stdout
-
-    yield key, fpr, sign
-    subprocess.run(["gpgconf", "--kill", "all"], env=env, check=False, capture_output=True)
-
-
 def sheet(**rows):
     wasm = {"family": "casals-backend", "version": "1.0.0", "sha256": MODULE,
             "source": "release:smart-social-contracts/Casals@v1.0.0:casals-backend-v1.0.0.wasm.gz"}
