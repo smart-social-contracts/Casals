@@ -298,11 +298,16 @@ A **sheet** is a single declarative document describing the desired orchestra �
 `Sections ⊃ Stands ⊃ Canisters`, where each canister references an authorized WASM.
 The hello-world demo is `seed/sheets/demo.json` (`casals up seed/sheets/demo.json`).
 Each stand's backend (Motoko, Rust, Basilisk) is a Baton commander: `approve` /
-`reject` cast that stand's vote, and the shared page at
-`seed/assets/hello-world` lists the Baton's actions and calls them. Proposing
-stays with the team (`casals upgrade --wasm`). The sheet's `config` item writes
-the Baton id (`set_canister_config_json`); `/canister_ids.js` on each frontend
-is the stand's `files` entry.
+`reject` cast that stand's vote. The vote is the user's: `approve`, `reject` and
+`set_canister_config_json` answer only a controller of the backend or the owner a
+controller names (config key `owner`); anyone else, the anonymous principal
+included, is refused, and only a controller names the owner. The shared page at
+`seed/assets/hello-world` lists the Baton's actions and shows the command the
+owner runs to vote; it signs nothing itself. Proposing stays with the team
+(`casals upgrade --wasm`). The sheet's `config` item writes the Baton id and the
+owner (`set_canister_config_json`, `"owner": "$principal:operator"` in the demo);
+`/canister_ids.js` on each frontend is the stand's `files` entry. A copy of a
+template keeps this rule: a stand's vote must come from its user.
 
 The live sheet is **persistent**: it is stored in stable storage and survives
 restarts/upgrades. `set_sheet` edits + persists it; nothing changes on-chain

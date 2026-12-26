@@ -31,6 +31,11 @@ pytestmark = pytest.mark.skipif(
 pytest.importorskip("ic")
 pytest.importorskip("pocket_ic")
 from ic.candid import Types, decode, encode  # noqa: E402
+from ic.principal import Principal  # noqa: E402
+
+# A controller that is a plain test principal: the backend takes config from a controller (or its owner), never from
+# the anonymous principal.
+CONTROLLER = Principal.self_authenticating(b"made-up controller")
 
 
 @pytest.fixture(scope="module")
@@ -44,7 +49,9 @@ def backend():
         from pocket_ic import PocketIC
 
         pic = PocketIC()
-        cid = pic.create_canister()
+        pic.set_sender(CONTROLLER)
+        cid = pic.create_canister(settings={"controllers": [[CONTROLLER.to_str()]], "compute_allocation": [],
+                                            "memory_allocation": [], "freezing_threshold": []})
         pic.add_cycles(cid, 10**13)
         pic.install_code(cid, (tmp / "hello.wasm").read_bytes(), [])
         yield pic, cid
@@ -55,6 +62,7 @@ def backend():
 
 def _set(backend, args: str) -> None:
     pic, cid = backend
+    pic.set_sender(CONTROLLER)
     pic.update_call(cid, "set_canister_config_json", encode([{"type": Types.Text, "value": args}]))
 
 
