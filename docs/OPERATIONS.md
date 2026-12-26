@@ -417,6 +417,13 @@ A subdomain keeps `CNAME <host>.icp1.io`, with the same `_canister-id` and `_acm
 
 ## Off-chain cycle monitor
 
+On an `ic` network the hosted monitor is on unless the sheet says otherwise: `casals up` takes the environment's
+`monitor` block, else `https://service.ic-casals.tech`, reads the monitor's principal from `<url>/v1/service`, and
+registers the conductor with the service at the end of the run. That principal then reads the whole orchestra as a
+reader of the whole orchestra does, can see every canister's status, and may ask the conductor for top-ups within the
+policy and limits below. To leave it out, set `"monitor": false` in `environments.<env>` before the first `up`; a
+local network has none.
+
 Balance checks and auto top-ups can run in casals-monitor, a hosted service, instead of the conductor's timers. The hosted service is `https://service.ic-casals.tech` (staging: `https://service.staging.ic-casals.tech`). A self-hosted monitor works the same way; its origin has to be in `connect-src` in `frontend/static/.ic-assets.json5`, or the two fields below are filled by hand.
 
 In **Settings → Cycle operations**, choose **Off-chain monitor**, paste the service base URL, and click **Use this service**. The UI reads the principal from `GET /v1/service` and fills **Monitor service URL** (`<base>/v1/<this conductor>`) and **Monitor principal**. **Save** stores `monitor_enabled`, `monitor_principal`, and `monitor_service_url`, grants the monitor `status_visibility` on canisters the conductor still controls, and `POST`s `/v1/instances`. The status card shows `active`, `consent revoked`, or `unreachable`. **Register / check status** repeats that registration.
