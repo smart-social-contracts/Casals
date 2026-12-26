@@ -405,3 +405,49 @@ describe('controller grant', () => {
     assert.equal(rowAt(v, 'expires_at')[0].tone, 'warn');
   });
 });
+
+describe('without Casals\' records, the page says what it did not compare', () => {
+  // An unknown canister, a path outside the catalog, a key naming another file, a role and kind of another canister.
+  const odd = structuredClone(upgradePayload);
+  odd.targets[0].canister_id = 'qhbym-qaaaa-aaaaa-aaafq-cai';
+  odd.targets[0].registry_path = 'other/elsewhere.wasm.gz';
+  const oddRelease = structuredClone(releasePayload);
+  oddRelease.members[0].role = 'frontend';
+  oddRelease.members[0].kind = 'frontend';
+  const notRead = /could not be read/;
+
+  it('with the records, each difference is flagged and nothing says it was not compared', () => {
+    const up = batonActionView({ action_type: 'managed_upgrade', payload: odd }, ctx);
+    assert.ok(up.warnings.some((w) => /is not a canister Casals knows/.test(w)));
+    assert.ok(up.warnings.some((w) => /a store file Casals' catalog does not list/.test(w)));
+    assert.ok(!up.warnings.some((w) => notRead.test(w)));
+    const rel = batonActionView({ action_type: 'stand_release', payload: oddRelease }, ctx);
+    assert.ok(rel.warnings.some((w) => /Casals records as app-backend/.test(w)));
+    const grant = batonActionView({ action_type: 'controller_grant', payload: { ...structuredClone(grantPayload), targets: [CID_A, 'qhbym-qaaaa-aaaaa-aaafq-cai'] } }, ctx);
+    assert.ok(grant.warnings.some((w) => /^qhbym-qaaaa-aaaaa-aaafq-cai is not a canister Casals knows/.test(w)));
+    assert.ok(!grant.warnings.some((w) => notRead.test(w)));
+  });
+
+  it('without them, the view says once that the canisters and the catalog were not compared', () => {
+    for (const [kind, payload] of [['managed_upgrade', odd], ['stand_release', oddRelease]] as const) {
+      const v = batonActionView({ action_type: kind, payload }, {});
+      assert.equal(v.warnings.filter((w) => /records of its canisters could not be read/.test(w)).length, 1, kind);
+      assert.equal(v.warnings.filter((w) => /catalog could not be read/.test(w)).length, 1, kind);
+    }
+  });
+
+  it('a restore or a grant, which name no store file, says only that the canisters were not compared', () => {
+    for (const [kind, payload] of [['snapshot_restore', restorePayload], ['controller_grant', grantPayload]] as const) {
+      const v = batonActionView({ action_type: kind, payload: structuredClone(payload) }, { snapshots: ctx.snapshots });
+      assert.ok(v.warnings.some((w) => /records of its canisters could not be read/.test(w)), kind);
+      assert.ok(!v.warnings.some((w) => /catalog could not be read/.test(w)), kind);
+    }
+  });
+
+  it('with only one of the two, the other is said', () => {
+    const v = batonActionView({ action_type: 'managed_upgrade', payload: odd }, { canisters: ctx.canisters });
+    assert.ok(v.warnings.some((w) => /is not a canister Casals knows/.test(w)));
+    assert.ok(v.warnings.some((w) => /catalog could not be read/.test(w)));
+    assert.ok(!v.warnings.some((w) => /records of its canisters could not be read/.test(w)));
+  });
+});

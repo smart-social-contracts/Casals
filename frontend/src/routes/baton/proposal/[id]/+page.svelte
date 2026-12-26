@@ -47,6 +47,9 @@
     batonBakeWindowSeconds,
     batonPagePath,
     batonStatusClass,
+    comparisonLine,
+    comparisonSettled,
+    type RecordsRead,
   } from '$lib/batonProposalView';
   import { copyText } from '$lib/clipboard';
   import CopyButton from '$lib/components/CopyButton.svelte';
@@ -66,6 +69,11 @@
   const actionParam = $derived(decodeURIComponent($page.params.id ?? '').trim());
   const backHref = $derived(batonPagePath(canisterId));
   let known = $state<Pick<BatonViewContext, 'canisters' | 'wasms'>>({});
+  // Casals' canisters and catalog, which the view compares the action with: Approve waits for both reads to settle.
+  let canistersRead = $state<RecordsRead>('reading');
+  let catalogRead = $state<RecordsRead>('reading');
+  const compared = $derived(comparisonSettled(canistersRead, catalogRead));
+  const comparedLine = $derived(comparisonLine(canistersRead, catalogRead));
   let snapshots = $state<Record<string, KnownSnapshot[]> | undefined>(undefined);
   const approvalView = $derived(action ? batonActionView(action, {
     ...known,
@@ -94,7 +102,7 @@
   const alreadyApproved = $derived(!!action && $isAuthenticated && hasRecordedApproval(action, $principal));
   const canApprove = $derived(
     !!action && !!config && $isAuthenticated && !(action as { summary_cut?: boolean }).summary_cut
-      && batonCanApproveAction($principal, action, config, commanders),
+      && compared && batonCanApproveAction($principal, action, config, commanders),
   );
   const isRelease = $derived(isStandRelease(action));
   const relSteps = $derived(action && isRelease ? releaseSteps(action) : []);
@@ -190,13 +198,19 @@
 
   $effect(() => {
     if (!canisterId) return;
+    canistersRead = 'reading';
+    catalogRead = 'reading';
     void loadView().then((view) => {
       const row = view.orchestra.canisters.find((c) => c.canister_id === canisterId);
       releaseStand = row?.stand ?? '';
       recordedRelease = view.orchestra.stands.find((s) => s.name === releaseStand)?.release ?? '';
       known = { ...known, canisters: view.orchestra.canisters };
-    }).catch(() => {});
-    void wasmList().then((wasms) => { known = { ...known, wasms }; }).catch(() => {});
+      canistersRead = 'read';
+    }).catch(() => { canistersRead = 'failed'; });
+    void wasmList().then((wasms) => {
+      known = { ...known, wasms };
+      catalogRead = 'read';
+    }).catch(() => { catalogRead = 'failed'; });
   });
 
   // A restore loads a snapshot: its time, size and origin are part of what the approvers decide on.
@@ -261,7 +275,7 @@
 
   async function approve() {
     const id = get(identity);
-    if (!id || !action || !config) return;
+    if (!id || !action || !config || !compared) return;
     if (!batonCanApproveAction(id.getPrincipal().toText(), action, config, commanders)) {
       toasts.error('You cannot approve this proposal (not eligible, or you already approved)');
       return;
@@ -394,6 +408,9 @@
             <p class="text-xs text-primary-500">
               {progress.overridden ? 'This proposal\'s own policy' : `The Baton's ${progress.policyKind} policy`}: each approval counts its commander's weight{progress.required.length ? `; ${progress.missingRequired.length ? `still needs ${progress.missingRequired.join(', ')}` : 'every required approver approved'}` : ''}.
             </p>
+            {#if comparedLine}
+              <p class="text-xs {compared ? 'text-amber-800' : 'text-primary-500'}">{comparedLine}</p>
+            {/if}
             {#if approvalView?.warnings.length}
               <p class="text-xs text-amber-800">Read the {approvalView.warnings.length} point{approvalView.warnings.length === 1 ? '' : 's'} flagged below before you approve.</p>
             {/if}

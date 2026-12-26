@@ -14,6 +14,23 @@ export interface BatonActionView {
   payload?: unknown;
 }
 
+/** A read of the Casals records a proposal is compared with (its canisters, its catalog). */
+export type RecordsRead = 'reading' | 'read' | 'failed';
+
+/** Approving waits until every read has settled, read or failed: a click never comes before the comparison does. */
+export function comparisonSettled(...reads: RecordsRead[]): boolean {
+  return reads.every((r) => r === 'read' || r === 'failed');
+}
+
+/** What the page says beside Approve about the comparison: '' once both records were read. */
+export function comparisonLine(canisters: RecordsRead, catalog: RecordsRead): string {
+  if (!comparisonSettled(canisters, catalog)) return 'Reading Casals\' records to compare this proposal with them…';
+  const failed = [canisters === 'failed' ? 'its canisters' : '', catalog === 'failed' ? 'its catalog' : ''].filter(Boolean);
+  return failed.length
+    ? `Casals' records of ${failed.join(' and ')} could not be read: this proposal is shown in full, but not compared with them.`
+    : '';
+}
+
 /** `/baton/proposal/<actionId>?id=<baton canister>`. The canister query selects which stand Baton. */
 export function batonProposalPath(actionId: string, canisterId?: string): string {
   const id = encodeURIComponent(actionId.trim());

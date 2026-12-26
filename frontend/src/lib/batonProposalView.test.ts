@@ -8,6 +8,8 @@ import {
   batonPagePath,
   batonProposalPath,
   batonStatusClass,
+  comparisonLine,
+  comparisonSettled,
 } from './batonProposalView.ts';
 
 test('baton proposal paths keep the stand canister id', () => {
@@ -61,4 +63,16 @@ test('a record without action_type is named as the managed upgrade the Baton run
   const action = { payload: { targets: [{ canister_id: 'website', bundle_namespace: 'frontend/website/main' }] } };
   assert.equal(batonActionKind(action), 'managed_upgrade');
   assert.match(batonActionSummary(action), /^Upgrade website/);
+});
+
+test('approving waits until both reads of Casals\' records have settled, and a failed one is said', () => {
+  assert.equal(comparisonSettled('reading', 'read'), false);
+  assert.equal(comparisonSettled('read', 'reading'), false);
+  assert.equal(comparisonSettled('read', 'failed'), true);
+  assert.equal(comparisonSettled('failed', 'failed'), true);
+  assert.match(comparisonLine('reading', 'read'), /^Reading Casals' records/);
+  assert.equal(comparisonLine('read', 'read'), '');
+  assert.match(comparisonLine('failed', 'read'), /records of its canisters could not be read: this proposal is shown in full, but not compared/);
+  assert.match(comparisonLine('failed', 'failed'), /its canisters and its catalog could not be read/);
+  assert.match(comparisonLine('read', 'failed'), /records of its catalog could not be read/);
 });
