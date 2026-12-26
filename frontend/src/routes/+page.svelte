@@ -179,11 +179,15 @@
   function refusal(canister: CanisterRow, act: ConductorAct): string | null {
     return refusalCtx ? conductorRefusal(act, canister, refusalCtx) : null;
   }
+  /** Why the list on screen is the cached one: refreshing, or the refresh's error. '' once the conductor answered. */
+  let stale = $state('');
+
   const actionCtx = $derived({
     isController: $isController === true,
     allows: (row: ListRow, key: string) =>
       !!tree && !!$principal.trim() && canActOnStand(tree, row.section, row.stand, $principal, key),
     refusal: (row: ListRow, act: ConductorAct) => refusal(row.canister, act),
+    stale: stale || undefined,
   });
   const actions = $derived(listActionState(selectedRows, actionCtx));
   const refused = $derived(listActionReasons(selectedRows, actionCtx));
@@ -299,10 +303,13 @@
         loadView(),
         wasmList().catch(() => [] as Wasm[]),
       ]);
+      stale = '';
       writeCachedTree(backendCanisterId(), get(principal), tree, browserTreeStorage());
       void loadCycles();
     } catch (e: any) {
-      if (!opts.background || !tree) error = e?.message ?? String(e);
+      const why = e?.message ?? String(e);
+      if (opts.background && tree) stale = `Cached, not refreshed: ${why}`;
+      else error = why;
     } finally {
       loading = false;
     }
@@ -329,6 +336,7 @@
     const plan = orchestraOpenPlan(readCachedTree(backendCanisterId(), get(principal), browserTreeStorage()));
     if (plan.tree && 'orchestra' in plan.tree) {
       tree = plan.tree as unknown as OrchestraView;
+      stale = 'Cached: refreshing from the conductor…';
       loading = false;
       void load({ background: true });
     } else {
@@ -910,6 +918,14 @@
         <circle cx="12" cy="12" r="10" /><path stroke-linecap="round" d="M12 8v4m0 4h.01" />
       </svg>
       <span class="text-sm text-red-700">{error}</span>
+    </div>
+  {/if}
+  {#if stale && tree}
+    <div class="card border-amber-200 bg-amber-50 px-4 py-2 flex flex-wrap items-center gap-3" data-testid="stale-tree">
+      <span class="text-sm text-amber-800">{stale}. The toolbar's actions wait for a fresh list.</span>
+      {#if stale.startsWith('Cached, not refreshed')}
+        <button type="button" class="btn-secondary btn-sm" onclick={() => { stale = 'Cached: refreshing from the conductor…'; void load({ background: true }); }}>Retry</button>
+      {/if}
     </div>
   {/if}
 
