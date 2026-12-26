@@ -40,6 +40,13 @@ export interface MultisigViewContext {
   canisters?: Array<{ canister_id: string; name: string; stand?: string; content?: string; controllers?: string[] }>;
   /** The store catalog. */
   wasms?: Array<{ key: string; path: string; sha256: string }>;
+  /** The committee's signers and threshold now (list_signers): a signer change is shown against them. */
+  signers?: string[];
+  threshold?: number;
+  /** Each Baton's commanders now (list_commanders), by Baton id: a commander change is shown against them. */
+  batonCommanders?: Record<string, Array<{ principal: string; capabilities?: string[]; weight?: number }>>;
+  /** The proposal is decided: what it changed is past, so it is not compared with the present. */
+  decided?: boolean;
 }
 
 const DEPLOY_METHOD = 'content_deploy';
@@ -155,7 +162,7 @@ export const MULTISIG_BLURBS: Record<string, string> = {
   ManageSigners: 'Add or remove committee signers, or change how many approvals a proposal needs.',
   SetCanisterControllers: 'Replace the whole Internet Computer controller list of a canister with the list below.',
   UpdateBatonSettings: 'Add or remove Internet Computer controllers of a Baton canister.',
-  AddCommander: 'Make a principal a commander of a Baton, with the capabilities below.',
+  AddCommander: 'Make a principal a commander of a Baton, with the capabilities below; its approval weighs 1. A principal that is a commander already is replaced: its capabilities and weight become these.',
   RemoveCommander: 'Remove a commander from a Baton.',
   SetPolicy: 'Replace the Baton\'s commander policy: which delegates may add commanders without a proposal, and which capabilities they may give.',
   UpgradeBaton: 'Install the module below on a Baton canister, with the argument below.',
@@ -272,6 +279,76 @@ export function multisigActionSpecs(ctx: MultisigViewContext): Record<string, Sp
   };
 }
 
+/**
+ * A signer change against the committee as it is now, the way the committee applies it (main.mo ManageSigners: the
+ * additions, then the removals, then the new threshold, refused unless 1 <= threshold <= signers).
+ */
+function signerChangeRows(ctx: MultisigViewContext, at: Walk, p: Record<string, unknown>): ApprovalRow[] {
+  if (ctx.decided) return [];
+  if (!ctx.signers || ctx.threshold == null) {
+    at.warnings.push('The committee\'s signers and threshold now could not be read: this change is not shown against them.');
+    return [];
+  }
+  const add = Array.isArray(p.add) ? p.add.map(idText) : [];
+  const remove = Array.isArray(p.remove) ? p.remove.map(idText) : [];
+  const given = Array.isArray(p.new_threshold) && p.new_threshold.length ? Number(p.new_threshold[0]) : null;
+  const before = ctx.signers;
+  const joined = [...before];
+  for (const s of add) if (s && !joined.includes(s)) joined.push(s);
+  const after = joined.filter((s) => !remove.includes(s));
+  const th = given ?? ctx.threshold;
+  const list = (ids: string[]) => ids.map((id) => nameOf(ctx, id)).join('\n') || '(none)';
+  const rows: ApprovalRow[] = [
+    row(child(at, 'add'), 'Signers now', list(before), { long: before.length > 3 }),
+    row(child(at, 'remove'), 'Signers after', list(after), { long: after.length > 3, note: 'Added first, then removed, as the committee applies it.' }),
+  ];
+  const text = `${ctx.threshold} of ${before.length} now → ${th} of ${after.length} after`;
+  const at2 = child(at, 'new_threshold');
+  if (!after.length || th < 1 || th > after.length) {
+    rows.push(warn(at2, 'Threshold', text, 'The committee refuses a threshold below one or above the number of its signers, and an empty signer set: this proposal fails when it runs.'));
+  } else if (th < ctx.threshold) {
+    rows.push(warn(at2, 'Threshold', text, `The threshold goes down from ${ctx.threshold} to ${th}: fewer approvals run the committee's proposals${th === 1 ? ', and with one, any signer runs any proposal as soon as it is sent' : ''}.`));
+  } else {
+    rows.push(row(at2, 'Threshold', text));
+  }
+  return rows;
+}
+
+/** A commander change against the Baton's commanders now: AddCommander replaces one that exists, at weight 1. */
+function commanderChangeRows(ctx: MultisigViewContext, at: Walk, kind: string, p: Record<string, unknown>): ApprovalRow[] {
+  if (ctx.decided) return [];
+  const baton = idText(p.baton_id);
+  const who = idText(p.commander);
+  const now = baton ? ctx.batonCommanders?.[baton] : undefined;
+  if (!now) {
+    at.warnings.push(kind === 'AddCommander'
+      ? 'The Baton\'s commanders now could not be read: whether this replaces a commander, and the capabilities and weight it has, is not shown.'
+      : 'The Baton\'s commanders now could not be read: whether this principal is one of them is not shown.');
+    return [];
+  }
+  const caps = (c: { capabilities?: string[] }) => (c.capabilities ?? []).map((x) => shownText(String(x))).join(', ') || '(none)';
+  const line = (c: { principal: string; capabilities?: string[]; weight?: number }) => `${c.principal}: ${caps(c)} · weight ${c.weight ?? 1}`;
+  const existing = now.find((c) => c.principal === who);
+  const rows: ApprovalRow[] = [];
+  const here = child(at, 'commander');
+  let after = now.filter((c) => c.principal !== who);
+  if (kind === 'AddCommander') {
+    const given = Array.isArray(p.capabilities) ? p.capabilities.map(String) : [];
+    if (existing) {
+      const w = existing.weight ?? 1;
+      rows.push(warn(here, 'Replaces', line(existing),
+        `${who} is a commander of this Baton already: it is replaced, so its capabilities become the ones below and its approval weighs 1${w !== 1 ? ` instead of ${w}` : ''}.`));
+    } else {
+      rows.push(row(here, 'New commander', who, { note: 'Its approval weighs 1.' }));
+    }
+    after = [...after, { principal: who, capabilities: given, weight: 1 }];
+  } else if (!existing) {
+    rows.push(warn(here, 'Not a commander', who, `${who} is not a commander of this Baton now: removing it changes nothing.`));
+  }
+  rows.push(row(here, 'Commanders after', after.map(line).join('\n') || '(none)', { long: after.length > 3 }));
+  return rows;
+}
+
 export function multisigActionKind(action: unknown): string {
   const rec = asRecord(action);
   return rec ? Object.keys(rec)[0] ?? '' : '';
@@ -362,6 +439,8 @@ export function multisigActionView(action: unknown, ctx: MultisigViewContext = {
           { note: 'Casals\' record of the controllers can be out of date: the list above is what the canister will have.' }));
       }
     }
+    if (kind === 'ManageSigners') rows.push(...signerChangeRows(ctx, at, p));
+    if (kind === 'AddCommander' || kind === 'RemoveCommander') rows.push(...commanderChangeRows(ctx, at, kind, p));
     blocks.push({ title: kind, rows });
   }
   return finishView(kind, summaryOf(ctx, kind, p), blurb, blocks, at, extra);

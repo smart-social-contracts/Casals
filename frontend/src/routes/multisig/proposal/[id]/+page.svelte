@@ -25,6 +25,7 @@
   } from '$lib/multisigProposalView';
   import { resolveMultisigCanisterId } from '$lib/resolveMultisigId';
   import { committeeStandingLine } from '$lib/batonProposalView';
+  import { batonListCommanders } from '$lib/batonClient';
   import { toasts } from '$lib/stores/toast';
 
   let canisterId = $state('');
@@ -44,7 +45,15 @@
   const backHref = $derived(committeePagePath(committeeQuery));
   const isSigner = $derived($isAuthenticated && signers.includes($principal));
   let viewCtx = $state<MultisigViewContext>({ conductorId: backendCanisterId() });
-  const approvalView = $derived(proposal ? multisigActionView(proposal.action, viewCtx) : null);
+  // A pending signer or commander change is shown against the committee and the Baton as they are now.
+  let batonCommanders = $state<MultisigViewContext['batonCommanders']>(undefined);
+  const approvalView = $derived(proposal ? multisigActionView(proposal.action, {
+    ...viewCtx,
+    signers,
+    threshold,
+    batonCommanders,
+    decided: proposal.status !== 'pending',
+  }) : null);
   const kind = $derived(proposal ? actionKind(proposal.action) : '');
   const blurb = $derived(approvalView?.blurb ?? '');
   const summary = $derived(approvalView?.summary ?? '');
@@ -60,6 +69,17 @@
       orchestraCommittee = view.orchestra.multisig_id ?? '';
     }).catch(() => {});
     void wasmList().then((wasms) => { viewCtx = { ...viewCtx, wasms }; }).catch(() => {});
+  });
+  // The commanders of the Baton a pending commander change names: unread, the view says it could not compare.
+  let commandersFor = '';
+  $effect(() => {
+    const kind = proposal ? actionKind(proposal.action) : '';
+    if (!proposal || proposal.status !== 'pending' || (kind !== 'AddCommander' && kind !== 'RemoveCommander')) return;
+    const payload = (proposal.action as Record<string, { baton_id?: { toText?: () => string } }>)[kind];
+    const baton = payload?.baton_id?.toText?.() ?? '';
+    if (!baton || commandersFor === baton) return;
+    commandersFor = baton;
+    void batonListCommanders(baton).then((list) => { batonCommanders = { [baton]: list }; }).catch(() => { batonCommanders = undefined; });
   });
   const trail = $derived(proposal ? eventsForProposal(events, proposal.id) : []);
   const approvals = $derived(proposal?.approvals ?? []);

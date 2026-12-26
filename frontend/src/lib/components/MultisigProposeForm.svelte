@@ -20,6 +20,7 @@
     multisigPropose,
     type MultisigActionType,
   } from '$lib/multisigClient';
+  import { BATON_CAPABILITIES, batonListCommanders } from '$lib/batonClient';
   import { batonForStand } from '$lib/orchestraGovernance';
   import { findStandForCanister } from '$lib/orchestrationNav';
   import { catalogForTarget, defaultInstallArg, pathUnderNamespace, storeKey } from '$lib/wasmStorePath';
@@ -59,6 +60,8 @@
   let newThreshold = $state('');
   let batonId = $state('');
   let commander = $state('');
+  // The capabilities an added commander gets: the proposer ticks them, none is preselected.
+  let commanderCaps = $state<Record<string, boolean>>({});
   let standName = $state('');
   let destroyIdsText = $state('');
 
@@ -426,6 +429,7 @@
     newThreshold = '';
     batonId = '';
     commander = '';
+    commanderCaps = {};
     standName = '';
     destroyIdsText = '';
     clearControllerFetchState();
@@ -450,12 +454,13 @@
   }
 
   /** What the review compares the action with: the same context the proposal's page gives its approvers. */
-  function viewContext(): MultisigViewContext {
+  function viewContext(now: Pick<MultisigViewContext, 'signers' | 'threshold' | 'batonCommanders'> = {}): MultisigViewContext {
     return {
       conductorId: backendCanisterId(),
       storeId: storeId || (loadedTree ?? tree)?.orchestra.store_id || undefined,
       canisters: allRows,
       wasms: catalog.length ? catalog : undefined,
+      ...now,
     };
   }
 
@@ -502,7 +507,7 @@
         current_controllers: controllers.join('\n'),
         baton_id: batonId,
         commander,
-        capabilities: 'propose:managed_upgrade',
+        capabilities: BATON_CAPABILITIES.filter((c) => commanderCaps[c]).join('\n'),
         policy_json: '{}',
         add_controllers: '',
         remove_controllers: '',
@@ -526,17 +531,30 @@
         if (live) change = listChange(live, after);
         else changeNote = 'The canister\'s list could not be read from the Internet Computer just now, so this is not compared with it: the list above replaces whatever the canister has when the proposal runs.';
       }
+      // The committee and, for a commander change, the Baton as they are now: unread, the view says so.
+      const now: Pick<MultisigViewContext, 'signers' | 'threshold' | 'batonCommanders'> = {};
       let threshold: number | null = null;
       try {
-        threshold = (await multisigListSigners(canisterId)).threshold;
+        const row = await multisigListSigners(canisterId);
+        threshold = row.threshold;
+        now.signers = row.signers;
+        now.threshold = row.threshold;
       } catch {
         threshold = null;
+      }
+      const baton = batonId.trim();
+      if ((actionType === 'AddCommander' || actionType === 'RemoveCommander') && baton) {
+        try {
+          now.batonCommanders = { [baton]: await batonListCommanders(baton) };
+        } catch {
+          // left out: the review says the Baton's commanders could not be read
+        }
       }
       const nameOf = (id: string) => allRows.find((c) => c.canister_id === id)?.name ?? '';
       confirmTyped = '';
       review = {
         action,
-        view: multisigActionView(action, viewContext()),
+        view: multisigActionView(action, viewContext(now)),
         change,
         changeNote,
         confirm: confirmationFor(action as Record<string, unknown>, nameOf),
@@ -860,6 +878,21 @@
         <input id="ms-baton" class="input text-xs font-mono" bind:value={batonId} placeholder="aaaaa-aa" />
         <label class="label" for="ms-cmd">Commander</label>
         <input id="ms-cmd" class="input text-xs font-mono" bind:value={commander} placeholder="aaaaa-aa" />
+        {#if actionType === 'AddCommander'}
+          <p class="label">Capabilities</p>
+          <div class="space-y-1">
+            {#each BATON_CAPABILITIES as cap (cap)}
+              <label class="flex items-center gap-2 text-xs font-mono">
+                <input type="checkbox" bind:checked={commanderCaps[cap]} />
+                {cap}
+              </label>
+            {/each}
+          </div>
+          <p class="text-xs text-[var(--color-text-secondary)]">
+            A principal that is a commander of this Baton already is replaced: its capabilities become these, and its
+            approval weighs 1. The review shows what it has now.
+          </p>
+        {/if}
       {/if}
 
       {#if error}
