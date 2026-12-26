@@ -9,7 +9,7 @@
   import { currentUpload, startUpload } from '$lib/uploadJob.svelte';
   import { PROPERTIES_FILE, resolvedHeaderNames } from '$lib/assetProperties';
   import { readFile, readFolder } from '$lib/uploadPick';
-  import { catalogKey, compare, problems, sizeOf, targetOf, type Picked, type PickedWasm } from '$lib/uploadPlan';
+  import { catalogKey, compare, othersRefusal, problems, sizeOf, targetOf, type Picked, type PickedWasm } from '$lib/uploadPlan';
   import { listStore } from '$lib/wasmStoreClient';
   import { formatBytes } from '$lib/wasmStorePath';
 
@@ -28,7 +28,15 @@
 
   const running = $derived(currentUpload()?.phase === 'running' ? currentUpload() : null);
   const plans = $derived(store ? picked.map((p) => compare(p, store!)) : []);
-  const blocked = $derived(problems(picked));
+  // A pick is blocked by a missing name, a bad or taken target, or an upload that would remove other bundles' files.
+  const blocked = $derived.by(() => {
+    const out = problems(picked);
+    picked.forEach((p, i) => {
+      const refusal = plans[i] ? othersRefusal(plans[i]) : null;
+      if (refusal && !out[p.id]) out[p.id] = refusal;
+    });
+    return out;
+  });
   const toSend = $derived(plans.reduce((n, c) => n + c.bytes, 0));
   const mayPin = $derived($canAuthorize !== false);
   const ready = $derived(!!picked.length && !!store && !reading && !Object.keys(blocked).length && !sending && !running);

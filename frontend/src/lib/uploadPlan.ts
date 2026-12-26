@@ -107,6 +107,36 @@ export interface Comparison {
   /** Bundles: `.casals-assets.json` written, unchanged, kept from an earlier upload (this bundle has no policy: it
    *  is never removed here), or neither. */
   properties?: 'write' | 'same' | 'kept' | 'none';
+  /** Bundles: other bundles under the namespace whose files the upload would remove; it is refused then. */
+  others?: { namespace: string; files: number }[];
+}
+
+/**
+ * Other bundles under `ns` in the store: each folder below it that holds an `index.html` of its own (every bundle has
+ * one at its root) and none of the uploaded bundle's files, with the files of it that `remove` would delete.
+ */
+export function bundlesUnder(ns: string, existing: Record<string, string>, incoming: string[], remove: string[]): { namespace: string; files: number }[] {
+  const mine = new Set(incoming.flatMap((p) => p.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))));
+  const roots = Object.keys(existing)
+    .filter((p) => p.endsWith('/index.html'))
+    .map((p) => p.slice(0, -'/index.html'.length))
+    .filter((dir) => !mine.has(dir))
+    .sort((a, b) => a.length - b.length);
+  const out: { namespace: string; files: number }[] = [];
+  for (const dir of roots) {
+    if (out.some((o) => dir.startsWith(`${o.namespace.slice(ns.length + 1)}/`))) continue; // inside one already counted
+    const files = remove.filter((p) => p.startsWith(`${dir}/`)).length;
+    if (files) out.push({ namespace: `${ns}/${dir}`, files });
+  }
+  return out;
+}
+
+/** The pick's refusal when its upload would remove other bundles' files. */
+export function othersRefusal(c: Comparison): string | null {
+  if (!c.others?.length) return null;
+  const list = c.others.map((o) => `${o.namespace} (${o.files} file${o.files === 1 ? '' : 's'})`).join(', ');
+  return `Sending this would remove the files of other bundles under this namespace: ${list}. Upload it to a namespace ` +
+    'of its own (like frontend/my-app/1.0.0), or delete those bundles first on the Artifacts page, which checks what uses them.';
 }
 
 /** The store client sends 1 MiB a call (wasmStoreClient). */
@@ -143,6 +173,7 @@ export function compare(p: Picked, store: Record<string, string>): Comparison {
     remove: diff.delete,
     unchanged: diff.unchanged.length,
     properties,
+    others: bundlesUnder(ns, existing, files.map((f) => f.path), diff.delete),
   };
 }
 
