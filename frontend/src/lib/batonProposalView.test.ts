@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  actionIdOfParam,
   batonActionBlurb,
   batonActionKind,
   batonActionSummary,
@@ -75,4 +76,14 @@ test('approving waits until both reads of Casals\' records have settled, and a f
   assert.match(comparisonLine('failed', 'read'), /records of its canisters could not be read: this proposal is shown in full, but not compared/);
   assert.match(comparisonLine('failed', 'failed'), /its canisters and its catalog could not be read/);
   assert.match(comparisonLine('read', 'failed'), /records of its catalog could not be read/);
+});
+
+test('a proposal\'s URL opens the action it names, whatever characters its id holds', () => {
+  for (const id of ['x-%41', '50%', 'a/b?c#d', 'release app@2', ' padded ', 'plain-1']) {
+    const path = batonProposalPath(id, 'aaaaa-aa');
+    const segment = path.slice('/baton/proposal/'.length, path.indexOf('?'));
+    // SvelteKit decodes the path segment once before the page reads params.id.
+    assert.equal(actionIdOfParam(decodeURIComponent(segment)), id);
+  }
+  assert.equal(actionIdOfParam(undefined), '');
 });

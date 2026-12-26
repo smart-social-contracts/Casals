@@ -31,9 +31,17 @@ export function comparisonLine(canisters: RecordsRead, catalog: RecordsRead): st
     : '';
 }
 
+/**
+ * The action id a proposal's URL names: SvelteKit has already decoded the path segment once, as batonProposalPath
+ * encoded it once. Taken as it is (not decoded again, not trimmed): `x-%41` is the action `x-%41`, never `x-A`.
+ */
+export function actionIdOfParam(param: string | undefined): string {
+  return param ?? '';
+}
+
 /** `/baton/proposal/<actionId>?id=<baton canister>`. The canister query selects which stand Baton. */
 export function batonProposalPath(actionId: string, canisterId?: string): string {
-  const id = encodeURIComponent(actionId.trim());
+  const id = encodeURIComponent(actionId);
   const cid = (canisterId ?? '').trim();
   return cid ? `/baton/proposal/${id}?id=${encodeURIComponent(cid)}` : `/baton/proposal/${id}`;
 }

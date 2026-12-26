@@ -43,6 +43,7 @@
     type PipelineLogLine,
   } from '$lib/batonPipelineLog';
   import {
+    actionIdOfParam,
     batonActionKind,
     batonBakeWindowSeconds,
     batonPagePath,
@@ -66,7 +67,7 @@
   let pipelineStatus = $state('');
 
   const canisterId = $derived(($page.url.searchParams.get('id') ?? '').trim());
-  const actionParam = $derived(decodeURIComponent($page.params.id ?? '').trim());
+  const actionParam = $derived(actionIdOfParam($page.params.id));
   const backHref = $derived(batonPagePath(canisterId));
   let known = $state<Pick<BatonViewContext, 'canisters' | 'wasms'>>({});
   // Casals' canisters and catalog, which the view compares the action with: Approve waits for both reads to settle.
