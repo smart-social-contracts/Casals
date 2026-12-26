@@ -14,6 +14,7 @@ The sheet builds the orchestra once (`casals up`); a release is an operation.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import time
@@ -114,31 +115,47 @@ def repin_templates(ic, backend_id: str, sections: list[dict], ns: str, sha: str
     return rows
 
 
-def _clip(text: Any, n: int = 200) -> str:
-    text = text if isinstance(text, str) else json.dumps(text, sort_keys=True)
-    return text if len(text) <= n else text[:n] + "…"
+def _full(value: Any) -> str:
+    """``value`` whole: text as it is, anything else as JSON. Nothing a controller vouches for is cut short."""
+    return value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+
+
+REVIEWED_MEMBER_KEYS = ("name", "wasm", "install_arg", "controllers", "config")
+
+
+def template_sha256(template: dict) -> str:
+    """The sha256 of the template as saved (its canonical JSON): the review ends with it."""
+    return hashlib.sha256(json.dumps(template, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def template_review(template: dict) -> list[str]:
-    """What a controller vouches for when it saves ``template`` as its own: the commanders it gives on every stand it
-    builds, and each member's code, install argument, controllers and config calls (the conductor runs those as
-    itself)."""
+    """What a controller vouches for when it saves ``template`` as its own, every field in full: the commanders it
+    gives on every stand it builds, each member's code, install argument, controllers and config calls (the conductor
+    runs those as itself), any other field of a member or of the template, and the template's sha256."""
     lines = []
     for g in template.get("commanders") or []:
         g = g if isinstance(g, dict) else {}
-        lines.append(f"commander {g.get('principal')}: {', '.join(map(str, g.get('permissions') or [])) or 'nothing'}")
+        lines.append(f"commander {g.get('principal')}: {', '.join(map(str, g.get('permissions') or [])) or 'nothing'}"
+                     + "".join(f"; {k} {_full(v)}" for k, v in sorted(g.items()) if k not in ("principal", "permissions")))
     for m in template.get("canisters") or []:
         name = m.get("name") if isinstance(m, dict) else "?"
-        m = m if isinstance(m, dict) else {}
+        m = m if isinstance(m, dict) else {"value": m}
         lines.append(f"{name}: {m.get('wasm') or 'no wasm'}"
-                     + (f", install argument {_clip(m['install_arg'])}" if m.get("install_arg") else ""))
+                     + (f", install argument {_full(m['install_arg'])}" if m.get("install_arg") else ""))
         if m.get("controllers"):
             lines.append(f"{name} controllers: {', '.join(map(str, m['controllers']))}")
         for call in m.get("config") or []:
-            call = call if isinstance(call, dict) else {}
+            call = call if isinstance(call, dict) else {"arg": call}
             lines.append(f"{name} config call: {call.get('canister') or '$this'} {call.get('method')} "
-                         f"{_clip(call.get('arg', ''))}")
-    return lines or ["no commanders and no members"]
+                         f"{_full(call.get('arg', ''))}"
+                         + "".join(f"; {k} {_full(v)}" for k, v in sorted(call.items())
+                                   if k not in ("canister", "method", "arg")))
+        for key in sorted(k for k in m if k not in REVIEWED_MEMBER_KEYS):
+            lines.append(f"{name} {key}: {_full(m[key])}")
+    for key in sorted(k for k in template if k not in ("commanders", "canisters")):
+        lines.append(f"template {key}: {_full(template[key])}")
+    lines = lines or ["no commanders and no members"]
+    return lines + [f"template sha256 {template_sha256(template)}: what is saved is exactly what is shown"]
 
 
 def resave_templates(ic, backend_id: str, view: dict, sections: list[str], controllers: list[str],
