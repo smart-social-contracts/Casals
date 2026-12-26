@@ -14,7 +14,7 @@ def built_once(tmp_path, monkeypatch):
     (tmp_path / "sheet" / "ui" / "old.js").write_text("old")
     path = cli_kit.write(root, cli_kit.sheet())
     ic, store = cli_kit.chain(root)
-    up.run_up(ic, path, "local", project_root=root, sheet=cli_kit.sheet())
+    up.run_up(ic, path, "local", yes=True, project_root=root, sheet=cli_kit.sheet())
     # the orchestra is not built yet (a resumed up), and the sheet's sources have changed since
     ic.queries[("new-canister-001", "orchestra_get")] = {"ok": True, "canisters": [], "built_at": None}
     os.remove(os.path.join(root, "ui", "old.js"))

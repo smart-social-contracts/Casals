@@ -81,7 +81,7 @@ def test_up_publishes_nothing_a_link_points_at(tmp_path, monkeypatch):
     path = cli_kit.write(root, doc)
     ic, store = cli_kit.chain(root)
     with pytest.raises(BundleError, match="symbolic link"):
-        up.run_up(ic, path, "local", project_root=root, sheet=doc)
+        up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc)
     assert not [k for k in store.files if k.endswith(("key.txt", "env.txt"))]
     for dirpath, _, files in os.walk(tmp_path / "home"):
         assert "key.txt" not in files and "env.txt" not in files, dirpath

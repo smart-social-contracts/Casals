@@ -68,5 +68,5 @@ def test_up_refuses_the_sheet_and_writes_nothing(tmp_path, monkeypatch):
     path = cli_kit.write(root, doc)
     ic, _ = cli_kit.chain(root)
     with pytest.raises(RuntimeError, match="sheet validation failed"):
-        up.run_up(ic, path, "local", project_root=root, sheet=doc)
+        up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc)
     assert not any("planted" in dirs for _, dirs, _ in os.walk(tmp_path))

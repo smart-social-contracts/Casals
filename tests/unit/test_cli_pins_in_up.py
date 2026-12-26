@@ -27,7 +27,7 @@ def test_a_remote_row_without_a_pin_stops_up_before_anything_is_created(tmp_path
     path = cli_kit.write(root, doc)
     ic, store = cli_kit.chain(root)
     with pytest.raises(RuntimeError, match=r"(?s)refused on prod .*extra@1.0.0: pins no sha256"):
-        up.run_up(ic, path, "prod", project_root=root, sheet=doc)
+        up.run_up(ic, path, "prod", yes=True, project_root=root, sheet=doc)
     assert nothing_created(ic) and store.files == {}
 
 
@@ -42,7 +42,7 @@ def test_up_lists_each_local_builds_sha256_and_installs_those_bytes(tmp_path, mo
     doc = on_main(cli_kit.sheet())
     path = cli_kit.write(root, doc)
     ic, store = cli_kit.chain(root)
-    up.run_up(ic, path, "prod", project_root=root, sheet=doc)
+    up.run_up(ic, path, "prod", yes=True, project_root=root, sheet=doc)
     out = capsys.readouterr()
     text = out.out + out.err
     hello = hashlib.sha256(cli_kit.WASMS["hello.wasm"]).hexdigest()
@@ -73,7 +73,7 @@ def test_an_unsigned_release_row_needs_the_flag_naming_it(tmp_path, monkeypatch)
     ic, _ = cli_kit.chain(root)
     monkeypatch.setattr(pins, "fetch_url", lambda url: None)  # no checksum file at all
     with pytest.raises(RuntimeError, match="--allow-unsigned ic-frontend@1.0.1"):
-        up.run_up(ic, path, "prod", project_root=root, sheet=doc)
+        up.run_up(ic, path, "prod", yes=True, project_root=root, sheet=doc)
     assert nothing_created(ic)
     verdicts = up.check_registry(doc, path, "prod", root, allow_unsigned=["ic-frontend@1.0.1"], dry_run=True)
     assert [v["detail"] for v in verdicts if v["row"] == "ic-frontend@1.0.1"][0].startswith(

@@ -39,6 +39,13 @@ network funds. Outside an `icp` project (an empty directory after
 `pip install ic-casals`), `--local` writes the replica a project under
 `$CASALS_HOME/replica` (default `~/.casals/replica`), on `:8000`.
 
+Before it creates anything, `casals up` prints its plan: the conductor's
+canisters, each canister with its code, controllers, install argument, config
+calls and files, every grant, the monitor, and each registry row with its pin.
+On a terminal it then asks; `--yes` builds without asking, and without a
+terminal it stops unless `--yes` is given. `--dry-run` prints the plan, also
+before a conductor exists, and changes nothing.
+
 `casals up` prints a short step log and ends with the UI address. The full
 log is one file per run under `$CASALS_HOME/logs` (default `~/.casals/logs`);
 `--verbose` also prints it on the terminal, and `--json` prints the result

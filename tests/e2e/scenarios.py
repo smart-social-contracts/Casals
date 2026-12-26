@@ -24,7 +24,7 @@ def check_controllers(o) -> None:
 
 
 def fresh(o) -> None:
-    o.casals("up", o.sheet_path)
+    o.casals("up", o.sheet_path, "--yes")
     view = o.view()
     unready = [c["name"] for c in view["canisters"] if c["status"] != "ready"]
     if unready or not view["built_at"]:
@@ -34,7 +34,7 @@ def fresh(o) -> None:
 
 def idempotent(o) -> None:
     ids, hashes = o.ids(), o.hashes()
-    if not o.casals("up", o.sheet_path).get("built"):
+    if not o.casals("up", o.sheet_path, "--yes").get("built"):
         raise Fail("a second up did not report the orchestra as built")
     if o.ids() != ids or o.hashes() != hashes:
         raise Fail("a second up changed canisters")

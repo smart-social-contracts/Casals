@@ -29,7 +29,7 @@ def test_a_conductor_module_that_fails_its_pin_installs_nothing(tmp_path, monkey
     path = cli_kit.write(root, doc)
     ic, _ = cli_kit.chain(root)
     with pytest.raises(ValueError, match="sha256 mismatch"):
-        up.run_up(ic, path, "local", project_root=root, sheet=doc)
+        up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc)
     assert installs(ic) == []
 
 
@@ -40,7 +40,7 @@ def test_a_store_module_that_fails_its_pin_stops_before_the_backend_is_installed
     path = cli_kit.write(root, doc)
     ic, _ = cli_kit.chain(root)
     with pytest.raises(ValueError, match="sha256 mismatch"):
-        up.run_up(ic, path, "local", project_root=root, sheet=doc)
+        up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc)
     assert installs(ic) == []
 
 
@@ -52,7 +52,7 @@ def test_a_row_that_does_not_resolve_installs_nothing(tmp_path, monkeypatch):
     path = cli_kit.write(root, doc)
     ic, _ = cli_kit.chain(root)
     with pytest.raises(FileNotFoundError):
-        up.run_up(ic, path, "local", project_root=root, sheet=doc)
+        up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc)
     assert installs(ic) == []
 
 
@@ -63,7 +63,7 @@ def test_without_a_row_the_checkout_build_is_installed(tmp_path, monkeypatch):
     doc["registry"]["wasms"] = [w for w in doc["registry"]["wasms"] if w["family"] != "casals-backend"]
     path = cli_kit.write(root, doc)
     ic, _ = cli_kit.chain(root)
-    up.run_up(ic, path, "local", project_root=root, sheet=doc)
+    up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc)
     assert [args[1] for op, args, _ in ic.calls if op == "install_wasm"][0] == build
 
 
@@ -73,6 +73,6 @@ def test_a_pinned_module_is_installed_from_its_row(tmp_path, monkeypatch):
     doc = cli_kit.sheet()
     path = cli_kit.write(root, doc)
     ic, _ = cli_kit.chain(root)
-    up.run_up(ic, path, "local", project_root=root, sheet=doc)
+    up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc)
     first = [args[1] for op, args, _ in ic.calls if op == "install_wasm"][0]
     assert ".basilisk" not in first

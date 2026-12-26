@@ -40,7 +40,7 @@ def test_an_orchestra_reference_in_bindings_is_refused(tmp_path, monkeypatch):
     another_orchestra(ic)
     doc, path = adopting(root, "$orchestra:gos/realm-backend")
     with pytest.raises(RuntimeError, match="named by its id"):
-        up.run_up(ic, path, "local", project_root=root, sheet=doc, adopt=True)
+        up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc, adopt=True)
     assert added(ic, OTHERS) == [] and ic.controllers[OTHERS] == [ic.deployer]
     assert not [c for c in ic.calls if c[0] in ("create_detached", "install_wasm")]
 
@@ -59,7 +59,7 @@ def test_a_canister_of_another_bound_orchestra_is_refused(tmp_path, monkeypatch)
     another_orchestra(ic)
     doc, path = adopting(root, OTHERS)
     with pytest.raises(RuntimeError, match="belong to another orchestra bound on this machine.*gos local"):
-        up.run_up(ic, path, "local", project_root=root, sheet=doc, adopt=True)
+        up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc, adopt=True)
     assert added(ic, OTHERS) == [] and ic.controllers[OTHERS] == [ic.deployer]
     assert not [c for c in ic.calls if c[0] in ("create_detached", "install_wasm")]  # refused before anything
 
@@ -70,7 +70,7 @@ def test_another_orchestras_conductor_is_refused_too(tmp_path, monkeypatch):
     another_orchestra(ic)
     doc, path = adopting(root, OTHER_CONDUCTOR)
     with pytest.raises(RuntimeError, match="another orchestra"):
-        up.run_up(ic, path, "local", project_root=root, sheet=doc, adopt=True)
+        up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc, adopt=True)
 
 
 def test_without_a_terminal_or_adopt_nothing_is_added(tmp_path, monkeypatch, capsys):
@@ -80,7 +80,7 @@ def test_without_a_terminal_or_adopt_nothing_is_added(tmp_path, monkeypatch, cap
     doc, path = adopting(root, THEIRS)
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
     with pytest.raises(RuntimeError, match="pass --adopt"):
-        up.run_up(ic, path, "local", project_root=root, sheet=doc)
+        up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc)
     assert added(ic, THEIRS) == []
     assert not [c for c in ic.calls if c[0] in ("create_detached", "install_wasm")]
     shown = capsys.readouterr()
@@ -95,7 +95,7 @@ def test_a_no_adds_nothing(tmp_path, monkeypatch):
     doc, path = adopting(root, THEIRS)
     asked = []
     with pytest.raises(RuntimeError, match="not confirmed"):
-        up.run_up(ic, path, "local", project_root=root, sheet=doc, ask=lambda q: asked.append(q) or False)
+        up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc, ask=lambda q: asked.append(q) or False)
     assert asked and added(ic, THEIRS) == []
 
 
@@ -104,7 +104,7 @@ def test_a_yes_adds_the_conductor(tmp_path, monkeypatch):
     ic, _ = cli_kit.chain(root)
     ic.controllers[THEIRS] = [ic.deployer]
     doc, path = adopting(root, THEIRS)
-    up.run_up(ic, path, "local", project_root=root, sheet=doc, ask=lambda q: True)
+    up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc, ask=lambda q: True)
     assert added(ic, THEIRS) == [{"add_controllers": [NEW]}]
 
 
@@ -113,7 +113,7 @@ def test_adopt_answers_without_asking(tmp_path, monkeypatch):
     ic, _ = cli_kit.chain(root)
     ic.controllers[THEIRS] = [ic.deployer]
     doc, path = adopting(root, THEIRS)
-    up.run_up(ic, path, "local", project_root=root, sheet=doc, adopt=True,
+    up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc, adopt=True,
               ask=lambda q: pytest.fail("asked although --adopt"))
     assert added(ic, THEIRS) == [{"add_controllers": [NEW]}]
 

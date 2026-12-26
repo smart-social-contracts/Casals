@@ -78,11 +78,13 @@ def _build_parser() -> argparse.ArgumentParser:
 
     up_p = sub.add_parser("up", help="build (or resume building) an orchestra from casals.json")
     up_p.add_argument("sheet", help="orchestra name in casals.json, or a path to a sheet file")
-    up_p.add_argument("--yes", "-y", action="store_true", help="reserved; `up` never asks")
+    up_p.add_argument("--yes", "-y", action="store_true",
+                      help="build without asking once the plan is printed (it does not answer --adopt's question)")
     up_p.add_argument("--adopt", action="store_true",
                       help="add the conductor as a controller of the adopted canisters `up` lists, without asking "
                            "(--yes does not answer this)")
-    up_p.add_argument("--dry-run", action="store_true", help="list what `up` would create; change nothing")
+    up_p.add_argument("--dry-run", action="store_true",
+                      help="print the plan, also before a conductor exists, and what the store would get; change nothing")
     up_p.add_argument("--allow-unsigned", action="append", default=[], metavar="FAMILY@VERSION",
                        help="off a local network: install this release row (its exact family@version, which pins a "
                             "sha256) although its release has no signed checksum file; repeatable")
@@ -279,7 +281,7 @@ def main(argv: list[str] | None = None) -> None:
             args.sheet_name = str(sheet.get("name") or args.sheet)
             result = up.run_up(ic, sheet_path, args.env, dry_run=args.dry_run, conductor_override=args.conductor,
                                project_root=root, bootstrap=args.bootstrap, verbose=args.verbose, sheet=sheet,
-                               adopt=args.adopt, allow_unsigned=args.allow_unsigned)
+                               adopt=args.adopt, allow_unsigned=args.allow_unsigned, yes=args.yes)
             emit_json(result)
         elif cmd == "upgrade" and args.release:
             release.cmd_upgrade_release(ic, args, root)

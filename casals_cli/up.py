@@ -274,7 +274,7 @@ def hand_off_conductor(ic, sheet: dict, bindings: Bindings, deployer: str, view:
 
 def run_up(ic, sheet_path: str, env: str, *, dry_run: bool = False, conductor_override: str | None = None,
            project_root: str | None = None, verbose: bool = False, sheet: dict | None = None,
-           bootstrap: bool = False, adopt: bool = False, ask=None, allow_unsigned=(),
+           bootstrap: bool = False, adopt: bool = False, ask=None, allow_unsigned=(), yes: bool = False,
            **_ignored) -> dict[str, Any]:
     project_root = project_root or os.getcwd()
     loaded = sheet if sheet is not None else load_json_file(sheet_path)
@@ -285,7 +285,7 @@ def run_up(ic, sheet_path: str, env: str, *, dry_run: bool = False, conductor_ov
     with logged_run(sheet_name, env, verbose=verbose):
         return _execute_up(ic, sheet, sheet_path, sheet_name, env, dry_run=dry_run,
                            conductor_override=conductor_override, project_root=project_root, bootstrap=bootstrap,
-                           adopt_listed=adopt, ask=ask, allow_unsigned=allow_unsigned)
+                           adopt_listed=adopt, ask=ask, allow_unsigned=allow_unsigned, yes=yes)
 
 
 def _print_access_codes(minted: dict[str, str]) -> None:
@@ -426,8 +426,66 @@ def check_registry(sheet, sheet_path, env, project_root, *, allow_unsigned=(), d
     return verdicts
 
 
+def plan_lines(doc: dict, conductor: dict[str, str]) -> list[str]:
+    """What `up` sets, from the normalized sheet, before anything exists: the conductor's canisters, every canister
+    with its code, controllers, config calls and files, every grant, the multisig and the monitor."""
+    def call(c):
+        return f"{c.get('canister') or '$this'} {c.get('method')} {c.get('arg', '')}".rstrip()
+
+    lines = [f"conductor {name}: {conductor.get(name) or 'new'}" for name in CONDUCTOR_NAMES.values()]
+    if doc.get("multisig_id"):
+        lines.append(f"governance multisig: {doc['multisig_id']}")
+    for sec in doc.get("sections") or []:
+        stands = list(sec.get("stands") or [])
+        if sec.get("template"):
+            stands.append({"name": "(each stand of the template)", "canisters": sec["template"].get("canisters")})
+        for st in stands:
+            for c in st.get("canisters") or []:
+                where = f"{sec['name']}/{st['name']}/{c['name']}"
+                what = "adopted " + c["canister_id"] if c.get("adopted") and c.get("canister_id") else \
+                    (c.get("wasm") or "no wasm")
+                lines.append(f"canister {where}: {what}; controllers {', '.join(c.get('controllers') or []) or 'none'}"
+                             + (f"; install argument {c['install_arg']}" if c.get("install_arg") else ""))
+                lines += [f"  config call: {call(x)}" for x in c.get("config") or []]
+                lines += [f"  file {k}" for k in sorted(c.get("files") or {})]
+                if c.get("content"):
+                    lines.append(f"  content {c['content']}")
+    for g in doc.get("grants") or []:
+        perms = g.get("permissions")
+        lines.append(f"grant {g['scope']}: {g['principal']} {', '.join(perms) if isinstance(perms, list) else perms}")
+    monitor = doc.get("monitor") or {}
+    if monitor:
+        lines.append(f"monitor: {monitor.get('principal') or 'principal asked from ' + str(monitor.get('url'))}")
+    if doc.get("log_viewer"):
+        lines.append(f"log viewer: {doc['log_viewer']}")
+    return [shown(line) for line in lines]
+
+
+def confirm_plan(ic, sheet, env, deployer, bindings, *, dry_run, yes, ask=None) -> list[str]:
+    """Print the plan; unless ``yes`` (--yes) or a dry run, ask on a terminal and stop without one."""
+    ids = {name: bindings.conductor.get(name, "") for name in CONDUCTOR_NAMES.values()}
+    if bindings.casals_backend_id:
+        ids[CONDUCTOR_NAMES["backend"]] = bindings.casals_backend_id
+    doc = normalize(sheet, env, deployer=deployer, ids={k: v or f"<new {k}>" for k, v in ids.items()}, uploads=[])
+    lines = plan_lines(doc, ids)
+    summary("Plan (what `up` sets; the conductor builds it):")
+    for line in lines:
+        summary(f"  {line}")
+    if dry_run or yes:
+        return lines
+    if ask is None and sys.stdin.isatty():
+        from casals_cli.upgrade import terminal_ask  # upgrade imports this module
+
+        ask = terminal_ask
+    if not ask:
+        raise RuntimeError("no terminal to ask: pass --yes once you have read the plan above. Nothing was changed.")
+    if not ask("Build this plan? [y/N] "):
+        raise RuntimeError("the plan was not confirmed. Nothing was changed.")
+    return lines
+
+
 def _execute_up(ic, sheet, sheet_path, sheet_name, env, *, dry_run, conductor_override, project_root, bootstrap,
-                adopt_listed=False, ask=None, allow_unsigned=()):
+                adopt_listed=False, ask=None, allow_unsigned=(), yes=False):
     deployer = ic.deployer_principal()
     summary(f"\n{'Planning' if dry_run else 'Installing'} {sheet_name} on {env} ({ic.network_url})\n")
     errors = validate(sheet, env)
@@ -444,10 +502,12 @@ def _execute_up(ic, sheet, sheet_path, sheet_name, env, *, dry_run, conductor_ov
         _print_ui_url(ic, bindings)
         return {"ok": True, "sheet_name": sheet_name, "env": env, "backend_id": backend_id, "plan": [],
                 "built": True, "bindings": bindings.to_dict()}
-    if dry_run and not backend_id:
-        raise RuntimeError("no conductor yet; run casals up first")
     confirmed = confirm_adoptions(ic, sheet, sheet_name, env, deployer, backend_id, dry_run=dry_run,
                                   approve=adopt_listed, ask=ask)
+    plan = confirm_plan(ic, sheet, env, deployer, bindings, dry_run=dry_run, yes=yes, ask=ask)
+    if dry_run and not backend_id:  # a plan with no conductor yet: nothing to compare with or to ask
+        return {"ok": True, "sheet_name": sheet_name, "env": env, "backend_id": "", "conductor": "not created yet",
+                "plan": plan}
     funding = check_funds(ic, sheet, env, deployer, bindings)
     _summary_step(2, "Funding the deployer")
     if not dry_run:

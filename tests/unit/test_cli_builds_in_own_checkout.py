@@ -58,7 +58,7 @@ def test_off_local_the_unnamed_checkout_build_is_refused_outside_the_checkout(tm
     doc, path = no_backend_row(root)
     ic, _ = cli_kit.chain(root)
     with pytest.raises(RuntimeError, match="has no registry.wasms row; off a local network"):
-        up.run_up(ic, path, "prod", project_root=root, sheet=doc)
+        up.run_up(ic, path, "prod", yes=True, project_root=root, sheet=doc)
     assert not [c for c in ic.calls if c[0] in ("create_detached", "install_wasm")]
 
 
@@ -72,7 +72,7 @@ def test_off_local_the_checkout_build_is_named_with_its_sha256_and_installed(tmp
     ic, _ = cli_kit.chain(root)
     installed, real = [], ic.install_wasm
     ic.install_wasm = lambda cid, wasm, mode="install": installed.append(open(wasm, "rb").read()) or real(cid, wasm, mode=mode)
-    up.run_up(ic, path, "prod", project_root=root, sheet=doc)
+    up.run_up(ic, path, "prod", yes=True, project_root=root, sheet=doc)
     out = capsys.readouterr()
     assert f"local build, not pinned: sha256 {hashlib.sha256(build).hexdigest()}" in out.out + out.err
     assert installed[0] == build
@@ -85,5 +85,5 @@ def test_on_a_local_network_the_checkout_build_stands_in_as_before(tmp_path, mon
     open(wasm, "wb").write(b"\0asm\x01\0\0\0LOCAL")
     doc, path = no_backend_row(root)
     ic, _ = cli_kit.chain(root)
-    up.run_up(ic, path, "local", project_root=root, sheet=doc)
+    up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc)
     assert [args[1] for op, args, _ in ic.calls if op == "install_wasm"][0] == wasm
