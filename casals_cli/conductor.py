@@ -30,6 +30,7 @@ from casals_cli.frontend_bootstrap import (
     write_icp_project,
 )
 from casals_cli.bundle import BundleError, check_path, refuse_links
+from casals_cli.util import own_checkout
 from casals_cli.registry import WASM_PATHS, resolve_bundle, resolve_source
 
 ICP_CANISTER_MAP = {
@@ -59,6 +60,35 @@ def _resolved_digest(entry: dict, *, sheet_dir: str, project_root: str):
         str(entry.get("source") or ""), sheet_dir=sheet_dir, project_root=project_root,
         expected_sha256=(entry.get("sha256") or "").strip() or None,
     )
+
+
+def checkout_build_rows(sheet: dict, project_root: str) -> list[dict]:
+    """Off a local network, a conductor wasm the registry has no row for is this checkout's own build, as on a local
+    replica, but only in the Casals checkout the CLI runs from, and named: a `local:` row for that file is added to
+    ``sheet`` for this run, without a sha256, so the plan hashes it ("local build, not pinned") and the install is
+    compared with that hash."""
+    conductor = sheet.get("conductor") or {}
+    added = []
+    for key in CONDUCTOR_KEYS:
+        block = conductor.get(key)
+        if key in ASSET_KEYS or not isinstance(block, dict) or key not in ICP_CANISTER_MAP:
+            continue
+        wasm_ref = str(block.get("wasm") or "")
+        family = wasm_ref.split("@")[0]
+        version = wasm_ref.split("@")[1] if "@" in wasm_ref else "main"
+        if not family or _find_registry_entry(sheet, family, version):
+            continue
+        rel = WASM_PATHS.get(ICP_CANISTER_MAP[key])
+        if not rel:
+            continue
+        if not own_checkout(project_root):
+            raise RuntimeError(f"conductor.{key}: wasm {wasm_ref!r} has no registry.wasms row; off a local network the "
+                               "build in the checkout stands in for it only in the Casals checkout this CLI runs from, "
+                               f"not in {project_root}: add the row (release:, https:// or local:, with its sha256)")
+        row = {"family": family, "version": version, "source": "local:" + os.path.join(os.path.realpath(project_root), rel)}
+        sheet.setdefault("registry", {}).setdefault("wasms", []).append(row)
+        added.append(row)
+    return added
 
 
 class NoRegistryRow(ValueError):

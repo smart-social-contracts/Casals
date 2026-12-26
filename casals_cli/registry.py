@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from casals_cli import bundle as _bundle
 from casals_cli import wasm_store as _store
 from casals_cli.ic_assets import properties_file
-from casals_cli.util import MAX_ARTIFACT_BYTES, gunzip, open_url
+from casals_cli.util import MAX_ARTIFACT_BYTES, gunzip, open_url, own_checkout
 
 CHUNK_BYTES = 1024 * 1024
 LOCAL_ROOTS_ENV = "CASALS_LOCAL_ROOTS"
@@ -130,6 +130,9 @@ def _newest_mtime(paths: list[str]) -> float:
 
 
 def _build_canister_artifact(canister: str, project_root: str) -> bytes:
+    if not own_checkout(project_root):
+        raise RuntimeError(f"build:{canister} builds only in the Casals checkout this CLI runs from, not in "
+                           f"{project_root}: name the artifact by release:, https:// or local: instead")
     import basilisk  # the toolchain is an input too
 
     wasm = os.path.join(project_root, WASM_PATHS.get(canister, ""))

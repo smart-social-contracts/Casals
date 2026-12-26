@@ -22,7 +22,7 @@ from casals_cli.bindings import (
     resolve_new_access_codes,
     resolve_orchestra_refs,
 )
-from casals_cli.conductor import bootstrap_conductor
+from casals_cli.conductor import bootstrap_conductor, checkout_build_rows
 from casals_cli.normalize import normalize
 from casals_cli import pins
 from casals_cli.registry import ensure_registry_uploads, pin_local_rows
@@ -433,6 +433,8 @@ def _execute_up(ic, sheet, sheet_path, sheet_name, env, *, dry_run, conductor_ov
     errors = validate(sheet, env)
     if errors:
         raise RuntimeError("sheet validation failed:\n  " + "\n  ".join(errors))
+    if not pins.local_network(sheet, env):
+        checkout_build_rows(sheet, project_root)
     check_registry(sheet, sheet_path, env, project_root, allow_unsigned=allow_unsigned, dry_run=dry_run)
     _summary_step(1, "Checking the sheet — ok")
     bindings = _bindings(ic, sheet_name, env, deployer, conductor_override, bootstrap)

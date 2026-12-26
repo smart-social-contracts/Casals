@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -156,3 +157,12 @@ _OPENER = urllib.request.build_opener(_NoDowngrade)
 def open_url(request, timeout: float):
     """urllib's urlopen, except that a redirect from https to http is refused."""
     return _OPENER.open(request, timeout=timeout)
+
+
+def own_checkout(project_root: str) -> bool:
+    """Whether ``project_root`` is the Casals checkout this CLI itself runs from. Only there does the CLI build
+    (make, npm) or take a file of the checkout that no registry row names: with `pip install`, the working folder is
+    whatever repository the operator stands in, and its build code is not the CLI's."""
+    here = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    return (os.path.realpath(project_root) == here and os.path.isfile(os.path.join(here, "casals_cli", "main.py"))
+            and os.path.isdir(os.path.join(here, "seed", "templates")))

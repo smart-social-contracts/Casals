@@ -13,6 +13,7 @@ from casals_cli.sheetv2 import CONDUCTOR_NAMES
 
 from casals_cli.bindings import bindings_dir
 from casals_cli.bundle import refuse_links
+from casals_cli.util import own_checkout
 from casals_cli.multisig import ensure_control
 
 ASSET_CANISTERS = {
@@ -55,7 +56,12 @@ def dir_content_hash(path: str) -> str:
 
 
 def ensure_asset_build(key: str, project_root: str, progress=None) -> str:
-    """Build frontend assets if missing; return absolute dist path."""
+    """Build frontend assets if missing; return absolute dist path. Only in the Casals checkout this CLI runs from:
+    elsewhere the folder's own dist or build would be taken for the conductor's UI."""
+    if not own_checkout(project_root):
+        raise RuntimeError(f"the sheet names no bundle for the conductor's UI (conductor.frontend.content and its "
+                           f"registry.bundles row), and the UI is built or taken from disk only in the Casals checkout "
+                           f"this CLI runs from, not in {project_root}: name the release's UI bundle")
     spec = ASSET_CANISTERS[key]
     dist_path = os.path.join(project_root, spec["dist_rel"])
     if os.path.isdir(dist_path) and os.listdir(dist_path):

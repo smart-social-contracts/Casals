@@ -222,7 +222,7 @@ Sources:
 | Form | Meaning |
 |---|---|
 | `local:<path>` | A file or directory, relative to the sheet's directory or the project. Anything resolving outside both is refused unless its directory is listed in `CASALS_LOCAL_ROOTS`. |
-| `build:<canister>` | Built by the CLI from this checkout. |
+| `build:<canister>` | Built by the CLI from this checkout, only when the CLI runs from that checkout (not from a `pip install` in another folder). A conductor wasm with no row at all falls back to the checkout's build the same way, and off a local network the plan names it with its sha256. |
 | `https://…` | Downloaded. |
 | `release:<owner>/<repo>@<tag>:<asset>` | A GitHub release asset. |
 
