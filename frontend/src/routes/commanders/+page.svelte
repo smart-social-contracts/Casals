@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { page } from '$app/stores';
-  import { backendCanisterId, callCanister, grantRemove, grantSet, loadView, type CallGrant, type Grant, type OrchestraView } from '$lib/api';
+  import { backendCanisterId, callCanister, grantList, grantRemove, grantSet, loadView, type CallGrant, type Grant, type OrchestraView } from '$lib/api';
   import { callRefusal, type RefusalContext } from '$lib/conductorRefusals';
   import { buildPrincipalLabels, controllerLabel } from '$lib/controllerLabels';
   import { allGrants, isUnclaimed } from '$lib/commanderAccess';
@@ -24,6 +24,7 @@
     assignScopeOf,
     choiceOf,
     choiceSummary,
+    grantChangedSince,
     noPermissions,
     permissionsToSend,
     toggleAllListed,
@@ -249,6 +250,14 @@
     permsChoice = toggleAllListed(permsChoice, catalogKeys);
   }
 
+  /** Each editor writes its own field and sends the other as the grant holds it (grant_set writes both): only while
+   *  the grant is still what the editor opened. Throws the reason otherwise. */
+  async function checkUnchanged(row: CommanderRow): Promise<void> {
+    const now = (await grantList()).find((g) => g.scope === row.key && g.principal === row.principal);
+    const why = grantChangedSince(row, now);
+    if (why) throw new Error(why);
+  }
+
   async function submitRemove(row: CommanderRow) {
     const where = row.scope === 'orchestra' ? `the orchestra (${row.label})` : `${row.scope} "${row.stand ?? row.section}"`;
     const who = row.unclaimed ? `the pending access code ${shortChecksum(row.principal)}` : `${row.principal.slice(0, 12)}…`;
@@ -269,6 +278,7 @@
     if (!permsRow) return;
     busy = true;
     try {
+      await checkUnchanged(permsRow);
       await grantSet({ scope: permsRow.key, principal: permsRow.principal, permissions: permissionsToSend(permsChoice, catalogKeys), calls: permsRow.calls });
       toasts.success('Permissions updated');
       permsOpen = false;
@@ -376,6 +386,7 @@
     if (!callsRow) return;
     busy = true;
     try {
+      await checkUnchanged(callsRow);
       await grantSet({ scope: callsRow.key, principal: callsRow.principal, permissions: callsRow.permissions, calls: callsDraft });
       toasts.success('Canister calls saved');
       callsOpen = false;

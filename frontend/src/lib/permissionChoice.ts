@@ -63,3 +63,31 @@ export function assignScopeOf(param: string | null): { scope: 'orchestra' | 'sec
   const m = /^(section|stand):(.+)$/.exec(v);
   return m ? { scope: m[1] as 'section' | 'stand', name: m[2] } : null;
 }
+
+export interface GrantFields {
+  permissions: string[];
+  calls: { canister_id: string; method: string }[];
+}
+
+const callKey = (c: { canister_id: string; method: string }) => `${c.canister_id}\u0000${c.method}`;
+const sameSet = (a: string[], b: string[]) => {
+  const x = [...new Set(a)].sort();
+  const y = [...new Set(b)].sort();
+  return x.length === y.length && x.every((v, i) => v === y[i]);
+};
+
+/**
+ * grant_set writes a grant's permissions and its calls together: an editor that changes one sends the other as it
+ * read it. Before it writes, the page reads the grant again; this says why it must not write (the grant changed or
+ * went since the editor opened), or null.
+ */
+export function grantChangedSince(opened: GrantFields, now: GrantFields | undefined): string | null {
+  if (!now) return 'This grant was removed since the page loaded it: reload the page.';
+  if (!sameSet(opened.permissions, now.permissions)) {
+    return "This grant's permissions changed since the page loaded it: reload the page and edit it again.";
+  }
+  if (!sameSet(opened.calls.map(callKey), now.calls.map(callKey))) {
+    return "This grant's canister calls changed since the page loaded it: reload the page and edit it again.";
+  }
+  return null;
+}

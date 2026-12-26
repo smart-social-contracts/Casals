@@ -6,6 +6,7 @@ import {
   choiceOf,
   choiceSummary,
   EVERYTHING_ADDS,
+  grantChangedSince,
   noPermissions,
   permissionsToSend,
   toggleAllListed,
@@ -50,4 +51,12 @@ test('?assign= names the orchestra, a section or a stand', () => {
   assert.deepEqual(assignScopeOf('stand:prod'), { scope: 'stand', name: 'prod' });
   assert.equal(assignScopeOf('*'), null);
   assert.equal(assignScopeOf(null), null);
+});
+
+test('an editor writes only when the grant is still what it opened', () => {
+  const opened = { permissions: ['canister.deploy', 'stand.edit'], calls: [{ canister_id: 'c1', method: 'admin' }] };
+  assert.equal(grantChangedSince(opened, { permissions: ['stand.edit', 'canister.deploy'], calls: [{ canister_id: 'c1', method: 'admin' }] }), null);
+  assert.match(grantChangedSince(opened, { ...opened, permissions: ['stand.edit'] })!, /permissions changed/);
+  assert.match(grantChangedSince(opened, { ...opened, calls: [] })!, /canister calls changed/);
+  assert.match(grantChangedSince(opened, undefined)!, /removed/);
 });
