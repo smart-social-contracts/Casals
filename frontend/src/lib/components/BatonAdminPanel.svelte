@@ -17,7 +17,7 @@
     type BatonDisplayCommander,
     type BatonUpgradeApprovalPolicy,
   } from '$lib/batonClient';
-  import { batonEligibleApprovers, batonSupportsQuorumApproval } from '$lib/batonApproval';
+  import { batonDefaultApprovalPolicy, batonEligibleApprovers, batonSupportsQuorumApproval, policyToSave } from '$lib/batonApproval';
   import { batonControlsTarget, findCanisterInTree } from '$lib/orchestrationNav';
   import { toasts } from '$lib/stores/toast';
 
@@ -82,6 +82,23 @@
     })),
   );
 
+  // The upgrade approval policy as the Baton stores it, and everyone it or the commanders name: a principal the policy
+  // names stays in it even when it is not a voting commander.
+  const storedPolicy = $derived(batonDefaultApprovalPolicy(config));
+  const policyPeople = $derived.by(() => {
+    const seen = new Set<string>();
+    const out: { principal: string; label: string; commander: boolean }[] = [];
+    const add = (p: string, label: string, commander: boolean) => {
+      const key = p.trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      out.push({ principal: p.trim(), label, commander });
+    };
+    for (const c of approvalCandidates) add(c.principal, c.label, true);
+    for (const p of [...storedPolicy.eligible, ...storedPolicy.required]) add(p, p, false);
+    return out;
+  });
+
   const canisterOptions = $derived.by(() => {
     if (!tree) return [];
     const out: { id: string; label: string }[] = [];
@@ -104,19 +121,15 @@
     cyclesBuffer =
       config.install_cycles_buffer != null ? String(config.install_cycles_buffer) : '';
     wasmStoreId = config.wasm_store_canister_id ?? '';
-    const ap = config.upgrade_approval_policy;
-    approvalThreshold = ap?.threshold != null ? String(ap.threshold) : '1';
-    const eligibleSet = new Set((ap?.eligible ?? []).map((p) => p.toLowerCase()));
-    const requiredSet = new Set((ap?.required ?? []).map((p) => p.toLowerCase()));
-    const candidates = batonEligibleApprovers(config, commanders);
+    const ap = storedPolicy;
+    approvalThreshold = String(ap.threshold);
+    const eligibleSet = new Set(ap.eligible.map((p) => p.toLowerCase()));
+    const requiredSet = new Set(ap.required.map((p) => p.toLowerCase()));
     eligibleApprovers = Object.fromEntries(
-      candidates.map((c) => [
-        c.principal,
-        eligibleSet.size === 0 ? false : eligibleSet.has(c.principal.toLowerCase()),
-      ]),
+      policyPeople.map((c) => [c.principal, eligibleSet.has(c.principal.toLowerCase())]),
     );
     requiredApprovers = Object.fromEntries(
-      candidates.map((c) => [c.principal, requiredSet.has(c.principal.toLowerCase())]),
+      policyPeople.map((c) => [c.principal, requiredSet.has(c.principal.toLowerCase())]),
     );
     void orchestraGet()
       .then((o) => {
@@ -148,16 +161,13 @@
     return BATON_CAPABILITIES.filter((c) => selectedCaps[c]);
   }
 
-  function buildApprovalPolicy(): BatonUpgradeApprovalPolicy {
-    const threshold = Math.max(1, parseInt(String(approvalThreshold).trim() || '1', 10) || 1);
-    const eligible = approvalCandidates
-      .filter((c) => eligibleApprovers[c.principal])
-      .map((c) => c.principal);
-    const eligibleNorm = new Set(eligible.map((p) => p.toLowerCase()));
-    const required = approvalCandidates
-      .filter((c) => requiredApprovers[c.principal] && eligibleNorm.has(c.principal.toLowerCase()))
-      .map((c) => c.principal);
-    return { threshold, eligible, required };
+  /** The policy to send: null while the fields say what is stored; the Baton's refusal when it would not store it. */
+  function approvalPolicyToSend(): BatonUpgradeApprovalPolicy | null {
+    return policyToSave(storedPolicy, {
+      threshold: String(approvalThreshold ?? ''),
+      eligible: policyPeople.filter((c) => eligibleApprovers[c.principal]).map((c) => c.principal),
+      required: policyPeople.filter((c) => requiredApprovers[c.principal]).map((c) => c.principal),
+    });
   }
 
   async function submitConfig(event: Event) {
@@ -185,7 +195,8 @@
       if (ad) args.accelerant_days = Math.max(0, parseInt(ad, 10) || 0);
       if (cb) args.install_cycles_buffer = Math.max(0, parseInt(cb, 10) || 0);
       if (ws) args.wasm_store_canister_id = ws;
-      args.upgrade_approval_policy = buildApprovalPolicy();
+      const policyNow = approvalPolicyToSend();
+      if (policyNow) args.upgrade_approval_policy = policyNow;
       if (!Object.keys(args).length) {
         error = 'Change at least one field';
         return;
@@ -193,7 +204,7 @@
       const res = await batonSetConfig(canisterId, args, id);
       if (!res.ok) throw new Error(res.error || 'set_config failed');
       const saved = await batonGetConfig(canisterId);
-      if (!batonSupportsQuorumApproval(saved)) {
+      if (policyNow && !batonSupportsQuorumApproval(saved)) {
         throw new Error(
           'This Baton WASM does not support N-of-M approval (upgrade baton1 to orchestration-baton@1.2.7, then save again).',
         );
@@ -443,22 +454,31 @@
                 bind:value={approvalThreshold}
               />
             </div>
-            {#if approvalCandidates.length}
+            <p class="text-xs text-primary-600 break-all">
+              Stored now: {storedPolicy.threshold} approval{storedPolicy.threshold === 1 ? '' : 's'};
+              may approve: {storedPolicy.eligible.length ? storedPolicy.eligible.join(', ') : 'any commander with approval capability'};
+              must approve: {storedPolicy.required.length ? storedPolicy.required.join(', ') : 'nobody in particular'}.
+              Saving sends the policy only if you change it here.
+            </p>
+            {#if policyPeople.length}
               <div class="space-y-2">
                 <p class="text-xs text-primary-600">
-                  Eligible approvers (leave all unchecked = any commander with approval capability)
+                  May approve (leave all unchecked = any commander with approval capability)
                 </p>
-                {#each approvalCandidates as c (c.principal)}
-                  <label class="flex flex-wrap items-center gap-2 text-sm">
-                    <input type="checkbox" bind:checked={eligibleApprovers[c.principal]} />
-                    <span class="font-mono text-xs">{c.label}</span>
-                    {#if eligibleApprovers[c.principal]}
-                      <label class="flex items-center gap-1 text-xs text-primary-600 ml-2">
-                        <input type="checkbox" bind:checked={requiredApprovers[c.principal]} />
-                        required
-                      </label>
+                {#each policyPeople as c (c.principal)}
+                  <div class="flex flex-wrap items-center gap-2 text-sm">
+                    <label class="flex items-center gap-2">
+                      <input type="checkbox" bind:checked={eligibleApprovers[c.principal]} />
+                      <span class="font-mono text-xs">{c.label}</span>
+                    </label>
+                    <label class="flex items-center gap-1 text-xs text-primary-600 ml-2">
+                      <input type="checkbox" bind:checked={requiredApprovers[c.principal]} />
+                      must approve
+                    </label>
+                    {#if !c.commander}
+                      <span class="text-xs text-amber-800">named by the stored policy, not a commander with approval capability</span>
                     {/if}
-                  </label>
+                  </div>
                 {/each}
               </div>
             {:else}

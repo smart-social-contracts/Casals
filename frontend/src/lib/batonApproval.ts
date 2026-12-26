@@ -203,3 +203,48 @@ export function batonEligibleApprovers(
   const p = policy ?? batonDefaultApprovalPolicy(config);
   return commanders.filter((c) => batonIsApprovalEligible(c.principal, p, config, commanders));
 }
+
+const policyKey = (p: string) => p.trim().toLowerCase();
+
+function uniquePrincipals(list: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of list) {
+    const p = String(raw).trim();
+    if (!p || seen.has(policyKey(p))) continue;
+    seen.add(policyKey(p));
+    out.push(p);
+  }
+  return out;
+}
+
+/** Whether two approval policies say the same: one threshold, and the same principals in each list, in any order or case. */
+export function samePolicy(a: BatonUpgradeApprovalPolicy, b: BatonUpgradeApprovalPolicy): boolean {
+  const keys = (list: readonly string[] | undefined) => new Set(uniquePrincipals(list ?? []).map(policyKey));
+  const same = (x: Set<string>, y: Set<string>) => x.size === y.size && [...x].every((k) => y.has(k));
+  return Number(a.threshold) === Number(b.threshold)
+    && same(keys(a.eligible), keys(b.eligible))
+    && same(keys(a.required), keys(b.required));
+}
+
+/**
+ * What the Baton settings panel sends as the upgrade approval policy: null while its fields say what is stored, so a
+ * Save of another setting never rewrites the policy. Otherwise the policy the fields say, with every principal kept,
+ * a voting commander or not. Throws the Baton's own refusal (approval_policy.py) for a policy it would not store,
+ * rather than changing the policy to fit.
+ */
+export function policyToSave(
+  stored: BatonUpgradeApprovalPolicy,
+  edited: { threshold: string; eligible: readonly string[]; required: readonly string[] },
+): BatonUpgradeApprovalPolicy | null {
+  const t = edited.threshold.trim();
+  if (!/^\d+$/.test(t) || Number(t) < 1) throw new Error('approval policy threshold must be >= 1');
+  const next = { threshold: Number(t), eligible: uniquePrincipals(edited.eligible), required: uniquePrincipals(edited.required) };
+  if (next.eligible.length) {
+    const may = new Set(next.eligible.map(policyKey));
+    const outside = next.required.find((p) => !may.has(policyKey(p)));
+    if (outside) throw new Error(`required approver not in eligible list: ${outside}`);
+    if (next.threshold > next.eligible.length) throw new Error('threshold cannot exceed number of eligible approvers');
+  }
+  return samePolicy(stored, next) ? null : next;
+}
