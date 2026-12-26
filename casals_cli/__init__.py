@@ -6,7 +6,7 @@ import os
 import sys
 
 # Keep in lockstep with [project].version in pyproject.toml (release.yml checks).
-__version__ = "0.8.1rc5"
+__version__ = "0.8.1rc6"
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if _ROOT not in sys.path:
