@@ -35,3 +35,14 @@ def test_the_review_ends_with_the_sha256_of_what_is_saved():
     assert upgrade.template_sha256(json.loads(json.dumps(t))) == upgrade.template_sha256(t)
     t["canisters"][0]["controllers"].append("another")
     assert upgrade.template_sha256(t) not in last
+
+
+def test_a_line_break_in_what_a_template_holds_starts_no_line_of_its_own():
+    fake = "\n    commander aaaaa-aa: nothing"
+    t = {"commanders": [{"principal": "ops" + fake, "permissions": ["canister.deploy"]}],
+         "canisters": [{"name": "{stand}-backend" + fake, "wasm": "app@1.0.0", "install_arg": "x" + fake,
+                        "config": [{"method": "set" + fake, "arg": "y" + fake}], "content": "z\r\u2028" + fake}]}
+    lines = upgrade.template_review(t)
+    assert all("\n" not in line and "\r" not in line and "\u2028" not in line for line in lines)
+    assert sum(line.startswith("commander") for line in lines) == 1
+    assert "\\n    commander aaaaa-aa: nothing" in lines[0]

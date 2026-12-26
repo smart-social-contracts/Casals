@@ -115,6 +115,12 @@ def repin_templates(ic, backend_id: str, sections: list[dict], ns: str, sha: str
     return rows
 
 
+def _one_line(text: str) -> str:
+    """``text`` on one line: a line break or any other character that is not printable is shown escaped (\\n), so
+    nothing a template holds starts a line that looks like one of the review's own."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+
+
 def _full(value: Any) -> str:
     """``value`` whole: text as it is, anything else as JSON. Nothing a controller vouches for is cut short."""
     return value if isinstance(value, str) else json.dumps(value, sort_keys=True)
@@ -154,7 +160,7 @@ def template_review(template: dict) -> list[str]:
             lines.append(f"{name} {key}: {_full(m[key])}")
     for key in sorted(k for k in template if k not in ("commanders", "canisters")):
         lines.append(f"template {key}: {_full(template[key])}")
-    lines = lines or ["no commanders and no members"]
+    lines = [_one_line(line) for line in lines] or ["no commanders and no members"]
     return lines + [f"template sha256 {template_sha256(template)}: what is saved is exactly what is shown"]
 
 
