@@ -1,6 +1,6 @@
 <script lang="ts">
   import { controllersToMergeAgainst, listChange, LiveReads, parsePrincipalLines, setBoxText } from '$lib/controllerMerge';
-  import { proposeRefusal } from '$lib/committeePropose';
+  import { confirmationFor, confirms, proposeRefusal, whenItRuns } from '$lib/committeePropose';
   import type { ApprovalView } from '$lib/approvalView';
   import { multisigActionView, type MultisigViewContext } from '$lib/multisigActionViews';
   import ApprovalViewBlocks from '$lib/components/ApprovalViewBlocks.svelte';
@@ -16,6 +16,7 @@
   import { resolveCanisterControllers } from '$lib/controllerAccess';
   import {
     buildMultisigAction,
+    multisigListSigners,
     multisigPropose,
     type MultisigActionType,
   } from '$lib/multisigClient';
@@ -76,9 +77,14 @@
     /** For a controller change: what it changes against the list read just now, or why that could not be said. */
     change: { added: string[]; removed: string[] } | null;
     changeNote: string;
+    /** What the proposer types before Send, for an action that destroys or changes who controls or signs; else null. */
+    confirm: string | null;
+    /** When sending runs the action: at once if the proposer's own approval meets the committee's threshold. */
+    runs: string;
   }
   // Raw: the action is kept exactly as built (not proxied), and only replaced whole.
   let review = $state.raw<Review | null>(null);
+  let confirmTyped = $state('');
 
   // Upgrade canister: catalog + store come from Casals; the committee only
   // streams what an operator already authorized.
@@ -309,8 +315,12 @@
     wasmKey = wasmOptions.some((w) => w.key === current) ? current : wasmOptions[0]?.key ?? '';
   }
 
-  /** Controller and upgrade actions default to a canister the committee controls. */
+  /** Controller and upgrade actions default to a canister the committee controls; a canister to destroy, to none. */
   function pickDefaultTarget() {
+    if (actionType === 'DestroyCanister') {
+      targetCanister = '';
+      return;
+    }
     const pool = isUpgradeAction ? upgradeTargets : needsControl ? controlledOptions : canisterOptions;
     if (!pool.some((o) => o.id === targetCanister)) {
       targetCanister = pool[0]?.id ?? '';
@@ -502,7 +512,8 @@
         bundle_sha256: bundleHash,
         stand: standName,
         canister_id: targetCanister,
-        canister_ids: destroyIdsText || targetCanister,
+        // Only the ids typed: an empty list is refused, never filled with another field's canister.
+        canister_ids: destroyIdsText,
       });
       // What the committee refuses is said before sending, in its own words; it checks again either way.
       const refused = proposeRefusal(action as Record<string, unknown>, { openByMe: openProposalsByMe });
@@ -515,7 +526,22 @@
         if (live) change = listChange(live, after);
         else changeNote = 'The canister\'s list could not be read from the Internet Computer just now, so this is not compared with it: the list above replaces whatever the canister has when the proposal runs.';
       }
-      review = { action, view: multisigActionView(action, viewContext()), change, changeNote };
+      let threshold: number | null = null;
+      try {
+        threshold = (await multisigListSigners(canisterId)).threshold;
+      } catch {
+        threshold = null;
+      }
+      const nameOf = (id: string) => allRows.find((c) => c.canister_id === id)?.name ?? '';
+      confirmTyped = '';
+      review = {
+        action,
+        view: multisigActionView(action, viewContext()),
+        change,
+        changeNote,
+        confirm: confirmationFor(action as Record<string, unknown>, nameOf),
+        runs: whenItRuns(threshold),
+      };
     } catch (e: unknown) {
       // A refusal traps in the committee: its sentence, without the replica's wrapping.
       error = readCallError(e instanceof Error ? e.message : String(e)).reason;
@@ -528,6 +554,10 @@
   async function send() {
     if (!review) return;
     error = '';
+    if (!confirms(confirmTyped, review.confirm)) {
+      error = `Type ${review.confirm} to confirm`;
+      return;
+    }
     const id = get(identity);
     if (!id) {
       error = 'Login required';
@@ -578,12 +608,19 @@
       {:else if review.changeNote}
         <p class="text-xs text-amber-800">{review.changeNote}</p>
       {/if}
+      <p class="text-xs font-medium text-primary-900">{review.runs}</p>
+      {#if review.confirm !== null}
+        <label class="block space-y-1">
+          <span class="label">Type <span class="font-mono">{review.confirm}</span> to confirm</span>
+          <input class="input text-sm font-mono w-full" bind:value={confirmTyped} autocomplete="off" spellcheck="false" />
+        </label>
+      {/if}
       {#if error}
         <p class="text-xs text-red-700">{error}</p>
       {/if}
       <div class="flex gap-2">
-        <button type="button" class="btn-ghost btn-sm" disabled={busy} onclick={() => { review = null; error = ''; }}>Back</button>
-        <button type="button" class="btn-primary btn-sm flex-1" disabled={busy} onclick={send}>
+        <button type="button" class="btn-ghost btn-sm" disabled={busy} onclick={() => { review = null; error = ''; confirmTyped = ''; }}>Back</button>
+        <button type="button" class="btn-primary btn-sm flex-1" disabled={busy || !confirms(confirmTyped, review.confirm)} onclick={send}>
           {busy ? 'Sending…' : 'Send proposal'}
         </button>
       </div>
@@ -802,6 +839,7 @@
         <label class="label" for="ms-destroy-target">Canister</label>
         {#if canisterOptions.length}
           <select id="ms-destroy-target" class="input text-xs font-mono" bind:value={targetCanister}>
+            <option value="" disabled>Choose the canister to destroy</option>
             {#each canisterOptions as opt (opt.id)}
               <option value={opt.id}>{opt.label}</option>
             {/each}
