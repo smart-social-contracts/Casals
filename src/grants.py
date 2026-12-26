@@ -12,6 +12,7 @@ CLAIM_LIMIT, CLAIM_WINDOW = 5, 3600
 PUBLIC_CODES = frozenset({
     "sha256:ccadbf8d475e57765abdd4150b80abaa1cf0467e2c79b2f7f4adebc53d9b0e31",
     "sha256:0ee72a3fff6256024f93326689d0ac6e371020c41cfa925c30e4dfa63b4d9980",
+    "sha256:9f312373a497a0003c581ff02e92aa3cf3d27003fd94976119825eab140f7c1d",  # the code docs/OPERATIONS.md shows
 })
 REPLY_MAX = 4096  # UTF-8 bytes of a call_canister reply shown
 REPLY_BYTES = 1_000_000  # UTF-8 bytes of a canister_browse reply passed on
