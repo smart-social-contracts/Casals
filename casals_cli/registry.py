@@ -18,7 +18,6 @@ import re
 import subprocess
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
 
 from casals_cli import bundle as _bundle
 from casals_cli import wasm_store as _store
@@ -40,18 +39,6 @@ WASM_PATHS = {
 SOURCE_DIRS = {  # a build is skipped while its wasm is newer than everything here
     "casals_backend": ["src", "casals_backend.did"],
 }
-
-
-@dataclass
-class ResolvedArtifact:
-    family: str
-    version: str
-    data: bytes
-    sha256: str
-    path: str
-    wasm_type: str | None = None
-    is_frontend_asset: bool = False
-    icp_canister: str | None = None
 
 
 def sha256_hex(data: bytes) -> str:

@@ -324,6 +324,7 @@ export const standCreate = (args: { section: string; name: string; description?:
 export const standSet = (args: { stand: string; name?: string; description?: string; policy?: Policy; subnet?: string }) =>
   update('stand_set', args);
 export const standDelete = (stand: string) => update('stand_delete', { stand });
+
 export const canisterCreate = (args: { stand: string; name: string; wasm: string; install_arg?: string; controllers?: string[]; config?: unknown[] }) =>
   update<{ canister_id: string }>('canister_create', args);
 export const canisterRegister = (args: { stand: string; name: string; canister_id: string; kind?: CanisterKind }) =>
@@ -527,6 +528,7 @@ export async function loadView(as?: Identity): Promise<OrchestraView> {
 }
 
 export const allCanisters = (v: OrchestraView): CanisterRow[] => v.orchestra.canisters;
+
 // ---------------------------------------------------------------------------
 // Off-chain monitor (casals-monitor): cycle history, treasury flow, FX
 // ---------------------------------------------------------------------------
