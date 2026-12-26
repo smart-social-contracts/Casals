@@ -1,0 +1,20 @@
+// The JSON5 forms dfx files use, and the glob forms: one rule each.
+[
+  /* a block comment */
+  {
+    match: '**/*.{html,htm}',          // unquoted key, single quotes, braces
+    security_policy: 'hardened',
+    headers: { 'X-Note': 'it\'s "quoted"', Count: 3, On: true, Off: null, },
+  },
+  { "match": "a/**", "cache": { "max_age": 600 }, "allow_raw_access": true },
+  { "match": "a/b/?.js", "headers": { "X-One": "one-char name" } },
+  { "match": "img/[a-c]*.png", "headers": { "X-Range": "a to c" } },
+  { "match": "img/[!a-c]*.png", "headers": { "X-Not": "not a to c" } },
+  { "match": "*.txt", "enable_aliasing": false, "cache": { "max_age": true } },
+  { "match": "**/*", "headers": { "X-Unicode": "Grüße — ✓", "X-Tab": "a\tb" } },
+  { "match": "index.html", "headers": { "X-Unicode": "later wins", "X-Unicode": "twice: the last" } },
+  "not a rule",
+  { "match": "nothing/matches/this", "headers": { "X-Never": "never" } },
+  { "match": "", "headers": { "X-Empty": "an empty match fits nothing" } },
+  { "headers": { "X-No-Match": "no match key" } },
+]

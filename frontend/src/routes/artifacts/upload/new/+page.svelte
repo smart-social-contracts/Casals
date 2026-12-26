@@ -7,6 +7,7 @@
   import { pageTitle } from '$lib/stores/pageTitle';
   import UploadPicker from '$lib/components/UploadPicker.svelte';
   import { currentUpload, startUpload } from '$lib/uploadJob.svelte';
+  import { PROPERTIES_FILE, resolvedHeaderNames } from '$lib/assetProperties';
   import { readFile, readFolder } from '$lib/uploadPick';
   import { catalogKey, compare, problems, sizeOf, targetOf, type Picked, type PickedWasm } from '$lib/uploadPlan';
   import { listStore } from '$lib/wasmStoreClient';
@@ -66,6 +67,12 @@
         reading -= 1;
       }
     }
+  }
+
+  /** What a bundle's properties file gives: how many files, and the headers of index.html. */
+  function headersOf(bytes: Uint8Array): { files: number; index: string[] } {
+    const byFile = resolvedHeaderNames(new TextDecoder().decode(bytes));
+    return { files: Object.keys(byFile).length, index: byFile['/index.html'] ?? [] };
   }
 
   function edit(id: string, change: Partial<Picked>) {
@@ -201,6 +208,16 @@
             <p class="text-xs text-primary-500">
               {p.files.length} files · {formatBytes(sizeOf(p))} · bundle sha256 <span class="font-mono">{p.hash.slice(0, 12)}…</span>
               {#if plan && plan.status !== 'new'} · {plan.write.length} to write ({formatBytes(plan.bytes)}), {plan.unchanged} unchanged, {plan.remove.length} to remove{/if}
+            </p>
+            {@const headers = p.properties ? headersOf(p.properties.bytes) : null}
+            <p class="text-xs text-primary-500" data-testid="asset-headers">
+              {#if headers}
+                Asset headers ({PROPERTIES_FILE}, from .ic-assets.json5): {headers.files} file{headers.files === 1 ? '' : 's'} with properties{#if headers.index.length}; index.html gets {headers.index.join(', ')}{/if}{plan?.properties === 'same' ? ' · unchanged in the store' : ''}.
+              {:else if plan?.properties === 'kept'}
+                <span class="text-amber-800">No .ic-assets.json5 in this bundle: the namespace keeps the {PROPERTIES_FILE} of an earlier upload, and its headers.</span>
+              {:else}
+                No .ic-assets.json5 in this bundle: its files get no asset headers.
+              {/if}
             </p>
           {/if}
           {#if blocked[p.id]}<p class="text-xs text-red-700">{blocked[p.id]}</p>{/if}

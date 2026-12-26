@@ -2,7 +2,8 @@
 // load it. The sending itself is lib/uploadJob.svelte.ts.
 
 import type { UploadItem } from './api.ts';
-import { bundleDiff, hashesOf, type BundleFile } from './bundle.ts';
+import { PolicyError, PROPERTIES_FILE, propertiesFileText } from './assetProperties.ts';
+import { bundleDiff, bundleHash, hashesOf, sha256HexOf, type BundleFile } from './bundle.ts';
 import { packPieces, pathUnderNamespace, pieceSizes, storeKey, WASM_NAMESPACE, wasmStorePath } from './wasmStorePath.ts';
 
 export interface PickedWasm {
@@ -29,8 +30,11 @@ export interface PickedBundle {
   fileName: string;
   namespace: string;
   files: BundleFile[];
-  /** The bundle hash (docs/BUNDLES.md). */
+  /** The bundle hash (docs/BUNDLES.md), over `files`: the properties file is outside it, as for the conductor. */
   hash: string;
+  /** `.casals-assets.json`: its `.ic-assets.json5` resolved per file, as the CLI writes it (lib/assetProperties.ts);
+   *  null when the bundle has no policy. */
+  properties?: BundleFile | null;
 }
 
 export type Picked = PickedWasm | PickedBundle;
@@ -49,8 +53,39 @@ export function nameOf(p: Picked): string {
   return p.kind === 'wasm' ? catalogKey(p) : p.namespace.trim();
 }
 
+/**
+ * A bundle's own files and its `.casals-assets.json`, as `casals_cli/registry.py` publishes them: the policy
+ * resolved over every file of the bundle; a properties file the bundle brought is replaced when it has a policy, and
+ * kept as its properties when it has none. A policy this page cannot resolve as the CLI does stops the pick.
+ */
+export async function withProperties(read: BundleFile[]): Promise<{ files: BundleFile[]; properties: BundleFile | null; hash: string }> {
+  let text: string | null;
+  try {
+    text = propertiesFileText(read);
+  } catch (e) {
+    if (!(e instanceof PolicyError)) throw e;
+    throw new Error(
+      `${e.message}. This page writes the frontend's asset headers (.casals-assets.json) only as the command line ` +
+        'would: publish this bundle with the command line instead (a registry.bundles entry in the sheet, then ' +
+        '`casals upgrade --content <namespace>`).',
+    );
+  }
+  const files = read.filter((f) => f.path !== PROPERTIES_FILE);
+  let properties = read.find((f) => f.path === PROPERTIES_FILE) ?? null;
+  if (text !== null) {
+    const bytes = new TextEncoder().encode(text);
+    properties = { path: PROPERTIES_FILE, bytes, sha256: await sha256HexOf(bytes) };
+  }
+  return { files, properties, hash: await bundleHash(hashesOf(files)) };
+}
+
+/** A bundle's files as they go to the store: its own, and its properties file. */
+export function bundleFilesOf(p: PickedBundle): BundleFile[] {
+  return p.properties ? [...p.files, p.properties] : p.files;
+}
+
 export function sizeOf(p: Picked): number {
-  return p.kind === 'wasm' ? p.bytes.length : p.files.reduce((n, f) => n + f.bytes.length, 0);
+  return p.kind === 'wasm' ? p.bytes.length : bundleFilesOf(p).reduce((n, f) => n + f.bytes.length, 0);
 }
 
 export function namespaceOk(ns: string): boolean {
@@ -69,6 +104,9 @@ export interface Comparison {
   write: string[];
   remove: string[];
   unchanged: number;
+  /** Bundles: `.casals-assets.json` written, unchanged, kept from an earlier upload (this bundle has no policy: it
+   *  is never removed here), or neither. */
+  properties?: 'write' | 'same' | 'kept' | 'none';
 }
 
 /** The store client sends 1 MiB a call (wasmStoreClient). */
@@ -89,10 +127,14 @@ export function compare(p: Picked, store: Record<string, string>): Comparison {
     const path = pathUnderNamespace(key, ns);
     if (path) existing[path] = sha;
   }
-  const diff = bundleDiff(existing, hashesOf(p.files));
+  const files = bundleFilesOf(p);
+  const diff = bundleDiff(existing, hashesOf(files));
+  // The properties file carries the frontend's headers: an upload never removes it.
+  diff.delete = diff.delete.filter((path) => path !== PROPERTIES_FILE);
   const writing = new Set(diff.upload);
-  const written = p.files.filter((f) => writing.has(f.path));
+  const written = files.filter((f) => writing.has(f.path));
   const status = !Object.keys(existing).length ? 'new' : diff.upload.length || diff.delete.length ? 'changes' : 'same';
+  const properties = p.properties ? (writing.has(PROPERTIES_FILE) ? 'write' : 'same') : PROPERTIES_FILE in existing ? 'kept' : 'none';
   return {
     status,
     bytes: written.reduce((n, f) => n + f.bytes.length, 0),
@@ -100,6 +142,7 @@ export function compare(p: Picked, store: Record<string, string>): Comparison {
     write: diff.upload,
     remove: diff.delete,
     unchanged: diff.unchanged.length,
+    properties,
   };
 }
 

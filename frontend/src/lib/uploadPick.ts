@@ -1,9 +1,9 @@
 // Files a person picks or drops, read into the artifacts an upload page sends: a WASM per .wasm / .wasm.gz, a bundle
 // per .tgz / .tar.gz and per folder. Everything is hashed here, in the browser, before anything is sent.
 
-import { bundleHash, filesFromDirectory, filesFromTarball, hashesOf, isTarball } from './bundle';
+import { filesFromDirectory, filesFromTarball, isTarball } from './bundle';
 import { inferWasmType } from './canisterTypes';
-import type { Picked, PickedBundle } from './uploadPlan';
+import { withProperties, type Picked, type PickedBundle } from './uploadPlan';
 import { bundleNamespace, isWasmModule, parseBundleFilename, parseWasmFilename, readWasmBytes, sha256Hex } from './wasmStorePath';
 
 let seq = 0;
@@ -12,10 +12,11 @@ const nextId = () => `p${++seq}`;
 /** One picked file: a WASM or a packed bundle, or why it is neither. */
 export async function readFile(f: File): Promise<Picked> {
   if (isTarball(f.name)) {
-    const { files } = await filesFromTarball(new Uint8Array(await f.arrayBuffer()));
+    const { files: read } = await filesFromTarball(new Uint8Array(await f.arrayBuffer()));
+    const { files, properties, hash } = await withProperties(read);
     const parsed = parseBundleFilename(f.name);
     const bundle: PickedBundle = {
-      kind: 'bundle', id: nextId(), fileName: f.name, files, hash: await bundleHash(hashesOf(files)),
+      kind: 'bundle', id: nextId(), fileName: f.name, files, properties, hash,
       namespace: parsed.family ? bundleNamespace(parsed.family, parsed.version) : '',
     };
     return bundle;
@@ -32,8 +33,8 @@ export async function readFile(f: File): Promise<Picked> {
 
 /** A folder: a frontend's built dist/, as one bundle. Its namespace is for the person to give. */
 export async function readFolder(name: string, files: File[]): Promise<Picked> {
-  const read = await filesFromDirectory(files);
-  return { kind: 'bundle', id: nextId(), fileName: `${name}/`, files: read, hash: await bundleHash(hashesOf(read)), namespace: '' };
+  const { files: own, properties, hash } = await withProperties(await filesFromDirectory(files));
+  return { kind: 'bundle', id: nextId(), fileName: `${name}/`, files: own, properties, hash, namespace: '' };
 }
 
 /** What was dropped: loose files, and each dropped folder with its files (their paths kept, as a folder picker gives). */
