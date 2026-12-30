@@ -1,4 +1,4 @@
-# A released 0.7.1 or 0.7.2 conductor, or the 0.8.1-rc4 one built from its tag, upgraded to this branch keeps its rows and runs this branch's rules
+# A released 0.7.1, 0.7.2 or 0.8.1 conductor, or the 0.8.1-rc4 one built from its tag, upgraded to this branch keeps its rows and runs this branch's rules
 # (tests/migration/from_0_8.py), and keeps the ids of the Batons and the multisig its rows and records name
 # (tests/migration/kept_governors_0_8.py); the 0.8.1-rc4 page's calls answer on it as before, and again after the way
 # back to 0.8.1-rc4 (tests/migration/page_0_8.py). Each published release's conductor is checked against the module
@@ -47,18 +47,20 @@ jobs:
           /tmp/ic-wasm/ic-wasm --version
           echo /tmp/ic-wasm >> "$GITHUB_PATH"
 
-      # The published releases' conductors, each the module its signed checksums.txt lists: v0.7.1 (production runs it)
-      # and v0.7.2, the latest published.
+      # The published releases' conductors, each the module its signed checksums.txt lists: v0.7.1 (production runs it),
+      # v0.7.2 and v0.8.1, the latest published.
       - name: The released conductors, as their releases list them
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download v0.7.1 -R "$GITHUB_REPOSITORY" -D /tmp/v071 -p casals_backend.wasm.gz
           gh release download v0.7.2 -R "$GITHUB_REPOSITORY" -D /tmp/v072 -p casals_backend.wasm.gz
-          gunzip /tmp/v071/casals_backend.wasm.gz /tmp/v072/casals_backend.wasm.gz
+          gh release download v0.8.1 -R "$GITHUB_REPOSITORY" -D /tmp/v081 -p casals-backend-v0.8.1.wasm.gz
+          gunzip /tmp/v071/casals_backend.wasm.gz /tmp/v072/casals_backend.wasm.gz /tmp/v081/casals-backend-v0.8.1.wasm.gz
           sha256sum -c - << 'SUMS'
           497f13f45d24427e7f9f7d22bc8b819c825a3a73623b5edc0b0001ea0380ca35  /tmp/v071/casals_backend.wasm
           b4b05a067a15c1a204911fe7a78bf69e19b378cdbfa86c7033f76190571216f8  /tmp/v072/casals_backend.wasm
+          b2e6e45b60bc28dca5e5abb1c1a32482c37db2f8c4b79b4263368e7c5747f1e1  /tmp/v081/casals-backend-v0.8.1.wasm
           SUMS
 
       # v0.8.1-rc4's release is an unsigned draft, which this job's read-only token does not see: the conductor its tag
@@ -80,7 +82,8 @@ jobs:
         env:
           POCKET_IC_BIN: /tmp/pocket-ic
         run: |
-          for old in /tmp/rc4/casals-backend-v0.8.1-rc4.wasm /tmp/v071/casals_backend.wasm /tmp/v072/casals_backend.wasm; do
+          for old in /tmp/rc4/casals-backend-v0.8.1-rc4.wasm /tmp/v071/casals_backend.wasm /tmp/v072/casals_backend.wasm \
+            /tmp/v081/casals-backend-v0.8.1.wasm; do
             python3 tests/migration/from_0_8.py --old "$old" --new .basilisk/casals_backend/casals_backend.wasm
           done
 

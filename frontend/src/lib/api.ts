@@ -6,6 +6,7 @@ import { get } from 'svelte/store';
 import { createHttpAgent } from './asyncAgent';
 import { identity } from './auth';
 import type { BatonActionRecord, BatonSnapshot } from './batonClient';
+import { Refused } from './callError';
 import { idlFactory } from './conductor';
 import { icHost, isLocalHost } from './ic-host';
 import { governanceConsoleUrl } from './orchestrationNav';
@@ -183,7 +184,8 @@ export interface Cycles {
 export interface ContentDeploy {
   canister: string;
   status: 'running' | 'done' | 'failed';
-  remaining: number;
+  /** null while the first round runs: its files are not counted yet (a conductor before 0.8.2 has no record then). */
+  remaining: number | null;
   error: string;
   at: number;
 }
@@ -272,13 +274,13 @@ function _actorAs(id: Identity): Promise<any> {
 function _actor(update: boolean, as?: Identity): Promise<any> {
   const id = as ?? get(identity);
   if (id) return _actorAs(id);
-  if (update) throw new Error('Not authenticated');
+  if (update) throw new Refused('Not authenticated');
   return (_anonymous ??= _actorWith().catch((e) => ((_anonymous = null), Promise.reject(e))));
 }
 
 async function _call<T>(method: string, args: object = {}, update = true, as?: Identity): Promise<T> {
   const reply = parseJsonExact(await (await _actor(update, as))[method](JSON.stringify(args))) as { ok?: boolean; error?: string } | null;
-  if (reply?.ok === false) throw new Error(reply.error || `${method} failed`);
+  if (reply?.ok === false) throw new Refused(reply.error || `${method} failed`);
   return reply as T;
 }
 

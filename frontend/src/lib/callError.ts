@@ -10,6 +10,14 @@ export interface CallError {
   detail: string;
 }
 
+/** The conductor's own answer to a call, `{ ok: false, error }`, or an update that was not sent for want of a session. */
+export class Refused extends Error {}
+
+/** Whether a failed call has ended: the conductor refused it, or the Internet Computer rejected it. A timeout or a lost
+ *  connection says nothing about what the conductor does. */
+export const callEnded = (e: unknown): boolean =>
+  e instanceof Refused || /Reject code/.test(String((e as Error)?.message ?? e));
+
 const ROLLED_BACK = 'rolled back: ';
 const TRAP = /Canister called `ic0\.trap` with message: '([\s\S]*?)'\s*(?=Canister Backtrace:|\.?\s*Consider gracefully|$)/;
 

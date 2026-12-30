@@ -19,3 +19,11 @@ test('a thrown non-Error is reported as text', async () => {
   const access = await settleAccess(() => Promise.reject('boom'));
   assert.equal(access.error, 'boom');
 });
+
+test('a private orchestra that refuses a newcomer has answered: not a commander, and no error', async () => {
+  const refused = 'unauthorized: not a reader of this orchestra';
+  assert.deepEqual(await settleAccess(() => Promise.reject(new Error(refused))), { commander: false, permissions: new Set() });
+  for (const failed of ['unauthorized: sign in first', 'Failed to fetch', `Invalid certificate: ${refused}`]) {
+    assert.equal((await settleAccess(() => Promise.reject(new Error(failed)))).error, failed);
+  }
+});

@@ -1,14 +1,15 @@
 /**
  * "Deploy frontend bundle" — the pure parts shared by the List toolbar modal
- * and the multisig proposal form. No runtime imports (node --test runs the
- * tests without a bundler).
+ * and the multisig proposal form. Imports pure modules only (node --test runs
+ * the tests without a bundler).
  *
  * A frontend serves a *bundle*: the files of one store namespace, named by
  * the canister's `content`. Shipping is the conductor's `content_deploy`
  * (all rounds, one call); the multisig reaches it through `CallCanister`.
  */
 
-import type { CanisterRow } from './api';
+import type { CanisterRow, ContentDeploy } from './api';
+import { callEnded } from './callError.ts';
 
 /** The conductor method both entry points call. */
 export const DEPLOY_CONTENT_METHOD = 'content_deploy';
@@ -48,3 +49,58 @@ export function deployBundleArgJson(args: DeployBundleArgs): string {
   if (h) out.bundle_sha256 = h;
   return JSON.stringify(out);
 }
+
+/** How long the conductor may say nothing of a copy: it keeps a canister to one first round that long (src/locks.py). */
+export const SILENT_MS = 15 * 60 * 1000;
+
+export interface CopyCalls {
+  /** The `content_deploy` call. */
+  send: () => Promise<ContentDeploy>;
+  /** `content_status`. */
+  ask: () => Promise<ContentDeploy[]>;
+  /** Waits before the next question; false once nobody waits for the answer. */
+  pause: () => Promise<boolean>;
+  /** The call got no answer, so the conductor is asked instead. */
+  onlost: () => void;
+  onnews: (rec: ContentDeploy) => void;
+  now?: () => number;
+}
+
+/** `unknown`: the conductor's record does not tell, so the copy may have ended either way. */
+export type CopyEnd = { status: 'done' | 'failed' | 'unknown'; error: string };
+
+/**
+ * Sends a copy and follows it to its end, by the conductor's record when the call itself gets no answer. The record read
+ * before the call is another copy's: a conductor before 0.8.2 shows it until the first round of this one has ended.
+ */
+export async function runCopy(canister: string, calls: CopyCalls): Promise<CopyEnd | null> {
+  const { send, ask, pause, onlost, onnews, now = Date.now } = calls;
+  const find = async () => (await ask()).find((r) => r.canister === canister);
+  const before = await find();
+  let heard = now();
+  let rec: ContentDeploy | undefined;
+  try {
+    rec = await send();
+  } catch (e) {
+    if (callEnded(e)) return { status: 'failed', error: (e as Error).message };
+    onlost();
+    if (before?.status === 'running') return { status: 'unknown', error: '' }; // its record would pass for this one's
+  }
+  for (;;) {
+    if (rec && rec.status !== 'running') return { status: rec.status, error: rec.error };
+    if (rec) onnews(rec);
+    if (!(await pause())) return null;
+    try {
+      const found = await find();
+      rec = before && found?.at === before.at && found.status === before.status ? undefined : found;
+    } catch {
+      rec = undefined;
+      continue;
+    }
+    if (rec) heard = now();
+    else if (now() - heard > SILENT_MS) return { status: 'unknown', error: '' };
+  }
+}
+
+/** The conductor's refusal of a copy while another one, or an upgrade, works on the canister. */
+export const isBusy = (error: string): boolean => / is (already|still) running$/.test(error);

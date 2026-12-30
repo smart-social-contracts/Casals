@@ -11,7 +11,8 @@ round of a build, about 2 MB (a realm's frontend round was 25 files of 1.7 MB). 
    orchestra_up naming the store.
 2. A section whose template has one frontend member shipping site/v1; stand_create builds it: every file arrives,
    with the store's sha256.
-3. content_deploy of site/v1 onto a second frontend: every file arrives, with the store's sha256.
+3. content_deploy of site/v1 onto a second frontend: every file arrives, with the store's sha256. Asked while the first
+   round runs, content_status says "running"; so it does when the site is deployed again after a "done".
 4. content_deploy onto a third frontend, and one file changed in the store after its first round: the round that
    reaches the file is refused ("it changed in the store since"), and that file is not written.
 
@@ -198,11 +199,30 @@ def main():
             return d.get("status") in ("done", "failed") and d
         return done
 
-    first = ok(c.run("content_deploy", {"canister": "web2", "namespace": NS}), "content_deploy onto web2")
+    def watched_deploy(what):
+        """content_deploy onto web2, and what content_status said of it after each round of the subnet until it answered."""
+        seen, tick = [], net.pic.tick
+
+        def look():
+            tick()
+            seen.extend((d["status"], d["remaining"]) for d in c.run("content_status", {}, query=True)["deploys"]
+                        if d["canister"] == "web2" and (d["status"], d["remaining"]) not in seen[-1:])
+        net.pic.tick = look
+        try:
+            answer = ok(c.run("content_deploy", {"canister": "web2", "namespace": NS}), what)
+        finally:
+            net.pic.tick = tick
+        check(f"{what}: running from its start", seen, [("running", None), (answer["status"], answer["remaining"])])
+        return answer
+
+    first = watched_deploy("content_deploy onto web2")
     print("content_deploy: first round leaves", first.get("remaining"), "files; waits", settle(net, deployed("web2")))
     check("the deploy ends done", deployed("web2")().get("status"), "done")
     web2 = next(x for x in c.run("orchestra_get", {}, query=True)["canisters"] if x["name"] == "web2")
     holds_the_site(net, "content_deploy", web2["canister_id"], files)
+    net.store(store, f"/{NS}/index.html", b"<html><body>its second version</body></html>", "text/html")
+    check("one file changed: done in the first round", watched_deploy("content_deploy onto web2 again")["status"], "done")
+    net.store(store, f"/{NS}/index.html", *files["/index.html"])
 
     late = sorted(files)[100]
     ok(c.run("content_deploy", {"canister": "web3", "namespace": NS}), "content_deploy onto web3")

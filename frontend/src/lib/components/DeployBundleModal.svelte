@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { fade, scale } from 'svelte/transition';
-  import { contentDeploy, contentStatus, orchestraGet, type CanisterRow, type ContentDeploy } from '$lib/api';
+  import { contentDeploy, contentStatus, orchestraGet, type CanisterRow } from '$lib/api';
   import { bundleHash } from '$lib/bundle';
-  import { defaultNamespaceFor, knownContentNamespaces, namespaceOk } from '$lib/contentDeploy';
+  import { defaultNamespaceFor, isBusy, knownContentNamespaces, namespaceOk, runCopy } from '$lib/contentDeploy';
   import { listStore } from '$lib/wasmStoreClient';
   import { pathUnderNamespace, storeKey } from '$lib/wasmStorePath';
 
@@ -17,7 +17,7 @@
 
   let { canister, canisters, ondone, oncancel }: Props = $props();
 
-  type Phase = 'reading' | 'ready' | 'running' | 'done' | 'failed';
+  type Phase = 'reading' | 'ready' | 'running' | 'done' | 'failed' | 'unknown';
 
   let namespace = $state(defaultNamespaceFor(canisters, canister.name));
   const known = $derived(knownContentNamespaces(canisters));
@@ -25,13 +25,15 @@
   let storeHash = $state('');
   let storeFiles = $state(0);
   let storeError = $state('');
-  let record = $state<ContentDeploy | null>(null);
   let error = $state('');
   let lines = $state<string[]>([]);
-  let poll: ReturnType<typeof setInterval> | null = null;
+  /** The call has ended: the conductor works on without this window. */
+  let asking = $state(false);
+  let closed = false;
 
   const nsOk = $derived(namespaceOk(namespace));
   const canDeploy = $derived((phase === 'ready' || phase === 'failed') && nsOk && !!storeHash);
+  const busy = $derived(phase === 'failed' && isBusy(error));
 
   function say(s: string) {
     lines = [...lines, s];
@@ -67,65 +69,47 @@
     }
   }
 
-  function stopPolling() {
-    if (poll !== null) {
-      clearInterval(poll);
-      poll = null;
-    }
-  }
-
-  function finish(rec: ContentDeploy) {
-    record = rec;
-    stopPolling();
-    if (rec.status === 'done') {
-      phase = 'done';
-      say(`done · bundle ${storeHash.slice(0, 12)}…`);
-    } else {
-      phase = 'failed';
-      error = rec.error || 'deploy failed';
-      say(`failed: ${error}`);
-    }
-  }
-
   async function deploy() {
     if (!canDeploy) return;
     error = '';
     lines = [];
+    asking = false;
     phase = 'running';
     say(`content_deploy ${canister.name} ← ${namespace.trim()} (bundle ${storeHash.slice(0, 12)}…)`);
+    let remaining: number | null = null;
     try {
-      const rec = await contentDeploy({ canister: canister.name, namespace: namespace.trim(), bundle_sha256: storeHash });
-      record = rec;
-      if (rec.status !== 'running') {
-        finish(rec);
-        return;
-      }
-      say(`${rec.remaining} file(s) remaining — the conductor continues on its timer`);
-      poll = setInterval(async () => {
-        try {
-          const mine = (await contentStatus()).find((r) => r.canister === canister.name);
-          if (!mine) return;
-          if (mine.remaining !== record?.remaining) say(`${mine.remaining} remaining`);
-          record = mine;
-          if (mine.status !== 'running') finish(mine);
-        } catch {
-          /* transient read error: keep polling */
-        }
-      }, 1500);
+      const end = await runCopy(canister.name, {
+        send: () => contentDeploy({ canister: canister.name, namespace: namespace.trim(), bundle_sha256: storeHash }),
+        ask: contentStatus,
+        pause: () => new Promise((next) => setTimeout(() => next(!closed), 1500)),
+        onlost: () => {
+          asking = true;
+          say('no answer to the request: asking the conductor how the copy goes on');
+        },
+        onnews: (rec) => {
+          asking = true;
+          if (rec.remaining !== null && rec.remaining !== remaining) say(`${rec.remaining} file(s) remaining`);
+          remaining = rec.remaining;
+        },
+      });
+      if (!end) return;
+      phase = end.status;
+      if (end.status === 'done') say(`done · bundle ${storeHash.slice(0, 12)}…`);
+      else if (end.status === 'failed') say(`failed: ${(error = end.error || 'deploy failed')}`);
+      else say('outcome unknown: the conductor has no record of how this copy ended');
     } catch (e: any) {
-      phase = 'failed';
-      error = e?.message ?? String(e);
-      say(`failed: ${error}`);
+      phase = 'ready';
+      error = `Nothing was deployed, because the conductor could not be read: ${e?.message ?? String(e)}`;
     }
   }
 
   function cancel() {
-    if (phase === 'running') return;
-    oncancel();
+    if (phase === 'running' && !asking) return;
+    (asking ? ondone : oncancel)();
   }
 
   onMount(() => void readStore());
-  onDestroy(stopPolling);
+  onDestroy(() => (closed = true));
 </script>
 
 <div class="fixed inset-0 z-40 flex items-center justify-center" transition:fade={{ duration: 150 }}>
@@ -143,6 +127,15 @@
 
     {#if error}
       <div class="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>
+    {:else if phase === 'unknown'}
+      <div class="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+        It is not known how this copy ended: the conductor has no record that tells. Check what the site serves before you
+        deploy again.
+      </div>
+    {:else if phase === 'running' && asking}
+      <div class="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
+        This window asks the conductor how the copy goes on. Closing it does not stop the copy.
+      </div>
     {/if}
 
     <div class="space-y-4">
@@ -154,7 +147,7 @@
           list="deploy-namespaces"
           bind:value={namespace}
           onchange={readStore}
-          disabled={phase === 'running' || phase === 'done'}
+          disabled={phase === 'running' || phase === 'done' || phase === 'unknown'}
           placeholder="frontend/<app>-assets/main"
         />
         <datalist id="deploy-namespaces">
@@ -189,13 +182,15 @@
     </div>
 
     <div class="mt-6 flex justify-end gap-2">
-      {#if phase === 'done'}
+      {#if phase === 'done' || phase === 'unknown'}
         <button class="btn-primary btn-sm" onclick={ondone}>Close</button>
       {:else}
-        <button class="btn-secondary btn-sm" onclick={cancel} disabled={phase === 'running'}>Cancel</button>
-        <button class="btn-primary btn-sm" onclick={deploy} disabled={!canDeploy}>
-          {phase === 'running' ? 'Deploying…' : phase === 'failed' ? 'Retry' : 'Deploy'}
-        </button>
+        <button class="btn-secondary btn-sm" onclick={cancel} disabled={phase === 'running' && !asking}>{asking ? 'Close' : 'Cancel'}</button>
+        {#if !busy}
+          <button class="btn-primary btn-sm" onclick={deploy} disabled={!canDeploy}>
+            {phase === 'running' ? 'Deploying…' : phase === 'failed' ? 'Retry' : 'Deploy'}
+          </button>
+        {/if}
       {/if}
     </div>
   </div>
