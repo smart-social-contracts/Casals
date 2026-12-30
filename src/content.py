@@ -253,21 +253,23 @@ def content_deploy(principal, args):
         raise ValueError(f"'{c.name}' has no canister yet")
     locks.hold(c)  # nothing between this and the try below can raise
     bundles.pop((c.name, namespace), None)
-    before = c.content, c.content_sha256
+    before, name = (c.content, c.content_sha256), c.name
     # A deploy pins what it ships anew: the bundle_sha256 it names, else what its first round finds.
     c.content, c.content_sha256 = namespace, pin
-    record(c.name, None)  # the caller's request may time out before this round ends: content_status then tells
+    record(name, None)  # the caller's request may time out before this round ends: content_status then tells
     try:
         yield from may_write(c)
         remaining = yield from sync(c, pin)
     except Exception as e:
         c.content, c.content_sha256 = before
+        deploys.pop(name, None)  # the canister may have another name by now
         record(c.name, 0, clip(str(e) or repr(e), 1000))
         raise
     finally:
         locks.release(c)
     if remaining:
         schedule("content", c.name)
+    deploys.pop(name, None)
     return {**record(c.name, remaining), "canister_id": c.canister_id, "bundle_sha256": c.content_sha256}
 
 

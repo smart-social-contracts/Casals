@@ -66,7 +66,7 @@ export interface CopyCalls {
   now?: () => number;
 }
 
-/** `unknown`: the conductor says nothing of the copy, so it may have ended either way. */
+/** `unknown`: the conductor's record does not tell, so the copy may have ended either way. */
 export type CopyEnd = { status: 'done' | 'failed' | 'unknown'; error: string };
 
 /**
@@ -84,6 +84,7 @@ export async function runCopy(canister: string, calls: CopyCalls): Promise<CopyE
   } catch (e) {
     if (callEnded(e)) return { status: 'failed', error: (e as Error).message };
     onlost();
+    if (before?.status === 'running') return { status: 'unknown', error: '' }; // its record would pass for this one's
   }
   for (;;) {
     if (rec && rec.status !== 'running') return { status: rec.status, error: rec.error };

@@ -114,6 +114,11 @@ test('a conductor that says nothing of the copy: unknown, after as long as a fir
   assert.deepEqual([restarted.end?.status, restarted.log], ['unknown', ['lost', '25']]);
 });
 
+test("another copy that ran before the call: its end is not this one's", async () => {
+  const { end } = await copy(rec('running', 5, 25), EXPIRED, [rec('running', 6, 5), rec('done', 7)]);
+  assert.equal(end?.status, 'unknown');
+});
+
 test('no answer from the conductor is no reason to give up; closing the window is', async () => {
   const { end, clock } = await copy(null, EXPIRED, [new Error('offline')], 2000);
   assert.equal(end, null);

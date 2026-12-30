@@ -16,6 +16,7 @@ key. Leaves a video and screenshots in the out dir (default: a temp dir, printed
 import hashlib
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -145,6 +146,7 @@ def main() -> None:
     try:
         e2e.ensure_cycles()
         o = e2e.Orchestra("minimal", sheet(work), work)
+        shutil.rmtree(os.path.join(e2e.REPO, "dist"), ignore_errors=True)  # `up` takes an older build of the page as it is
         o.casals("up", o.sheet_path, "--yes")
         if OLD:
             o.icp("canister", "install", o.backend(), "--mode", "upgrade", "--wasm", OLD, "-y")

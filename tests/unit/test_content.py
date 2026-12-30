@@ -356,3 +356,12 @@ def test_a_first_round_that_trapped_does_not_run_for_ever():
     [deploy] = call("content_status")["deploys"]
     assert deploy["status"] == "failed" and "the first round trapped" in deploy["error"]
     assert call("content_deploy", canister="web", namespace="web/v1")["status"] == "done"
+
+
+def test_a_canister_renamed_during_its_first_round_leaves_no_record_under_its_old_name(monkeypatch):
+    frontend(3)
+    during_the_first_round(monkeypatch, lambda: call("canister_set", canister="web", name="www"))
+    assert call("content_deploy", canister="web", namespace="web/v1")["status"] == "done"
+    assert [d["canister"] for d in call("content_status")["deploys"]] == ["www"]
+    assert call("canister_create", stand="d1", name="web", wasm="app@1", controllers=["conductor"])["ok"]
+    assert call("content_deploy", canister="web", namespace="web/v1")["status"] == "done"

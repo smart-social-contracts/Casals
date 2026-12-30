@@ -27,8 +27,8 @@
   let storeError = $state('');
   let error = $state('');
   let lines = $state<string[]>([]);
-  /** The call got no answer: the conductor works on without this window. */
-  let lost = $state(false);
+  /** The call has ended: the conductor works on without this window. */
+  let asking = $state(false);
   let closed = false;
 
   const nsOk = $derived(namespaceOk(namespace));
@@ -73,7 +73,7 @@
     if (!canDeploy) return;
     error = '';
     lines = [];
-    lost = false;
+    asking = false;
     phase = 'running';
     say(`content_deploy ${canister.name} ← ${namespace.trim()} (bundle ${storeHash.slice(0, 12)}…)`);
     let remaining: number | null = null;
@@ -83,10 +83,11 @@
         ask: contentStatus,
         pause: () => new Promise((next) => setTimeout(() => next(!closed), 1500)),
         onlost: () => {
-          lost = true;
+          asking = true;
           say('no answer to the request: asking the conductor how the copy goes on');
         },
         onnews: (rec) => {
+          asking = true;
           if (rec.remaining !== null && rec.remaining !== remaining) say(`${rec.remaining} file(s) remaining`);
           remaining = rec.remaining;
         },
@@ -95,7 +96,7 @@
       phase = end.status;
       if (end.status === 'done') say(`done · bundle ${storeHash.slice(0, 12)}…`);
       else if (end.status === 'failed') say(`failed: ${(error = end.error || 'deploy failed')}`);
-      else say('outcome unknown: the conductor has no record of this copy');
+      else say('outcome unknown: the conductor has no record of how this copy ended');
     } catch (e: any) {
       phase = 'ready';
       error = `Nothing was deployed, because the conductor could not be read: ${e?.message ?? String(e)}`;
@@ -103,8 +104,8 @@
   }
 
   function cancel() {
-    if (phase === 'running' && !lost) return;
-    (lost ? ondone : oncancel)();
+    if (phase === 'running' && !asking) return;
+    (asking ? ondone : oncancel)();
   }
 
   onMount(() => void readStore());
@@ -128,13 +129,12 @@
       <div class="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>
     {:else if phase === 'unknown'}
       <div class="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-        It is not known how this copy ended: the request got no answer and the conductor has no record of it. Check what
-        the site serves before you deploy again.
+        It is not known how this copy ended: the conductor has no record that tells. Check what the site serves before you
+        deploy again.
       </div>
-    {:else if phase === 'running' && lost}
+    {:else if phase === 'running' && asking}
       <div class="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
-        The request got no answer, so this window asks the conductor how the copy goes on. Closing the window does not stop
-        the copy.
+        This window asks the conductor how the copy goes on. Closing it does not stop the copy.
       </div>
     {/if}
 
@@ -185,7 +185,7 @@
       {#if phase === 'done' || phase === 'unknown'}
         <button class="btn-primary btn-sm" onclick={ondone}>Close</button>
       {:else}
-        <button class="btn-secondary btn-sm" onclick={cancel} disabled={phase === 'running' && !lost}>{lost ? 'Close' : 'Cancel'}</button>
+        <button class="btn-secondary btn-sm" onclick={cancel} disabled={phase === 'running' && !asking}>{asking ? 'Close' : 'Cancel'}</button>
         {#if !busy}
           <button class="btn-primary btn-sm" onclick={deploy} disabled={!canDeploy}>
             {phase === 'running' ? 'Deploying…' : phase === 'failed' ? 'Retry' : 'Deploy'}
