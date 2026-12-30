@@ -1,6 +1,6 @@
 {
   "name": "casals-frontend",
-  "version": "0.8.1",
+  "version": "0.8.2-rc1",
   "private": true,
   "type": "module",
   "scripts": {
