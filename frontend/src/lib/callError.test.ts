@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readCallError } from './callError.ts';
+import { callEnded, readCallError, Refused } from './callError.ts';
 
 // What the conductor returned when realm-backend 0.8.2 refused a canister it could not upgrade.
 const REFUSED =
@@ -41,4 +41,15 @@ test('a canister or stand the caller cannot see is said so, without saying wheth
   assert.equal(readCallError("unknown canister 'app-vault'").reason, "Casals has no canister 'app-vault' that you can see.");
   assert.equal(readCallError("unknown stand 'tenant'").reason, "Casals has no stand 'tenant' that you can see.");
   assert.equal(readCallError("unknown wasm 'realm-backend'").reason, "unknown wasm 'realm-backend'");
+});
+
+test('only an answer or a reject ends a call; a timeout or a lost connection does not', () => {
+  assert.equal(callEnded(new Refused('unauthorized: needs canister.deploy')), true);
+  assert.equal(callEnded(new Error('Call was rejected:\n  Request ID: ab\n  Reject code: 5\n  Reject text: x\n')), true);
+  assert.equal(callEnded(new Error('Call failed:\n  Canister: x\n  Method: y (update)\n  "Reject code": "4"')), true);
+  for (const lost of ['Request timed out after 300000 msec:\n  Request status: processing', 'TypeError: Failed to fetch',
+    'Caught exception while attempting to read state: Body: Invalid request expiry']) {
+    assert.equal(callEnded(new Error(lost)), false, lost);
+  }
+  assert.equal(callEnded('boom'), false);
 });
