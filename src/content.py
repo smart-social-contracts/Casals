@@ -5,7 +5,7 @@ import locks
 import progress
 import store
 from auth import Unauthorized, find, holds, reader_scopes, readable
-from model import Canister, Event, loads, orchestra, resolve
+from model import Canister, Event, clip, loads, orchestra, resolve
 from op import op
 from rounds import schedule, step
 
@@ -172,7 +172,8 @@ def sync(c, expected="", content=None, build=""):
 
 
 def record(name, remaining, error=""):
-    status = "failed" if error else "running" if remaining else "done"
+    """``remaining`` is None while the first round runs: it has not counted the files yet."""
+    status = "failed" if error else "done" if remaining == 0 else "running"
     cid = Canister[name].canister_id if Canister[name] else ""
     deploys[name] = {"canister": name, "canister_id": cid, "status": status, "remaining": remaining, "error": error,
                      "at": chain.now()}
@@ -181,9 +182,21 @@ def record(name, remaining, error=""):
     return deploys[name]
 
 
+def standing(d):
+    """The record as it stands: rounds.py watches every round but the first, so one that outlasts its lock trapped."""
+    if d["status"] == "running" and d.get("remaining", 0) is None and chain.now() - d["at"] >= locks.UPGRADE_MAX:
+        return {**d, "status": "failed", "remaining": 0,
+                "error": "the first round trapped (e.g. the instruction limit); fix the cause, then deploy again"}
+    return d
+
+
+def copying(name):
+    return name in deploys and standing(deploys[name])["status"] == "running"
+
+
 def check_page(c):
     """Refused while a page deploy of `c` has rounds left: its files would go with a snapshot loaded after a failure."""
-    if deploys.get(c.name, {}).get("status") == "running":
+    if copying(c.name):
         raise ValueError(f"a content deploy of '{c.name}' is still running")
 
 
@@ -230,7 +243,7 @@ def check_deploy_target(c, principal):
 def content_deploy(principal, args):
     c = find(Canister, args["canister"])
     check_deploy_target(c, principal)
-    if deploys.get(c.name, {}).get("status") == "running":
+    if copying(c.name):
         raise ValueError(f"a content deploy of '{c.name}' is already running")
     pin = check_hash(args.get("bundle_sha256", ""))
     namespace = args.get("namespace", c.content)
@@ -243,11 +256,13 @@ def content_deploy(principal, args):
     before = c.content, c.content_sha256
     # A deploy pins what it ships anew: the bundle_sha256 it names, else what its first round finds.
     c.content, c.content_sha256 = namespace, pin
+    record(c.name, None)  # the caller's request may time out before this round ends: content_status then tells
     try:
         yield from may_write(c)
         remaining = yield from sync(c, pin)
-    except Exception:
+    except Exception as e:
         c.content, c.content_sha256 = before
+        record(c.name, 0, clip(str(e) or repr(e), 1000))
         raise
     finally:
         locks.release(c)
@@ -266,6 +281,6 @@ def check_hash(sha):
 def content_status(principal, args):
     scopes = reader_scopes(principal)
     # A record goes with the canister it was made for, not with another one given its name since.
-    mine = [d for d in deploys.values() if Canister[d["canister"]] and Canister[d["canister"]].canister_id ==
+    mine = [standing(d) for d in deploys.values() if Canister[d["canister"]] and Canister[d["canister"]].canister_id ==
             d.get("canister_id") and readable(scopes, f"stand:{Canister[d['canister']].stand.name}")]
     return {"deploys": sorted(mine, key=lambda d: -d["at"])}

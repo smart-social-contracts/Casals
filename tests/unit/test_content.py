@@ -1,7 +1,9 @@
 import hashlib
 import json
 
-from fake_chain import run_timers, state
+import pytest
+
+from fake_chain import Trap, run_timers, state
 from kit import call, grant
 from model import Canister, Event, Stand, Wasm, each, orchestra
 from test_canisters import catalog
@@ -289,3 +291,68 @@ def test_a_file_changed_in_the_store_between_two_rounds_is_refused(monkeypatch):
     assert done["status"] == "failed" and f"store file /web/v1/f01.js is {changed[:12]}, not the " in done["error"]
     assert "it changed in the store since; deploy the bundle again" in done["error"]
     assert "/f01.js" not in state["canisters"][cid]["assets"]
+
+
+def during_the_first_round(monkeypatch, look):
+    """`look()` runs once, inside the first round, before it has written a file."""
+    import content
+
+    real = content.sync
+
+    def sync(c, *args):
+        monkeypatch.setattr(content, "sync", real)
+        look()
+        return (yield from real(c, *args))
+    monkeypatch.setattr(content, "sync", sync)
+
+
+@pytest.mark.parametrize("earlier", [False, True])
+def test_the_first_round_shows_as_running_not_as_the_copy_before(monkeypatch, earlier):
+    frontend()
+    if earlier:
+        call("content_deploy", canister="web", namespace="web/v1")
+        run_timers()
+        assert call("content_status")["deploys"][0]["status"] == "done"
+        state["store"]["/web/v1/f00.js"] = b"changed"
+        state["now"] += 60
+    seen, refused = [], []
+
+    def look():
+        [now] = call("content_status")["deploys"]
+        seen.append((now["status"], now["remaining"], now["at"] == state["now"]))
+        refused.append(call("content_deploy", canister="web", namespace="web/v1")["error"])
+        refused.append(call("canister_upgrade", canister="web", wasm="app@1")["error"])
+
+    during_the_first_round(monkeypatch, look)
+    assert call("content_deploy", canister="web", namespace="web/v1")["ok"]
+    assert seen == [("running", None, True)]
+    assert refused == ["a content deploy of 'web' is already running", "a content deploy of 'web' is still running"]
+    run_timers()
+    assert [(d["status"], d["remaining"]) for d in call("content_status")["deploys"]] == [("done", 0)]
+
+
+def test_a_first_round_that_fails_is_recorded_as_failed_and_can_be_tried_again():
+    frontend(3)
+    for error, shown in (("store unreachable", "store unreachable"), ("x" * 5000, "x" * 1000), ("", "Exception('')")):
+        state["fail"]["read"] = error
+        assert call("content_deploy", canister="web", namespace="web/v1") == {"ok": False, "error": error}
+        [deploy] = call("content_status")["deploys"]
+        assert (deploy["status"], deploy["remaining"], deploy["error"]) == ("failed", 0, shown)
+        assert list(each(Event))[-1].type == "content_failed"
+    assert call("content_deploy", canister="web", namespace="web/v1")["status"] == "done"
+
+
+def test_a_first_round_that_trapped_does_not_run_for_ever():
+    import locks
+
+    frontend(3)
+    state["trap"]["read"] = "instruction limit"
+    with pytest.raises(Trap):
+        call("content_deploy", canister="web", namespace="web/v1")
+    state["now"] += locks.UPGRADE_MAX - 1
+    assert call("content_status")["deploys"][0]["status"] == "running"
+    assert "already running" in call("content_deploy", canister="web", namespace="web/v1")["error"]
+    state["now"] += 1
+    [deploy] = call("content_status")["deploys"]
+    assert deploy["status"] == "failed" and "the first round trapped" in deploy["error"]
+    assert call("content_deploy", canister="web", namespace="web/v1")["status"] == "done"
