@@ -215,6 +215,7 @@ class Canister(Entity):
     install_arg = Json(None)
     content = String(default="")
     content_sha256 = String(default="")  # the bundle hash `content` ships; "" until the first round of a ship sets it
+    props_sha256 = String(default="")  # the same for the bundle's .casals-assets.json, which content_sha256 does not cover
     assets_props = Json({})  # empty: earlier conductors kept the applied props here, see applied_props
     files = Json({})
     controllers = Json([])

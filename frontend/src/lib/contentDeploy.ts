@@ -9,7 +9,9 @@
  */
 
 import type { CanisterRow, ContentDeploy } from './api';
+import { PROPERTIES_FILE } from './assetProperties.ts';
 import { callEnded } from './callError.ts';
+import { storeKey } from './wasmStorePath.ts';
 
 /** The conductor method both entry points call. */
 export const DEPLOY_CONTENT_METHOD = 'content_deploy';
@@ -40,13 +42,21 @@ export interface DeployBundleArgs {
   namespace: string;
   /** Store bundle hash the caller saw; the conductor refuses to write if the store changed. */
   bundle_sha256?: string;
+  /** Hash of the bundle's asset properties the caller saw (`propsHash`): `bundle_sha256` covers the files only. */
+  props_sha256?: string;
 }
+
+/** The hash of a namespace's asset properties (headers, cache rules) in a store listing; of nothing when it has none. */
+export const propsHash = (keys: Record<string, string>, namespace: string): string =>
+  keys[storeKey(namespace, PROPERTIES_FILE)] ?? 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
 /** The JSON `content_deploy` takes — what a `CallCanister` proposal carries as `arg_json`. */
 export function deployBundleArgJson(args: DeployBundleArgs): string {
   const out: Record<string, string> = { canister: args.canister.trim(), namespace: args.namespace.trim() };
-  const h = (args.bundle_sha256 ?? '').trim().toLowerCase();
-  if (h) out.bundle_sha256 = h;
+  for (const key of ['bundle_sha256', 'props_sha256'] as const) {
+    const h = (args[key] ?? '').trim().toLowerCase();
+    if (h) out[key] = h;
+  }
   return JSON.stringify(out);
 }
 

@@ -499,6 +499,8 @@ def canister_set(principal, args):
         rename(c, args["name"])
     if "content" in args and args["content"] != c.content:
         c.content_sha256 = ""  # another bundle: its own hash, or the one its first round ships
+    if args.get("content_sha256", c.content_sha256) != c.content_sha256 or args.get("content", c.content) != c.content:
+        c.props_sha256 = ""
     for key in SETTABLE & args.keys():
         setattr(c, key, args[key])
     return {"canister_id": c.canister_id}

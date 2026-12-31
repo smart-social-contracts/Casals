@@ -105,6 +105,42 @@ def test_a_deploy_that_names_a_hash_ships_only_that_bundle():
     assert out["status"] == "done" and Canister["web"].content_sha256 == bundle("/web/v1")
 
 
+POLICY = "/web/v1/.casals-assets.json"
+
+
+def headers(value, namespace="web/v1"):
+    state["store"][f"/{namespace}/.casals-assets.json"] = json.dumps({"/f00.js": {"headers": {"x-a": value}}}).encode()
+    return content.sha(state["store"][f"/{namespace}/.casals-assets.json"])
+
+
+def test_a_deploy_ships_the_asset_properties_it_names():
+    cid = frontend(3)
+    pin, first = bundle("/web/v1"), headers("1")
+    named = {"canister": "web", "namespace": "web/v1", "bundle_sha256": pin}
+    assert "props_sha256 'x' is 64 hex digits" in call("content_deploy", **named, props_sha256="x")["error"]
+    second = headers("2")
+    assert f"are {second[:12]}, not the {first[:12]}" in call("content_deploy", **named, props_sha256=first)["error"]
+    assert Canister["web"].props_sha256 == "" and not state["canisters"][cid].get("assets")
+    assert call("content_deploy", **named, props_sha256=second)["status"] == "done"
+    assert state["props"][(cid, "/f00.js")] == {"headers": {"x-a": "2"}} and Canister["web"].props_sha256 == second
+    del state["store"][POLICY]
+    assert "not the" in call("content_deploy", **named, props_sha256=second)["error"]
+    assert Canister["web"].props_sha256 == second
+    assert call("content_deploy", **named, props_sha256=content.NO_PROPERTIES)["status"] == "done"
+    headers("3")
+    assert call("content_deploy", **named)["status"] == "done"  # names none: what the first round finds, as before
+
+
+def test_a_deploy_ships_the_same_asset_properties_in_every_round():
+    frontend()
+    headers("1")
+    assert call("content_deploy", canister="web", namespace="web/v1")["remaining"]
+    headers("2")
+    content.bundles.clear()  # the listing a later round reads
+    run_timers()
+    assert "they changed in the store since" in call("content_status")["deploys"][0]["error"]
+
+
 def realm_frontend(sha=""):
     if Section["Tenants"] is None:
         tenants()
@@ -139,8 +175,9 @@ def test_another_bundle_on_the_row_is_pinned_again():
     frontend(3)
     call("content_deploy", canister="web", namespace="web/v1")
     grant("ann", "stand:d1", "canister.config")
-    assert call("canister_set", "ann", canister="web", content="web/v2")["ok"]
-    assert Canister["web"].content_sha256 == ""
+    assert Canister["web"].props_sha256 and call("canister_set", "ann", canister="web", content="web/v1")["ok"]
+    assert Canister["web"].props_sha256 and call("canister_set", "ann", canister="web", content="web/v2")["ok"]
+    assert Canister["web"].content_sha256 == Canister["web"].props_sha256 == ""
     assert "64 hex" in call("canister_set", "ann", canister="web", content_sha256="nope")["error"]
     assert call("canister_set", "ann", canister="web", content_sha256="cd" * 32)["ok"]
     assert call("orchestra_get")["canisters"][-1]["content_sha256"] == "cd" * 32
@@ -164,9 +201,9 @@ def test_rows_stored_before_load_with_no_writers_and_no_pin():
 
     frontend(3)
     db, c, o = Database.get_instance(), Canister["web"], orchestra()
-    db.save("Canister", c._id, {k: v for k, v in db.load("Canister", c._id).items() if k != "content_sha256"})
+    db.save("Canister", c._id, {k: v for k, v in db.load("Canister", c._id).items() if k not in ("content_sha256", "props_sha256")})
     db.save("Orchestra", o._id, {k: v for k, v in db.load("Orchestra", o._id).items() if k != "store_writers"})
-    assert Canister.load(c._id).content_sha256 == "" and orchestra().store_writers == {}
+    assert Canister.load(c._id).content_sha256 == Canister.load(c._id).props_sha256 == "" and orchestra().store_writers == {}
     assert Wasm["app@1"] and run(wasms.sweep()) is None
 
 

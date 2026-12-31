@@ -3,7 +3,7 @@
   import { fade, scale } from 'svelte/transition';
   import { contentDeploy, contentStatus, orchestraGet, type CanisterRow } from '$lib/api';
   import { bundleHash } from '$lib/bundle';
-  import { defaultNamespaceFor, isBusy, knownContentNamespaces, namespaceOk, runCopy } from '$lib/contentDeploy';
+  import { defaultNamespaceFor, isBusy, knownContentNamespaces, namespaceOk, propsHash, runCopy } from '$lib/contentDeploy';
   import { listStore } from '$lib/wasmStoreClient';
   import { pathUnderNamespace, storeKey } from '$lib/wasmStorePath';
 
@@ -23,6 +23,7 @@
   const known = $derived(knownContentNamespaces(canisters));
   let phase = $state<Phase>('reading');
   let storeHash = $state('');
+  let storeProps = $state('');
   let storeFiles = $state(0);
   let storeError = $state('');
   let error = $state('');
@@ -41,7 +42,7 @@
 
   /** What the store holds under the namespace right now — the bundle that would ship. */
   async function readStore() {
-    storeHash = '';
+    storeHash = storeProps = '';
     storeFiles = 0;
     storeError = '';
     if (!nsOk) {
@@ -60,6 +61,7 @@
       if (!storeFiles) {
         storeError = 'The store holds nothing under this namespace — upload the bundle first (Artifacts → Upload).';
       } else {
+        storeProps = propsHash(keys, ns);
         storeHash = await bundleHash(files);
       }
     } catch (e: any) {
@@ -79,7 +81,7 @@
     let remaining: number | null = null;
     try {
       const end = await runCopy(canister.name, {
-        send: () => contentDeploy({ canister: canister.name, namespace: namespace.trim(), bundle_sha256: storeHash }),
+        send: () => contentDeploy({ canister: canister.name, namespace: namespace.trim(), bundle_sha256: storeHash, props_sha256: storeProps }),
         ask: contentStatus,
         pause: () => new Promise((next) => setTimeout(() => next(!closed), 1500)),
         onlost: () => {
@@ -121,8 +123,8 @@
     <h3 class="text-lg font-semibold text-primary-900 mb-1">Deploy frontend bundle</h3>
     <p class="text-sm text-primary-500 mb-4">
       Make <span class="font-mono">{canister.name}</span> serve exactly what the <span class="font-mono">casals-store</span>
-      store holds under a namespace. The conductor writes the difference in rounds and records the release; the bundle
-      hash shown is pinned so a store change during the deploy aborts it.
+      store holds under a namespace. The conductor writes the difference in rounds and records the release; the
+      hashes shown are pinned so a store change during the deploy aborts it.
     </p>
 
     {#if error}
@@ -171,6 +173,7 @@
             <span>{storeFiles} file(s)</span>
           </div>
           <div>sha256 <span class="font-mono break-all">{storeHash}</span></div>
+          <div>headers sha256 <span class="font-mono break-all">{storeProps}</span></div>
         {:else}
           <div class="text-primary-400">Enter a namespace to see what would ship.</div>
         {/if}

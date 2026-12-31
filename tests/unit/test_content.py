@@ -254,7 +254,7 @@ def test_content_goes_onto_a_frontend_and_odd_arguments_leave_no_lock():
     assert "'be' is a backend: content goes onto a frontend" in call("content_deploy", canister="be",
                                                                      namespace="web/v1")["error"]
     for bad in (["web/v1"], {"a": 1}):
-        assert "namespace and bundle_sha256 are text" in call("content_deploy", canister="web", namespace=bad)["error"]
+        assert "namespace, bundle_sha256 and props_sha256 are text" in call("content_deploy", canister="web", namespace=bad)["error"]
     assert locks.upgrading == {}
     assert call("content_deploy", canister="web", namespace="web/v1")["ok"]
 

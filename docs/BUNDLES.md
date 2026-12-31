@@ -104,7 +104,10 @@ Python API: `casals_cli.bundle` — `read_dir`, `read_tgz`, `write_tgz`,
   store. Every round of a deploy and of a stand's build ships only that bundle:
   one that changed in the store meanwhile stops it with "store bundle X is …,
   expected …". A `content_deploy` pins anew; `canister_set` with another
-  `content` clears the pin.
+  `content` clears the pin. The files' headers and cache rules
+  (`.casals-assets.json`) are outside that hash: a deploy pins their own hash,
+  the `props_sha256` it names or the one its first round found. The sheet and
+  the stand templates pin the files only.
 - **The same namespace uploaded again.** A namespace that is uploaded again on
   purpose (a `main` that follows a branch) has a new hash, and every stand
   template that pins the old one has to carry the new one.

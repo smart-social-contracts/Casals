@@ -165,6 +165,14 @@ describe('content_deploy through CallCanister', () => {
   it('warns when the bundle hash is not pinned', () => {
     assert.equal(rows(deploy('{"canister":"casals-frontend","namespace":"x"}')).find((r) => r.label === 'Bundle sha256')?.tone, 'warn');
   });
+
+  it('shows the hash of the headers, and warns when it is not pinned', () => {
+    const headers = (arg: string) => rows(deploy(`{"canister":"casals-frontend","namespace":"x","bundle_sha256":"ab"${arg}}`))
+      .find((r) => r.label === 'Headers sha256');
+    assert.equal(headers('')?.tone, 'warn');
+    assert.equal(headers(',"props_sha256":"cd"')?.value, 'cd');
+    assert.notEqual(headers(',"props_sha256":"cd"')?.tone, 'warn');
+  });
 });
 
 describe('the rest of the committee actions', () => {

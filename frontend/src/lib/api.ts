@@ -382,7 +382,7 @@ export const canisterBrowse = (canister: string, q?: Record<string, unknown>) =>
 export const callCanister = (canister: string, method: string, arg = '') =>
   update<{ reply: string; truncated: boolean }>('call_canister', { canister, method, arg });
 
-export const contentDeploy = (args: { canister: string; namespace?: string; bundle_sha256?: string }) =>
+export const contentDeploy = (args: { canister: string; namespace?: string; bundle_sha256?: string; props_sha256?: string }) =>
   update<ContentDeploy & { canister_id: string }>('content_deploy', args);
 export const contentStatus = () => query<{ deploys: ContentDeploy[] }>('content_status').then((r) => r.deploys);
 

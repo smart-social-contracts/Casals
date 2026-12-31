@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import {
   DEPLOY_CONTENT_METHOD,
@@ -8,6 +9,7 @@ import {
   isBusy,
   knownContentNamespaces,
   namespaceOk,
+  propsHash,
   runCopy,
   SILENT_MS,
 } from './contentDeploy.ts';
@@ -51,6 +53,13 @@ test('deployBundleArgJson is the exact content_deploy payload; the hash is optio
     JSON.stringify({ canister: 'web', namespace: 'frontend/x/main', bundle_sha256: 'ab' + 'cd'.repeat(31) }),
   );
   assert.equal(deployBundleArgJson({ canister: 'web', namespace: 'ns' }), JSON.stringify({ canister: 'web', namespace: 'ns' }));
+  assert.equal(deployBundleArgJson({ canister: 'web', namespace: 'ns', props_sha256: 'EF' }), '{"canister":"web","namespace":"ns","props_sha256":"ef"}');
+});
+
+test("propsHash is the hash of the namespace's asset properties, or of nothing", () => {
+  const none = createHash('sha256').digest('hex');
+  assert.equal(propsHash({ '/ui/1/.casals-assets.json': 'ab', '/ui/2/index.html': 'cd' }, ' ui/1/'), 'ab');
+  assert.equal(propsHash({ '/ui/1/.casals-assets.json': 'ab', '/ui/2/index.html': 'cd' }, 'ui/2'), none);
 });
 
 const EXPIRED = new Error('Caught exception while attempting to read state: Server returned an error:\n  Code: 400 ()\n' +

@@ -26,6 +26,9 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+NO_PROPERTIES = sha(b"")  # the props_sha256 of a bundle without a .casals-assets.json
+
+
 def bundle_list(want):
     """What a bundle's hash covers: the bundle as published, a per-deployment file counting as the copy it replaces."""
     return "".join(f"{want[k].get('bundle_sha256', want[k]['sha256'])}  {k[1:]}\n" for k in sorted(want)
@@ -74,12 +77,14 @@ def checked_props(p, key):
 
 
 def wanted(c, content=None):
+    """The files `content` ships to `c`, and the sha256 of the file their asset properties come from."""
     content = c.content if content is None else content
     prefix = f"/{content}"
     published = (yield from store.files(orchestra().store_id, prefix + "/")) if content else {}
-    props = {}
+    props, props_sha = {}, NO_PROPERTIES
     if prefix + "/" + PROPERTIES in published:
-        props = loads((yield from store.read(orchestra().store_id, prefix + "/" + PROPERTIES)))
+        props_sha = published[prefix + "/" + PROPERTIES]["sha256"]
+        props = loads((yield from store.read(orchestra().store_id, prefix + "/" + PROPERTIES, props_sha)))
         if not isinstance(props, dict):
             raise ValueError(f"{prefix}/{PROPERTIES} is not an object of files' asset properties")
         props = {k: checked_props(v, k) for k, v in props.items()}
@@ -93,18 +98,18 @@ def wanted(c, content=None):
         replaced = {"bundle_sha256": want[key]["sha256"]} if key in want else {}
         want[key] = {"sha256": sha(text.encode()), "type": TYPES.get(key.rsplit(".", 1)[-1], "text/plain"), "text": text,
                      **replaced}
-    return {k: {**v, "props": props.get(k, {})} for k, v in want.items()}
+    return {k: {**v, "props": props.get(k, {})} for k, v in want.items()}, props_sha
 
 
 def listed(c, content):
-    """The bundle's files as listed, and their hash: both from the same listing, and dropped with it."""
+    """The bundle's files as listed, their hash and their properties': all from the same listing, and dropped with it."""
     key = (c.name, content)
-    when, want, found = bundles.get(key, (0, None, ""))
+    when, want, found, props = bundles.get(key, (0, None, "", ""))
     if want is None or chain.now() - when > BUNDLE_TTL:
-        want = yield from wanted(c, content)
+        want, props = yield from wanted(c, content)
         found = checked_hash(want, content)
-        bundles[key] = (chain.now(), want, found)
-    return want, found
+        bundles[key] = (chain.now(), want, found, props)
+    return want, found, props
 
 
 def body(file, content, key):
@@ -134,15 +139,21 @@ def sync(c, expected="", content=None, build=""):
 
     Every round ships only the bundle `expected` names or, for the row's own content, the one its `content_sha256`
     names; a row with none takes the hash of what its first round ships, so the later rounds and builds ship the
-    same bundle whoever writes to the store meanwhile."""
+    same bundle whoever writes to the store meanwhile. `props_sha256` does the same for the asset properties."""
     own = content is None or content == c.content
     content = c.content if content is None else content
-    want, found = yield from listed(c, content)
+    want, found, props = yield from listed(c, content)
     pin = expected or (c.content_sha256 if own else "")
     if pin and found != pin:
         raise ValueError(mismatch(c, content, found, pin, expected, build))
+    if own and c.props_sha256 and props != c.props_sha256:
+        raise ValueError(f"the asset properties of store bundle {content} ({PROPERTIES}) are {props[:12]}, not the "
+                         f"{c.props_sha256[:12]} this deploy is pinned to: they changed in the store since. Deploy it "
+                         "again (content_deploy) to ship what the store holds now")
     if own and not c.content_sha256:
         c.content_sha256 = found
+    if own and not c.props_sha256:
+        c.props_sha256 = props
     live = yield from store.files(c.canister_id)
     applied = c.applied_props()  # each read of a Json field parses it again
     writes = [k for k in sorted(want) if live.get(k, {}).get("sha256") != want[k]["sha256"]
@@ -245,23 +256,23 @@ def content_deploy(principal, args):
     check_deploy_target(c, principal)
     if copying(c.name):
         raise ValueError(f"a content deploy of '{c.name}' is already running")
-    pin = check_hash(args.get("bundle_sha256", ""))
+    pin, props_pin = check_hash(args.get("bundle_sha256", "")), check_hash(args.get("props_sha256", ""), "props_sha256")
     namespace = args.get("namespace", c.content)
-    if not isinstance(namespace, str) or not isinstance(pin, str):
-        raise ValueError("namespace and bundle_sha256 are text")
+    if not isinstance(namespace, str) or not isinstance(pin, str) or not isinstance(props_pin, str):
+        raise ValueError("namespace, bundle_sha256 and props_sha256 are text")
     if not c.canister_id:
         raise ValueError(f"'{c.name}' has no canister yet")
     locks.hold(c)  # nothing between this and the try below can raise
     bundles.pop((c.name, namespace), None)
-    before, name = (c.content, c.content_sha256), c.name
-    # A deploy pins what it ships anew: the bundle_sha256 it names, else what its first round finds.
-    c.content, c.content_sha256 = namespace, pin
+    before, name = (c.content, c.content_sha256, c.props_sha256), c.name
+    # A deploy pins what it ships anew: the bundle_sha256 and props_sha256 it names, else what its first round finds.
+    c.content, c.content_sha256, c.props_sha256 = namespace, pin, props_pin
     record(name, None)  # the caller's request may time out before this round ends: content_status then tells
     try:
         yield from may_write(c)
         remaining = yield from sync(c, pin)
     except Exception as e:
-        c.content, c.content_sha256 = before
+        c.content, c.content_sha256, c.props_sha256 = before
         deploys.pop(name, None)  # the canister may have another name by now
         record(c.name, 0, clip(str(e) or repr(e), 1000))
         raise
@@ -273,9 +284,9 @@ def content_deploy(principal, args):
     return {**record(c.name, remaining), "canister_id": c.canister_id, "bundle_sha256": c.content_sha256}
 
 
-def check_hash(sha):
+def check_hash(sha, name="bundle_sha256"):
     if sha and (len(sha) != 64 or set(sha) - set("0123456789abcdef")):
-        raise ValueError(f"bundle_sha256 {sha!r} is 64 hex digits")
+        raise ValueError(f"{name} {sha!r} is 64 hex digits")
     return sha
 
 
