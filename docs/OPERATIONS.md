@@ -309,8 +309,9 @@ treasury without deleting the old conductor: `casals treasury-send --to
 
 The store's `Commit` permission belongs to its controllers (the deployer that
 `casals up` makes one) and, for an hour after their last word, to an upload
-page or a `wasm_upload_begin` caller. The conductor keeps those grants in
-stable memory and sweeps them on a timer and when it starts, upgrades
+page or a `wasm_upload_begin` caller. A controller that `casals upgrade` had to
+grant it to holds it for that upload only. The conductor keeps the hour-long
+grants in stable memory and sweeps them on a timer and when it starts, upgrades
 included: a grant that ran out is revoked, and so is Commit held by anyone
 else who is neither a controller of the store nor uploading. An account that
 was given Commit on the store by hand (a build account, say) loses it at the

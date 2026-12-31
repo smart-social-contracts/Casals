@@ -100,6 +100,7 @@ _Permission = Types.Variant({"Commit": Types.Null, "ManagePermissions": Types.Nu
 _ListPermittedArg = Types.Record({"permission": _Permission})
 _ListPermittedRet = Types.Vec(Types.Principal)
 _GrantPermissionArg = Types.Record({"to_principal": Types.Principal, "permission": _Permission})
+_RevokePermissionArg = Types.Record({"of_principal": Types.Principal, "permission": _Permission})
 
 
 def _enc(typ, value) -> bytes:
@@ -224,6 +225,13 @@ def ensure_commit(ic, store_id: str, principal: str) -> bool:
     return True
 
 
+def revoke_commit(ic, store_id: str, principal: str) -> None:
+    ic.call_candid(
+        store_id, "revoke_permission",
+        _enc(_RevokePermissionArg, {"of_principal": Principal.from_str(principal).bytes, "permission": {"Commit": None}}),
+    )
+
+
 def delete_file(ic, store_id: str, namespace: str, path: str) -> None:
     batch_id = int(_dec(ic.call_candid(store_id, "create_batch", _enc(Types.Record({}), {})), _CreateBatchRet)["batch_id"])
     ops = [{"DeleteAsset": {"key": store_key(namespace, path)}}]
@@ -255,6 +263,7 @@ class FakeAssetStore:
             "create_batch": self._create_batch, "create_chunk": self._create_chunk,
             "commit_batch": self._commit_batch,
             "list_permitted": self._list_permitted, "grant_permission": self._grant_permission,
+            "revoke_permission": self._revoke_permission,
         }
 
     def _list_permitted(self, raw: bytes) -> bytes:
@@ -267,6 +276,11 @@ class FakeAssetStore:
         who = str(arg["to_principal"])
         self.permitted.setdefault(perm, set()).add(who)
         self.grants.append((who, perm))
+        return b"DIDL\x00\x00"
+
+    def _revoke_permission(self, raw: bytes) -> bytes:
+        arg = _dec(raw, _RevokePermissionArg)
+        self.permitted[next(iter(arg["permission"]))].discard(str(arg["of_principal"]))
         return b"DIDL\x00\x00"
 
     def _list(self, raw: bytes) -> bytes:

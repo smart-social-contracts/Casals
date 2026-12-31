@@ -7,7 +7,7 @@ import os
 import pytest
 
 import cli_kit
-from casals_cli import registry, up
+from casals_cli import registry, ship, up, upgrade
 
 
 def built_once(tmp_path, monkeypatch):
@@ -89,3 +89,53 @@ def test_a_dry_run_prints_no_access_code(tmp_path, monkeypatch, capsys):
     ic, _ = cli_kit.chain(root)
     up.run_up(ic, path, "local", project_root=root, dry_run=True, sheet=doc)
     assert "New access codes" not in capsys.readouterr().err and up.load_bindings("scratch", "local") is None
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_an_upgrade_keeps_commit_on_the_store_only_if_it_held_it(tmp_path, monkeypatch, held):
+    root = cli_kit.operator(tmp_path, monkeypatch)
+    ic, store = cli_kit.chain(root)
+    me = ic.deployer_principal()
+    ic.controllers["store-id"] = [me]
+    store.permitted["Commit"] = {me} if held else set()
+    monkeypatch.setattr(upgrade, "ensure_registry_uploads", lambda *a, **k: ready.append(me in store.permitted["Commit"]))
+    ready = []
+    upgrade._upload_rows(ic, cli_kit.sheet(), sheet_path=cli_kit.write(root, cli_kit.sheet()), project_root=root,
+                         store_id="store-id", deployer=me, wasm_families={"hello"}, namespaces=set(), env="local")
+    assert ready == [True] and store.permitted["Commit"] == ({me} if held else set())
+
+
+@pytest.mark.parametrize("before", [["ms"], ["ms", "deployer"]])
+@pytest.mark.parametrize("answer", ["executed", "pending"])
+def test_a_backend_install_leaves_the_controllers_as_they_were(tmp_path, monkeypatch, before, answer):
+    root = cli_kit.operator(tmp_path, monkeypatch)
+    ic, _ = cli_kit.chain(root)
+    me = ic.deployer_principal()
+    up.Bindings("scratch", "local", ic.network_url, "", {"casals-backend": "be"}).save()
+    was = ic.controllers["be"] = [me if c == "deployer" else c for c in before]
+    ic.queries[("be", "orchestra_get")] = {"ok": True, "multisig_id": "ms"}
+    (tmp_path / "sheet" / ship.WASM_REL).parent.mkdir(parents=True)
+    (tmp_path / "sheet" / ship.WASM_REL).write_bytes(cli_kit.CONDUCTOR)
+    cli_kit.write(root, cli_kit.sheet())
+
+    def ask(ic, cid, who, ms):
+        if who not in ic.controllers[cid]:
+            ic.controllers[cid] = [*was, who]  # at once, or once the committee has approved
+            if answer == "pending":
+                raise RuntimeError("pending")
+
+    monkeypatch.setattr(ship, "ensure_control", ask)
+    monkeypatch.setattr(ic, "install_wasm", lambda *a, **k: pytest.fail("stopped"))
+    if answer == "pending" and me not in was:
+        with pytest.raises(RuntimeError, match="pending"):
+            ship._install_backend(ic, root, "local", "casals.json", ship.ProgressMeter())
+        assert up.load_bindings("scratch", "local").lent_to == me
+    with pytest.raises(pytest.fail.Exception):
+        ship._install_backend(ic, root, "local", "casals.json", ship.ProgressMeter())
+    assert ic.controllers["be"] == was and up.load_bindings("scratch", "local").lent_to == ""
+    bindings = up.load_bindings("scratch", "local")
+    bindings.lent_to, ic.controllers["be"] = me, ["ms", me]  # a run that ended between the install and giving back
+    bindings.save()
+    monkeypatch.setattr(ic, "read_module_hash", lambda cid: ship._wasm_hash(str(tmp_path / "sheet" / ship.WASM_REL)))
+    ship._install_backend(ic, root, "local", "casals.json", ship.ProgressMeter())
+    assert ic.controllers["be"] == ["ms"]

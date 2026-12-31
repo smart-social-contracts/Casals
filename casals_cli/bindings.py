@@ -32,6 +32,7 @@ class Bindings:
     conductor_module_hashes: dict[str, str] = field(default_factory=dict)
     asset_dist_hashes: dict[str, str] = field(default_factory=dict)
     access_codes: dict[str, str] = field(default_factory=dict)  # alias → checksum of the code `up` minted for it
+    lent_to: str = ""  # the deployer, while ship.py has it among the conductor's controllers for an install
 
     @property
     def casals_backend_id(self) -> str:
@@ -54,6 +55,7 @@ class Bindings:
             "conductor_module_hashes": dict(self.conductor_module_hashes),
             "asset_dist_hashes": dict(self.asset_dist_hashes),
             "access_codes": dict(self.access_codes),
+            "lent_to": self.lent_to,
         }
 
     @classmethod
@@ -76,6 +78,7 @@ class Bindings:
                 k: str(v) for k, v in (data.get("asset_dist_hashes") or {}).items()
             },
             access_codes={k: str(v) for k, v in (data.get("access_codes") or {}).items()},
+            lent_to=str(data.get("lent_to") or ""),
         )
 
     def save(self) -> None:

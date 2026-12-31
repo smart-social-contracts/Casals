@@ -27,7 +27,7 @@ from casals_cli.multisig import propose
 from casals_cli.registry import ensure_registry_uploads
 from casals_cli.up import check_registry
 from casals_cli.util import command_line, emit_error, load_json_file, shown
-from casals_cli.wasm_store import ensure_commit
+from casals_cli.wasm_store import ensure_commit, revoke_commit
 from casals_cli.ic import query_all
 
 
@@ -69,10 +69,15 @@ def _upload_rows(ic, sheet: dict, *, sheet_path: str, project_root: str, store_i
         return slice_
     # The rows it ships against their pins, before anything is uploaded (as up does).
     check_registry(slice_, sheet_path, env, project_root, allow_unsigned=allow_unsigned)
-    if deployer in (ic.read_controllers(store_id) or []) and ensure_commit(ic, store_id, deployer):
-        _progress(f"  granted Commit on the wasm store {store_id} to {deployer}")
-    ensure_registry_uploads(ic, slice_, sheet_path=sheet_path, project_root=project_root, store_id=store_id,
-                            progress=_progress, meter=meter)
+    granted = deployer in (ic.read_controllers(store_id) or []) and ensure_commit(ic, store_id, deployer)
+    if granted:
+        _progress(f"  granted Commit on the wasm store {store_id} to {deployer} for this upload")
+    try:
+        ensure_registry_uploads(ic, slice_, sheet_path=sheet_path, project_root=project_root, store_id=store_id,
+                                progress=_progress, meter=meter)
+    finally:
+        if granted:
+            revoke_commit(ic, store_id, deployer)
     return slice_
 
 
