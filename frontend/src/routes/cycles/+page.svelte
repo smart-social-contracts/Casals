@@ -310,6 +310,7 @@
       treasurySource = 'refresh';
       treasuryPhase = 'ready';
       if (r.converted) toasts.success(`Converted ${r.converted / 1e8} ICP to cycles`);
+      if (r.not_converted) toasts.error(r.not_converted);
     } catch (e: any) {
       toasts.error(e?.message ?? 'Refresh failed');
     } finally {

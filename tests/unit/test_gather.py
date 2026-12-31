@@ -1,4 +1,4 @@
-"""The real chain.gather: src/chain.py loaded over a stub of the Basilisk runtime, since the rest of the suite
+"""The real chain.gather and chain.notify_top_up: src/chain.py loaded over a stub of the Basilisk runtime, since the rest of the suite
 swaps chain for fake_chain, whose gather is not this code."""
 
 import importlib.util
@@ -90,3 +90,26 @@ def test_a_task_that_never_finishes_fails_the_wait_after_the_limit(runtime):
         run(runtime, [steps(1, "done"), never()])
     assert runtime.seconds > runtime.chain.GATHER_LIMIT
     assert all(results_held_by(task) == {} for task in runtime.started)
+
+
+@pytest.mark.parametrize("named", [True, False])
+@pytest.mark.parametrize("err, final", [
+    ("", 9_000_000), ("Processing", None), ('Other = record { "Ok, not Refunded: 5" }', None),
+    ('Refunded = record { "too many" }', str), ('InvalidTransaction = "not a top-up"', str),
+    ("TransactionTooOld = 77 : nat64", str)])
+def test_notify_top_up_tells_a_final_answer_from_none_yet(runtime, monkeypatch, err, final, named):
+    chain, asked = runtime.chain, []
+    reply = f"(variant {{ Err = variant {{ {err} }} }})" if err else "(variant { Ok = 9_000_000 : nat })"
+    for name in () if named else ("Ok", "Err", err.split(" ")[0]):  # as the runtime prints a name it does not know
+        reply = reply.replace(f" {name} =", f" {chain.label(name)} =")
+    monkeypatch.setattr(chain, "self_id", lambda: "me")
+    monkeypatch.setattr(chain, "call", lambda *args: asked.append(args) or steps(1, reply))
+    call = chain.notify_top_up(41)
+    next(call)
+    with pytest.raises(Exception if final is None else StopIteration) as done:
+        next(call)
+    if final is None:
+        assert str(done.value) == reply
+    else:
+        assert done.value.value == (reply if final is str else final)
+    assert asked == [(chain.CMC, "notify_top_up", '(record { block_index = 41 : nat64; canister_id = principal "me" })')]

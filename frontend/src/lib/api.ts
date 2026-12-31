@@ -179,6 +179,8 @@ export interface Cycles {
   canisters: CanisterCycles[];
   /** cycles_refresh only: e8s of ICP converted to cycles. */
   converted?: number;
+  /** cycles_refresh only: why some of the treasury's ICP was not converted. */
+  not_converted?: string;
 }
 
 export interface ContentDeploy {

@@ -146,6 +146,7 @@ class Orchestra(Entity):
     snapshots_keep = Integer(default=2)
     up_cursor = Integer(default=1)  # next grant id the `up` round re-resolves
     limits = Json({})  # src/limits.py; a section's and a stand's own come first
+    icp_blocks = Json([])  # ledger blocks of the ICP sent to be converted, until the minting canister has answered
     store_writers = Json({})  # {principal: {holder: until}}: who holds Commit on the store for an upload (src/wasms.py)
 
 
