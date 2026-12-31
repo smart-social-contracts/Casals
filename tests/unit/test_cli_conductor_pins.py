@@ -56,6 +56,20 @@ def test_a_row_that_does_not_resolve_installs_nothing(tmp_path, monkeypatch):
     assert installs(ic) == []
 
 
+@pytest.mark.parametrize("version", ["99.0", "main"])
+def test_a_version_the_registry_does_not_list_installs_nothing(tmp_path, monkeypatch, version):
+    root = cli_kit.operator(tmp_path, monkeypatch)
+    checkout_build(root)
+    doc = cli_kit.sheet()
+    doc["registry"]["wasms"][0]["version"] = "0.8.0"
+    doc["conductor"]["backend"]["wasm"] = f"casals-backend@{version}"
+    path = cli_kit.write(root, doc)
+    ic, _ = cli_kit.chain(root)
+    with pytest.raises(ValueError, match=f"lists no casals-backend@{version}, only casals-backend@0.8.0"):
+        up.run_up(ic, path, "local", yes=True, project_root=root, sheet=doc)
+    assert installs(ic) == []
+
+
 def test_without_a_row_the_checkout_build_is_installed(tmp_path, monkeypatch):
     root = cli_kit.operator(tmp_path, monkeypatch)
     build = checkout_build(root)
