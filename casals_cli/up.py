@@ -15,6 +15,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from casals_cli.access_code import code_checksum
 from casals_cli.bindings import (
     Bindings,
     load_bindings,
@@ -280,17 +281,17 @@ def run_up(ic, sheet_path: str, env: str, *, dry_run: bool = False, conductor_ov
     loaded = sheet if sheet is not None else load_json_file(sheet_path)
     sheet = resolve_orchestra_refs(ic, loaded, env)
     sheet, minted = resolve_new_access_codes(ic, sheet, env, conductor_override=conductor_override, mint=True)
-    _print_access_codes(minted)
     sheet_name = str(sheet.get("name") or os.path.splitext(os.path.basename(sheet_path))[0])
     with logged_run(sheet_name, env, verbose=verbose):
         return _execute_up(ic, sheet, sheet_path, sheet_name, env, dry_run=dry_run,
                            conductor_override=conductor_override, project_root=project_root, bootstrap=bootstrap,
-                           adopt_listed=adopt, ask=ask, allow_unsigned=allow_unsigned, yes=yes)
+                           adopt_listed=adopt, ask=ask, allow_unsigned=allow_unsigned, yes=yes, minted=minted)
 
 
 def _print_access_codes(minted: dict[str, str]) -> None:
     if minted:
-        print("\nNew access codes (shown only in this run; claim them on the Access Denied dialog):", file=sys.stderr)
+        print("\nNew access codes (shown only in this run, and kept by a later one; claim them on the Access Denied "
+              "dialog once the orchestra is built):", file=sys.stderr)
         for alias, code in minted.items():
             print(f"  {alias}: {code}", file=sys.stderr)
 
@@ -485,7 +486,7 @@ def confirm_plan(ic, sheet, env, deployer, bindings, *, dry_run, yes, ask=None) 
 
 
 def _execute_up(ic, sheet, sheet_path, sheet_name, env, *, dry_run, conductor_override, project_root, bootstrap,
-                adopt_listed=False, ask=None, allow_unsigned=(), yes=False):
+                adopt_listed=False, ask=None, allow_unsigned=(), yes=False, minted=None):
     deployer = ic.deployer_principal()
     summary(f"\n{'Planning' if dry_run else 'Installing'} {sheet_name} on {env} ({ic.network_url})\n")
     errors = validate(sheet, env)
@@ -530,6 +531,10 @@ def _execute_up(ic, sheet, sheet_path, sheet_name, env, *, dry_run, conductor_ov
     doc["monitor"] = monitor_principal(doc["monitor"])
     if not dry_run:
         adopt(ic, doc, backend_id, deployer, confirmed)
+        # Before the sheet goes out: a run that stops from here on leaves codes that the next one keeps.
+        _print_access_codes(minted)
+        bindings.access_codes.update({alias: code_checksum(code) for alias, code in (minted or {}).items()})
+        bindings.save()
     res = ic.call_update(backend_id, "orchestra_up", json.dumps({**doc, "dry_run": dry_run}), timeout=900)
     if not (isinstance(res, dict) and res.get("ok")):
         raise RuntimeError(f"orchestra_up failed: {res}")
