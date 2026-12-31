@@ -520,9 +520,6 @@ orchestra between runs.
 
 ## When something is off
 
-- `plan` not empty after `up` and a second `up` "changed nothing": read the
-  items — a `config_call` whose `converged_when` never matches the canister's
-  reply is the usual cause; `casals show` prints the reply.
 - `busy: an apply is in progress`: a stand build (`create_stand`) or another
   operator's apply is running; `up` waits and re-plans by itself.
 - A runtime stand stays unbuilt: `casals tree` shows its `build_error`; fix

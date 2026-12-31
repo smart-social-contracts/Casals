@@ -7,7 +7,7 @@ import os
 import pytest
 
 import cli_kit
-from casals_cli import registry, ship, up, upgrade
+from casals_cli import registry, sheetv2, ship, up, upgrade
 
 
 def built_once(tmp_path, monkeypatch):
@@ -139,3 +139,26 @@ def test_a_backend_install_leaves_the_controllers_as_they_were(tmp_path, monkeyp
     monkeypatch.setattr(ic, "read_module_hash", lambda cid: ship._wasm_hash(str(tmp_path / "sheet" / ship.WASM_REL)))
     ship._install_backend(ic, root, "local", "casals.json", ship.ProgressMeter())
     assert ic.controllers["be"] == ["ms"]
+
+
+def test_up_names_the_keys_that_have_no_effect(tmp_path, monkeypatch, capsys):
+    root = cli_kit.operator(tmp_path, monkeypatch)
+    doc = cli_kit.sheet()
+    [hello] = doc["sections"][0]["stands"][0]["canisters"]
+    assert sheetv2.without_effect(doc) == []
+    call = {"method": "set", "args": "", "converged_when": {"query": "get"}}
+    hello.update(health=[{"query": "health", "expect": "ok"}], config=[call])
+    member = {**hello, "name": "{stand}-api", "upgrade": "reinstall", "allow_destructive": True}
+    doc["sections"].append({"name": "More", "arrangements": {"stand_template": {"canisters": [member]}}})
+    warnings = [f"warning: `{key}` has no effect in this release: {names}" for key, names in (
+        ("health", "hello-backend, {stand}-api"), ("converged_when", "hello-backend, {stand}-api"),
+        ("upgrade: reinstall", "{stand}-api"))]
+    assert sheetv2.without_effect(doc) == warnings
+    del doc["sections"][1]
+    path = cli_kit.write(root, doc)
+    up.run_up(cli_kit.chain(root)[0], path, "local", project_root=root, dry_run=True, sheet=doc)
+    assert "warning: `health` has no effect in this release: hello-backend" in capsys.readouterr().err
+    with pytest.raises(RuntimeError, match="no conductor|not built|bindings"):
+        upgrade.run_upgrade(cli_kit.chain(root)[0], path, "local", wasms=["hello"], contents=[], stands=[], sections=[],
+                            project_root=root)
+    assert "warning: `converged_when` has no effect in this release: hello-backend" in capsys.readouterr().err

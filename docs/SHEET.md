@@ -85,10 +85,10 @@ stand-template member.
 | `wasm` | `family` or `family@version`, matching a `registry.wasms` row. |
 | `controllers` | Non-empty list. |
 | `install_arg` | Init argument. |
-| `upgrade` | `upgrade` (default) or `reinstall`; `reinstall` needs `allow_destructive: true`. |
-| `retire` | `true` stops the canister and returns it to the conductor's pool (it is not deleted); needs `allow_destructive: true`. |
-| `config` | List of `{"method", "args", "converged_when"?}` calls made after install. `converged_when` is `{"query", …}` with one of `equals_args: true`, `contains: {…}` or `equals: …`. |
-| `health` | List of checks: `{"query", "expect"}` or `{"http": "/path", "status": 200}`. |
+| `upgrade` | `upgrade` (default) or `reinstall`; `reinstall` needs `allow_destructive: true` and has no effect in this release: `casals upgrade` always upgrades in place. |
+| `retire` | `true` leaves the canister out of `casals up`; one that exists is not stopped or deleted. Needs `allow_destructive: true`. |
+| `config` | List of `{"method", "args", "converged_when"?}` calls made after install. `converged_when` is `{"query", …}` with one of `equals_args: true`, `contains: {…}` or `equals: …`; it has no effect in this release: nothing queries it. |
+| `health` | List of checks: `{"query", "expect"}` or `{"http": "/path", "status": 200}`. They have no effect in this release: nothing runs them. |
 | `content` | Frontends only: the `registry.bundles` path this canister serves. |
 | `files` | Frontends only: `"/key": "text"`, rendered with placeholders (e.g. `/canister_ids.js`). |
 | `grants` | Frontends only: `[{"principal", "permission": "Commit" \| "Prepare" \| "ManagePermissions"}]`, granted after each install while Casals still controls the canister. |

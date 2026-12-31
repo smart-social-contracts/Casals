@@ -29,7 +29,7 @@ from casals_cli import pins
 from casals_cli.registry import ensure_registry_uploads, pin_local_rows
 from casals_cli.replica import canister_http_url
 from casals_cli.runlog import detail, logged_run, summary
-from casals_cli.sheetv2 import CONDUCTOR_NAMES, env_block, validate
+from casals_cli.sheetv2 import CONDUCTOR_NAMES, env_block, validate, without_effect
 from casals_cli.util import cycles_to_tc, load_json_file, shown, tc_to_cycles
 from casals_cli.wasm_store import ensure_commit
 from casals_cli.ic import query_all
@@ -496,6 +496,8 @@ def _execute_up(ic, sheet, sheet_path, sheet_name, env, *, dry_run, conductor_ov
         checkout_build_rows(sheet, project_root)
     check_registry(sheet, sheet_path, env, project_root, allow_unsigned=allow_unsigned, dry_run=dry_run)
     _summary_step(1, "Checking the sheet — ok")
+    for warning in without_effect(sheet):
+        _note(warning)
     bindings = _bindings(ic, sheet_name, env, deployer, conductor_override, bootstrap)
     backend_id = bindings.casals_backend_id
     if built(ic, backend_id):

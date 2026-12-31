@@ -20,7 +20,8 @@ import sys
 import time
 from typing import Any
 
-from casals_cli.sheetv2 import CONDUCTOR_NAMES, WASM_NAMESPACE, iter_canisters, registry_path, store_key, validate, wasm_ref
+from casals_cli.sheetv2 import (CONDUCTOR_NAMES, WASM_NAMESPACE, iter_canisters, registry_path, store_key, validate,
+                                wasm_ref, without_effect)
 
 from casals_cli.bindings import load_bindings, resolve_new_access_codes, resolve_orchestra_refs
 from casals_cli.multisig import propose
@@ -238,6 +239,8 @@ def run_upgrade(ic, sheet_path: str, env: str, *, wasms: list[str], contents: li
     errors = validate(sheet, env)
     if errors:
         raise RuntimeError("sheet validation failed:\n  " + "\n  ".join(errors))
+    for warning in without_effect(sheet):
+        _progress(warning)
     if not wasms and not contents and not templates:
         raise RuntimeError("nothing to ship: pass --wasm <family>[@version] and/or --content <namespace>, or "
                            "--templates")
