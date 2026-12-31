@@ -151,6 +151,7 @@ def write_icp_project(
   - name: {spec["icp_name"]}
     recipe:
       type: "@dfinity/asset-canister@v2.2.0"
+      sha256: 81fa060e6f2059660e57f05c60cd0e18033a51908441db969932657294218ea8
       configuration:
         dir: {spec["icp_name"]}_dist
 """
