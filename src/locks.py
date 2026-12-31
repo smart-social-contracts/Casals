@@ -5,7 +5,7 @@ import chain
 from model import Deployment
 
 UPGRADE_MAX = 900  # seconds; a direct upgrade still marked after this long trapped, which skips its clean-up
-upgrading = {}  # canister id -> when a direct upgrade or page deploy of it began; heap only, a restart ends those too
+upgrading = {}  # canister id -> when a direct upgrade, page deploy or destroy of it began; heap only, a restart ends those too
 
 
 def active():

@@ -372,16 +372,19 @@ def check_destroyable(c, principal):
 
 
 def destroy(c):
-    locks.check_free(c)
-    cid = c.canister_id
-    yield from chain.update_settings(cid, freezing=0)
-    yield from chain.install_code(cid, sweeper.module())
-    yield from chain.lifecycle(cid, "start_canister")
-    swept = (yield from chain.status(cid))["cycles"] - sweeper.RESERVE
-    if swept > 0:
-        yield from chain.call(cid, "sweep")
-    yield from chain.lifecycle(cid, "stop_canister")
-    yield from chain.lifecycle(cid, "delete_canister")
+    locks.hold(c)
+    try:
+        cid = c.canister_id
+        yield from chain.update_settings(cid, freezing=0)
+        yield from chain.install_code(cid, sweeper.module())
+        yield from chain.lifecycle(cid, "start_canister")
+        swept = (yield from chain.status(cid))["cycles"] - sweeper.RESERVE
+        if swept > 0:
+            yield from chain.call(cid, "sweep")
+        yield from chain.lifecycle(cid, "stop_canister")
+        yield from chain.lifecycle(cid, "delete_canister")
+    finally:
+        locks.release(c)
     c.delete()
     return max(swept, 0)
 
