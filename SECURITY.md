@@ -58,9 +58,10 @@ Who can do what:
   policy and limits; it cannot install, stop, delete or reconfigure anything.
 - **Everyone else** reads nothing: reading an orchestra needs a commander's
   grant or a controller of the conductor. `public_read` has no effect in this
-  release. Update calls from the anonymous principal are refused at ingress;
-  any other caller's update is refused by the method unless the caller holds
-  the permission it needs, before the conductor spends cycles on its behalf.
+  release. At ingress the conductor takes updates of up to 1 MB from its
+  controllers, grant holders and the monitor, and from anyone else signed in
+  only an access code (`grant_claim`, up to 4 KB). Each method then refuses a
+  caller without the permission it needs.
 
 Trust assumptions:
 

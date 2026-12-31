@@ -308,7 +308,7 @@ def act(c):
     check("admin reads the whole orchestra", c.run("orchestra_get", {}, ADMIN, query=True).get("scoped"), False)
     check("admin canister_set on a carried canister", c.run("canister_set", {"canister": "website", "tags": ["site"]},
                                                            ADMIN).get("ok"), True)
-    check("a stranger cannot", c.run("canister_set", {"canister": "website", "tags": []}, STRANGER).get("ok"), False)
+    check("a stranger cannot", c.refused("canister_set", {"canister": "website", "tags": []}, STRANGER), True)
     check("section commander, without the 0.6 tag key, sets no tags", c.run(
         "canister_set", {"canister": "motoko-backend", "tags": ["x"]}, SECTION_COMMANDER).get("ok"), False)
     check("section commander deploys in its section", "needs" not in str(c.run(

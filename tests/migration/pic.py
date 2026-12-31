@@ -106,6 +106,14 @@ class Conductor:
         """A conductor op of this version: JSON in, JSON out."""
         return self.text(method, json.dumps(args or {}), sender, query)
 
+    def refused(self, method, args, sender):
+        """Whether the conductor turns the message away before it runs (inspect_message)."""
+        try:
+            self.run(method, args, sender)
+        except Exception as e:  # noqa: BLE001 - the replica's reject text says who refused
+            return "Canister rejected the message" in str(e)
+        return False
+
     def wait(self, seconds=2, ticks=5):
         self.pic.advance_time(seconds * 10**9)
         for _ in range(ticks):

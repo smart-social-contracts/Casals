@@ -1,9 +1,12 @@
+import json
+
 import pytest
 
-from auth import KEYS
+import op
+from auth import ARG_MAX, HTTP_ARG_MAX, KEYS, SMALL_ARG_MAX, takes
 from fake_chain import ANONYMOUS
 from kit import call, grant, world
-from model import orchestra
+from model import Grant, _system, orchestra
 from op import OPS
 
 ARGS = {None: {}, "scope": {"scope": "stand:d1"}, "canister": {"canister": "c1"},
@@ -41,3 +44,28 @@ def test_auth_matrix(name, who):
     # A canister or stand the caller reads nothing of is refused as unknown, as one that is not there.
     refused = reply.get("error", "").startswith(("unauthorized", "unknown canister '", "unknown stand '"))
     assert refused != allowed(spec, who), reply
+    # A known caller's message is run for any op; from anyone else signed in, only an access code.
+    assert takes(ANONYMOUS if who == "anon" else who, name, 100) == (
+        who not in ("anon", "outsider") or (who, name) == ("outsider", "grant_claim"))
+
+
+def test_a_message_runs_up_to_its_caller_s_size(monkeypatch):
+    grant("ann", "stand:d1")
+    orchestra().monitor = {"principal": "monitor"}
+    monkeypatch.setattr(Grant, "load", None)  # the check loads no grant
+    for who, most in (("ctl", ARG_MAX), ("ann", ARG_MAX), ("monitor", ARG_MAX), ("bob", SMALL_ARG_MAX)):
+        assert takes(who, "grant_claim", most) and not takes(who, "grant_claim", most + 1)
+    assert takes(ANONYMOUS, "http_request_update", HTTP_ARG_MAX)
+    assert not takes(ANONYMOUS, "http_request_update", HTTP_ARG_MAX + 1)
+    _system("indexes", 0)
+    assert takes("bob", "me_set", ARG_MAX) and not takes("bob", "me_set", ARG_MAX + 1)
+
+
+@pytest.mark.parametrize("who, most", [("ctl", ARG_MAX), ("bob", SMALL_ARG_MAX)])
+def test_an_argument_over_the_size_is_not_parsed(monkeypatch, who, most):
+    parsed, loads = [], op.loads
+    monkeypatch.setattr(op, "loads", lambda text: parsed.append(len(text)) or loads(text))
+    frame = len(json.dumps({"code": ""}))
+    assert "at most 256 characters" in call("grant_claim", who, code="x" * (most - frame))["error"]
+    assert "an argument is at most" in call("grant_claim", who, code="x" * (most - frame + 1))["error"]
+    assert parsed == [most]

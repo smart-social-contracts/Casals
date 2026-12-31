@@ -239,6 +239,13 @@ def use(c, web, api, loud):
           [("stand:web", ["canister.config"])])
     contains("a new code is claimed once", c.run("grant_claim", {"code": code}, ANN), "invalid or already used")
 
+    stranger = principal("holds-no-grant")
+    check("only messages from callers the conductor knows are run, and an access code", [
+        c.refused(method, {"code": "x" * size}, who) for who, method, size in (
+            (stranger, "me_set", 1), (stranger, "grant_claim", 5000), (ANN, "grant_claim", 1_000_000),
+            (stranger, "grant_claim", 1), (ANN, "grant_claim", 5000), (MONITOR, "cycles_refresh", 5000))],
+        [True] * 3 + [False] * 3)
+
 
 def main():
     p = argparse.ArgumentParser()
