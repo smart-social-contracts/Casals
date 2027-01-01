@@ -310,7 +310,7 @@ export const orchestraEventsPage = (args: { take?: number; type?: string; canist
 export const orchestraExport = () =>
   queryAll<ExportDoc>('orchestra_export').then((doc) => ({ ...doc, sections: mergeSections(doc.sections) as ExportDoc['sections'] }));
 export const orchestraSet = (patch: Partial<Pick<Orchestra, 'name' | 'description' | 'currency' | 'subnets' | 'reserve' | 'policy' | 'monitor' | 'snapshots_keep'>> & { limits?: Partial<Limits> }) =>
-  update('orchestra_set', patch);
+  update('orchestra_set', patch).finally(() => 'monitor' in patch && (_monitorUrl = null));
 export const aliasSet = (principal: string, name: string | null) => update('alias_set', { principal, name });
 export const meSet = (email: string) => update('me_set', { email });
 /** Controllers only: remove anyone's notification address. */
@@ -606,31 +606,33 @@ export interface FxInfo {
 let _monitorUrl: Promise<string> | null = null;
 
 /** `<service>/v1/<instance>` from the conductor's settings; '' when there is no monitor. Memoised: it costs a whole-orchestra read. */
-export function monitorUrl(): Promise<string> {
+function _readMonitorUrl(): Promise<string> {
   return (_monitorUrl ??= orchestraGet()
     .then((o) => (o.monitor?.url || '').trim().replace(/\/$/, ''))
-    .catch(() => ((_monitorUrl = null), '')));
+    .catch((e) => {
+      _monitorUrl = null;
+      throw e;
+    }));
 }
+
+/** The same, '' also when the conductor did not say. */
+export const monitorUrl = (): Promise<string> => _readMonitorUrl().catch(() => '');
+
+const _readMonitorKey = () => query<{ key: string }>('monitor_key_get').then((r) => r.key);
 
 /**
  * The key the monitor's per-instance routes ask for; '' when there is none or this reader may not have it.
  * Asked for on every use and never stored, so it is not in a cached view and a rotation takes effect at once.
  */
-export const monitorKeyGet = () =>
-  query<{ key: string }>('monitor_key_get')
-    .then((r) => r.key)
-    .catch(() => '');
+export const monitorKeyGet = () => _readMonitorKey().catch(() => '');
 
 /** A new read key; the monitor takes it on its next poll. */
 export const monitorKeyRotate = () => update('monitor_key_rotate', {});
 
-/** The monitor's answer, `null` when none is set or none came. */
-async function _askMonitor(path: string, post = false): Promise<Response | null> {
-  const base = await monitorUrl();
-  if (!base) return null;
-  const key = await monitorKeyGet();
+/** The monitor's answer, `null` when none came. */
+async function _askMonitor(url: string, key: string, post = false): Promise<Response | null> {
   try {
-    return await fetch(base + path, {
+    return await fetch(url, {
       method: post ? 'POST' : 'GET',
       headers: {
         accept: 'application/json',
@@ -646,16 +648,21 @@ async function _askMonitor(path: string, post = false): Promise<Response | null>
 }
 
 async function _monitor<T>(path: string, post = false): Promise<T | null> {
-  const res = await _askMonitor(path, post);
+  const base = await monitorUrl();
+  const res = base ? await _askMonitor(base + path, await monitorKeyGet(), post) : null;
   return res?.ok ? ((await res.json().catch(() => null)) as T | null) : null;
 }
 
 /** What the Health page shows, or why there is nothing to show. */
 export async function monitorHealth(): Promise<HealthReply> {
-  const url = await monitorUrl();
-  const res = await _askMonitor('/health');
-  const health = res?.ok ? ((await res.json().catch(() => null)) as MonitorHealth | null) : null;
-  return { url, status: res?.status ?? 0, health };
+  try {
+    const url = await _readMonitorUrl();
+    const res = url ? await _askMonitor(`${url}/health`, await _readMonitorKey()) : null;
+    const health = res?.ok ? ((await res.json().catch(() => null)) as MonitorHealth | null) : null;
+    return { url, status: res?.status ?? 0, health };
+  } catch (e) {
+    return { url: null, status: e instanceof Refused ? 403 : 0, health: null };
+  }
 }
 
 export const monitorCycles = () => _monitor<MonitorCycles>('/cycles');

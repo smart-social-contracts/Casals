@@ -426,7 +426,7 @@ local network has none.
 
 Balance checks and auto top-ups can run in casals-monitor, a hosted service, instead of the conductor's timers. The hosted service is `https://service.ic-casals.tech` (staging: `https://service.staging.ic-casals.tech`). A self-hosted monitor works the same way; its origin has to be in `connect-src` in `frontend/static/.ic-assets.json5`, or the two fields below are filled by hand.
 
-In **Settings → Cycle operations**, choose **Off-chain monitor**, paste the service base URL, and click **Use this service**. The UI reads the principal from `GET /v1/service` and fills **Monitor service URL** (`<base>/v1/<this conductor>`) and **Monitor principal**. **Save** stores `monitor_enabled`, `monitor_principal`, and `monitor_service_url`, grants the monitor `status_visibility` on canisters the conductor still controls, and `POST`s `/v1/instances`. The status card shows `active`, `consent revoked`, or `unreachable`. **Register / check status** repeats that registration.
+In **Settings → Monitor**, choose **Off-chain monitor**, paste the service base URL, and click **Use this service**. The UI reads the principal from `GET /v1/service` and fills **Monitor service URL** (`<base>/v1/<this conductor>`) and **Monitor principal**. **Save** stores `monitor_enabled`, `monitor_principal`, and `monitor_service_url`, grants the monitor `status_visibility` on canisters the conductor still controls, and `POST`s `/v1/instances`. The status card shows `active`, `consent revoked`, or `unreachable`. **Register / check status** repeats that registration.
 
 The monitor is an allowed viewer, never a controller. It can read `canister_status`, ask the conductor to top up (the conductor deposits what its own policy says: nothing when the canister is above the floor, and never below the reserve), and have it convert treasury ICP. It cannot install, stop, delete, or reconfigure.
 
@@ -455,7 +455,7 @@ Each signed-in user can save a **Notification email** under Settings → Your se
 
 **Who sets the monitor.** Holders of `orchestra.settings` on the whole orchestra choose the monitor (its principal
 and URL), the reserve and the orchestra's policy: they are trusted with what the treasury funds and with where the read
-key goes. When you remove such a holder, check **Settings → Cycle operations** first: the monitor URL and principal
+key goes. When you remove such a holder, check **Settings → Monitor** first: the monitor URL and principal
 they left stay, and a rotated read key goes to that URL on the next use. Set the monitor you mean, then rotate the key.
 
 **Who names the code.** Holders of `wasm.authorize` on the whole orchestra write the catalog's rows, any key and over
@@ -499,8 +499,8 @@ icp canister settings update <canister id> --set-log-viewer <viewer principal> -
 
 **The Health page reads them through the monitor.** Casals opens on its Health page: which canisters are down, crashed,
 logged an error, run a program Casals does not know or need cycles. The monitor emails the same alarms. It sees crashes
-and error lines only in logs it may read, so set `log_viewer` to the monitor's principal (**Settings → Cycle
-operations**). Those lines are then shown to every reader of the whole orchestra, without principals of people and
+and error lines only in logs it may read, so set `log_viewer` to the monitor's principal (**Settings →
+Monitor**). Those lines are then shown to every reader of the whole orchestra, without principals of people and
 email addresses, and kept for 7 days by the monitor; the emails never quote them. For the conductor's own three
 canisters run the `settings update` command above. A canister's own errors count when its code logs a line that starts
 with `[ERROR]` or `[CRITICAL]`; crashes are logged by the IC itself.

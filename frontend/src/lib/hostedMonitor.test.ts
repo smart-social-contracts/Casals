@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { idlFactory } from './conductor.ts';
 import {
   describeMonitorState,
   fetchMonitorInstanceStatus,
   fetchMonitorService,
   healthHeadline,
+  howOften,
   instanceIdFromInstanceUrl,
   instanceUrlFor,
   isHostedUrlFor,
@@ -163,6 +166,16 @@ describe('the conductor read key', () => {
   });
 });
 
+describe('the conductor interface', () => {
+  it('has every method that the page calls', () => {
+    const source = readFileSync(new URL('./api.ts', import.meta.url), 'utf8');
+    const called = [...source.matchAll(/\b(?:query|queryAll|update|_call|_rest)(?:<.*?>)?\('([a-z_]+)'/g)].map((m) => m[1]);
+    const known = idlFactory({ IDL: { Service: (methods: object) => methods, Func: () => null } });
+    assert.ok(called.includes('monitor_key_get'));
+    assert.deepEqual(called.filter((m) => !(m in known)), []);
+  });
+});
+
 describe('the Health page', () => {
   const fine: MonitorHealth = {
     now: 10_000, state: 'ok', checked_at: 9_900, interval_secs: 600, stale: false, mailed_to: 1, problems: [],
@@ -176,13 +189,21 @@ describe('the Health page', () => {
   it('is green only when the monitor says that all is well', () => {
     assert.deepEqual(says({}), ['good', 'No problems found']);
     assert.deepEqual(says({}, { url: '' }), ['none', 'Nobody watches this orchestra']);
+    assert.deepEqual(says(null, { url: null, status: 0 }), ['bad', 'Casals itself does not answer']);
+    assert.deepEqual(says(null, { url: null, status: 403 }), ['none', 'You cannot read the health of this orchestra']);
     assert.deepEqual(says(null, { status: 0 }), ['bad', 'The monitor does not answer']);
     assert.deepEqual(says(null, { status: 502 }), ['bad', 'The monitor does not answer']);
     assert.deepEqual(says(null, { status: 401 }), ['none', 'You cannot read the health of this orchestra']);
     assert.deepEqual(says(null, { status: 404 }), ['none', 'The monitor has no health report']);
     assert.deepEqual(says({ state: 'revoked' }), ['bad', 'The monitor stopped watching this orchestra']);
-    assert.deepEqual(says({ checked_at: 0, stale: true }), ['none', 'The first check is still to come']);
+    assert.deepEqual(says({ checked_at: 0 }), ['none', 'The first check is still to come']);
+    assert.deepEqual(says({ checked_at: 0, stale: true }), ['bad', 'The monitor has not managed one check yet']);
+    assert.deepEqual(says({ canisters: { total: 3, running: 1, stopped_from_casals: 1 } }), ['warn', '1 canister did not answer the last check']);
     assert.deepEqual(says({ checked_at: 1_000, stale: true }), ['bad', 'The last check was 2 hours ago']);
+  });
+
+  it('says how often the monitor looks', () => {
+    assert.deepEqual([60, 600, 3600, 7200].map(howOften), ['every minute', 'every 10 minutes', 'every hour', 'every 2 hours']);
   });
 
   it('counts what is broken apart from what to keep an eye on', () => {
@@ -197,8 +218,9 @@ describe('the Health page', () => {
       { tone: 'bad', title: 'agora crashed 3 times', detail: 'the vault is empty', href: '/orchestra', page: 'Orchestra' });
     assert.equal(problemView({ kind: 'error', since: 1, canister: 'agora', count: 1 }).title, 'agora logged an error once');
     assert.equal(problemView({ kind: 'treasury_low', since: 1 }).title, 'The treasury cannot refill every canister once more');
+    assert.equal(problemView({ kind: 'balances_unread', since: 1 }).title, 'The balances are not read, so refills are paused');
     assert.equal(problemView({ kind: 'unknown_program', since: 1, canister: 'a', runs: 'ab'.repeat(32), recorded: 'cd'.repeat(32) }).detail,
-      'Runs abababababab, Casals installed cdcdcdcdcdcd');
+      'Runs abababababab, expected cdcdcdcdcdcd');
   });
 
   it('knows every kind the monitor sends, and shows a new one by its name', () => {

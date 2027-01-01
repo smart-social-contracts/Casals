@@ -1,14 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { formatCycles, formatRelativeTime, monitorHealth } from '$lib/api';
-  import { healthHeadline, problemView, type HealthReply, type HealthTone } from '$lib/hostedMonitor';
+  import { healthHeadline, howOften, problemView, type HealthReply, type HealthTone } from '$lib/hostedMonitor';
 
   const LOGS_DOC = 'https://github.com/smart-social-contracts/Casals/blob/main/docs/OPERATIONS.md#canister-logs';
   const BOX: Record<HealthTone, string> = {
-    good: 'border-emerald-200 bg-emerald-50',
-    warn: 'border-amber-200 bg-amber-50',
-    bad: 'border-red-200 bg-red-50',
-    none: 'border-primary-200 bg-primary-50',
+    good: '!border-emerald-200 !bg-emerald-50',
+    warn: '!border-amber-200 !bg-amber-50',
+    bad: '!border-red-200 !bg-red-50',
+    none: '!bg-primary-50',
   };
   const DOT: Record<HealthTone, string> = { good: 'bg-emerald-500', warn: 'bg-amber-500', bad: 'bg-red-500', none: 'bg-primary-300' };
 
@@ -86,7 +86,7 @@
             <p class="text-sm font-semibold text-primary-900">{p.view.title}</p>
             {#if p.view.detail}<p class="mt-1 break-words font-mono text-xs text-primary-700">{p.view.detail}</p>{/if}
             <p class="mt-1 text-xs text-primary-400">
-              {#if p.stand}{p.section} / {p.stand} · {/if}{p.count ? 'last' : 'since'} {formatRelativeTime(p.since, health?.now)}
+              {#if p.stand}{p.section} / {p.stand} ·{' '}{/if}{p.count ? 'last' : 'since'} {formatRelativeTime(p.since, health?.now)}
             </p>
           </div>
           <a href={p.view.href} class="btn-secondary btn-sm shrink-0">{p.view.page}</a>
@@ -109,9 +109,9 @@
     <div class="card space-y-2 p-5 text-sm text-primary-600" data-testid="health-coverage">
       <h2 class="text-sm font-semibold text-primary-900">What is watched</h2>
       <p>
-        Every {Math.round(health.interval_secs / 60)} minutes the monitor asks each canister whether it answers.
+        The monitor asks each canister {howOften(health.interval_secs)} whether it answers.
         {#if health.logs.read < health.canisters.total}
-          It may read the logs of {health.logs.read} of {health.canisters.total} canisters: a crash or an error on the others is not seen.
+          It reads the logs of {health.logs.read} of {health.canisters.total} canisters: a crash or an error on the others is not seen.
           <a href={LOGS_DOC} target="_blank" rel="noopener" class="underline">How to let it read them</a>
         {:else}
           It reads the logs of all of them for crashes and errors.
