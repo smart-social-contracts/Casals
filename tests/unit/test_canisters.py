@@ -2,7 +2,7 @@ import hashlib
 
 from fake_chain import state
 from kit import call, grant, world
-from model import Canister, Event, Wasm, each, orchestra
+from model import Canister, Event, Wasm, each, orchestra, size
 
 WASM = b"\0asm-v1"
 WASM2 = b"\0asm-v2"
@@ -27,7 +27,7 @@ def test_create_installs_verifies_and_hands_settings():
     cid = created()
     c = state["canisters"][cid]
     assert (c["module_hash"], c["arg"], c["mode"]) == (Canister["api"].wasm_hash, "()", "install")
-    assert (c["controllers"], c["viewers"], c["logs"]) == (["conductor", cid, "msig"], ["conductor", "mon"], "controllers")
+    assert (c["controllers"], c["viewers"], c["logs"]) == (["conductor", cid, "msig"], ["conductor", "mon"], ["conductor"])
     assert Canister["api"].status == "ready"
     assert "already exists" in call("canister_create", stand="d1", name="api", wasm="app@1")["error"]
 
@@ -36,7 +36,7 @@ def test_logs_are_never_public_and_the_log_viewer_reads_them():
     catalog()
     orchestra().log_viewer = "viewer"
     cid = call("canister_create", stand="d1", name="api", wasm="app@1")["canister_id"]
-    assert state["canisters"][cid]["logs"] == ["viewer"]
+    assert state["canisters"][cid]["logs"] == ["conductor", "viewer"]
     assert state["canisters"][cid]["viewers"] == ["conductor", "mon"]
 
 
@@ -49,13 +49,43 @@ def test_saving_the_log_viewer_reapplies_it_to_every_canister_the_conductor_crea
     call("canister_register", stand="d1", name="theirs", canister_id="owned-id")
     out = call("orchestra_set", log_viewer="viewer")
     assert out["log_viewer"] == "viewer" and "foreign" in out["unreachable"] and "old" not in out["unreachable"]
-    assert state["canisters"][old]["logs"] == ["viewer"] and orchestra().log_viewer == "viewer"
+    assert state["canisters"][old]["logs"] == ["conductor", "viewer"] and orchestra().log_viewer == "viewer"
     assert state["canisters"]["owned-id"]["logs"] == "public"  # adopted: its owner's setting
     assert state["canisters"]["owned-id"]["viewers"] == ["conductor", "mon"]
     assert call("orchestra_get")["log_viewer"] == "viewer"
     assert "foreign" in call("orchestra_set", log_viewer="")["unreachable"]
-    assert state["canisters"][old]["logs"] == "controllers"
+    assert state["canisters"][old]["logs"] == ["conductor"]
     assert "unreachable" not in call("orchestra_set", name="renamed")
+
+
+def test_readers_of_the_whole_orchestra_read_logs_through_the_conductor():
+    cid = created()
+    row = state["canisters"][cid]
+    row["controllers"], row["log"] = ["baton"], ["started", "[TRAP]: caf\u00e9 is closed"]  # handed off: still a viewer
+    grant("ann", "orchestra", "cycles.top_up")
+    out = call("canister_logs", "ann", canister="api")
+    assert out["canister_id"] == cid and out["more"] is False
+    assert [(r["idx"], r["ts"], r["text"]) for r in out["lines"]] == [(0, 0, "started"), (1, 1, "[TRAP]: caf\u00e9 is closed")]
+    assert "canister_logs" not in {e.type for e in each(Event)}
+    grant("carl", "stand:d1", "*")
+    for who, why in (("bob", "not a reader"), ("carl", "whole orchestra"), ("mon", "as the log viewer")):
+        assert why in call("canister_logs", who, canister="api")["error"], who
+    orchestra().log_viewer = "mon"  # which opens the logs of the canisters Casals created to it, not every log
+    assert "as the log viewer" in call("canister_logs", "mon", canister="api")["error"]
+    assert "unknown canister" in call("canister_logs", "ann", canister="nope")["error"]
+    row["logs"] = "controllers"
+    assert f"settings update {cid} --add-log-viewer conductor" in call("canister_logs", "ann", canister="api")["error"]
+    row["logs"], state["on_log"] = ["conductor"], lambda: Canister["api"].delete()
+    assert len(call("canister_logs", "ann", canister="api")["lines"]) == 2  # its row went while the IC answered
+
+
+def test_a_long_log_is_cut_to_its_newest_lines():
+    row = state["canisters"][created()]
+    row["log"] = [f"{i} " + "\u00e9" * 9_000 + " KeyError" for i in range(300)]
+    out = call("canister_logs", canister="api")
+    assert out["more"] and out["lines"][-1]["text"].startswith("299 ") and len(out["lines"]) > 90
+    assert all(" [...] " in r["text"] and r["text"].endswith(" KeyError") for r in out["lines"])
+    assert all(len(r["text"].encode()) <= 10_000 for r in out["lines"]) and size(out) < 1_010_000
 
 
 def test_only_a_controller_of_the_conductor_names_the_log_viewer():

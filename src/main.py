@@ -124,6 +124,8 @@ def canister_delete(args: text) -> Async[text]: return (yield from dispatch(cani
 @update
 def canister_destroy(args: text) -> Async[text]: return (yield from dispatch(canisters.canister_destroy, args))
 @update
+def canister_logs(args: text) -> Async[text]: return (yield from dispatch(canisters.canister_logs, args))
+@update
 def canister_register(args: text) -> Async[text]: return (yield from dispatch(canisters.canister_register, args))
 @update
 def canister_restore(args: text) -> Async[text]: return (yield from dispatch(canisters.canister_restore, args))

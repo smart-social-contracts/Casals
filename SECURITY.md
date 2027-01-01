@@ -47,8 +47,11 @@ Who can do what:
   approval policy.
 - **The multisig** executes a proposal once its threshold of signers approve.
 - **The log viewer** (`environments.<env>.log_viewer`) can read the logs of the canisters the conductor
-  creates, and nothing else. Without one, only a canister's controllers can; Casals never makes canister logs
-  public. Only a controller of the conductor names the log viewer, and adopted canisters keep their own setting.
+  creates, and nothing else. Casals never makes canister logs public. Only a controller of the conductor names
+  the log viewer, and adopted canisters keep their own setting.
+- **Readers of the whole orchestra** (any grant on the orchestra itself, whatever it permits) read, through the
+  conductor, the logs of the canisters it controls or is a log viewer of, adopted ones included, with whatever
+  their code printed. The monitor does not: named the log viewer, it reads what a log viewer reads.
 - **The cycle monitor.** On an `ic` network `casals up` uses the hosted monitor
   (`https://service.ic-casals.tech`) unless the environment says
   `"monitor": false` or names another one. It reads the monitor's principal

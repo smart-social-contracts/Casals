@@ -66,6 +66,8 @@ def real_chain(monkeypatch):
     ic = types.SimpleNamespace(call_raw=lambda *a: made.append(a), candid_encode=lambda text: text)
     basilisk = types.ModuleType("basilisk")
     basilisk.Duration, basilisk.ic = (lambda secs: secs), ic
+    basilisk.Record = basilisk.Service = object
+    basilisk.Vec, basilisk.blob, basilisk.nat64, basilisk.service_update = list, bytes, int, staticmethod
     basilisk.Principal = types.SimpleNamespace(from_str=lambda text: made.append(("from_str", text)) or text)
     management = types.ModuleType("basilisk.canisters.management")
     management.management_canister = types.SimpleNamespace()
@@ -84,6 +86,7 @@ def real_chain(monkeypatch):
     lambda c, cid: c.update_settings(LEDGER, viewers=[cid]),
     lambda c, cid: c.update_settings(LEDGER, log_viewers=[cid]),
     lambda c, cid: c.lifecycle(cid, "stop_canister"),
+    lambda c, cid: c.logs(cid),
     lambda c, cid: c.deposit(cid, 1),
     lambda c, cid: c.deposit_account(cid, 1),
     lambda c, cid: c.call(cid, "anything"),
@@ -104,6 +107,16 @@ def test_the_real_chain_creates_on_a_subnet_type_only_of_letters_and_digits(real
     with pytest.raises(ValueError, match="letters and digits"):
         next(chain.create([LEDGER], 1, 'type:x" }; settings = null; y = opt "'))
     assert made == []
+
+
+def test_the_real_chain_reads_log_lines_that_are_not_text(real_chain):
+    chain, made = real_chain
+    chain.Logs = lambda mgmt: types.SimpleNamespace(fetch_canister_logs=lambda arg: (mgmt, arg))
+    asking = chain.logs(LEDGER)
+    assert next(asking) == ("aaaaa-aa", {"canister_id": LEDGER})
+    with pytest.raises(StopIteration) as done:
+        asking.send({"canister_log_records": [{"idx": 7, "timestamp_nanos": 1_798_000_000_900_000_000, "content": b"caf\xc3"}]})
+    assert done.value.value == [{"idx": 7, "ts": 1_798_000_000, "text": "caf\ufffd"}]
 
 
 def test_an_id_is_registered_only_in_its_canonical_text():

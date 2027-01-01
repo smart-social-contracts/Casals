@@ -190,7 +190,7 @@ def new_asset(f):
 def asset_content(f, chunk_ids):
     ids = "; ".join(f"({i} : nat)" for i in chunk_ids)
     return (f'(record {{ key = {lit(f["key"])}; content_encoding = "identity"; chunk_ids = vec {{ {ids} }}; '
-            f'sha256 = opt blob {chain.blob(bytes.fromhex(f["sha256"]))} }})')
+            f'sha256 = opt blob {chain.octets(bytes.fromhex(f["sha256"]))} }})')
 
 
 def put(canister_id, batch, f):

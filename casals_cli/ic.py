@@ -125,6 +125,7 @@ class IcAccess(Protocol):
     def deployer_principal(self) -> str: ...
     def read_controllers(self, canister_id: str) -> list[str]: ...
     def set_status_viewers(self, canister_id: str, viewers: list[str]) -> None: ...
+    def add_log_viewer(self, canister_id: str, viewer: str) -> None: ...
     def read_module_hash(self, canister_id: str) -> str | None: ...
     def canister_exists(self, canister_id: str) -> bool: ...
     def query(self, canister_id: str, method: str, text_arg: str | None = None) -> Any: ...
@@ -493,6 +494,14 @@ class IcClient:
             cmd += ["--set-status-viewer", v]
         self.icp(cmd)
 
+    def add_log_viewer(self, canister_id: str, viewer: str) -> None:
+        """Let ``viewer`` read the log, besides those who may; anyone reads a public one, which icp adds no viewer to."""
+        try:
+            self.icp(["canister", "settings", "update", canister_id, "-f", "--add-log-viewer", viewer])
+        except RuntimeError as e:
+            if "visibility is currently public" not in str(e):
+                raise
+
     def stop_canister(self, canister_id: str) -> None:
         self.icp(["canister", "stop", canister_id])
 
@@ -650,6 +659,9 @@ class RecordingIc:
 
     def set_status_viewers(self, canister_id: str, viewers: list[str]) -> None:
         self.record("set_status_viewers", canister_id, viewers=list(viewers))
+
+    def add_log_viewer(self, canister_id: str, viewer: str) -> None:
+        self.record("add_log_viewer", canister_id, viewer)
 
     def stop_canister(self, canister_id: str) -> None:
         self.record("stop_canister", canister_id)

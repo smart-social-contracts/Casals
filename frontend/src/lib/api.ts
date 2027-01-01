@@ -8,6 +8,7 @@ import { identity } from './auth';
 import type { BatonActionRecord, BatonSnapshot } from './batonClient';
 import { Refused } from './callError';
 import { idlFactory } from './conductor';
+import type { HealthReply, MonitorHealth } from './hostedMonitor';
 import { icHost, isLocalHost } from './ic-host';
 import { governanceConsoleUrl } from './orchestrationNav';
 import { mergeSections, readAll } from './pages';
@@ -309,7 +310,7 @@ export const orchestraEventsPage = (args: { take?: number; type?: string; canist
 export const orchestraExport = () =>
   queryAll<ExportDoc>('orchestra_export').then((doc) => ({ ...doc, sections: mergeSections(doc.sections) as ExportDoc['sections'] }));
 export const orchestraSet = (patch: Partial<Pick<Orchestra, 'name' | 'description' | 'currency' | 'subnets' | 'reserve' | 'policy' | 'monitor' | 'snapshots_keep'>> & { limits?: Partial<Limits> }) =>
-  update('orchestra_set', patch);
+  update('orchestra_set', patch).finally(() => 'monitor' in patch && (_monitorUrl = null));
 export const aliasSet = (principal: string, name: string | null) => update('alias_set', { principal, name });
 export const meSet = (email: string) => update('me_set', { email });
 /** Controllers only: remove anyone's notification address. */
@@ -605,30 +606,33 @@ export interface FxInfo {
 let _monitorUrl: Promise<string> | null = null;
 
 /** `<service>/v1/<instance>` from the conductor's settings; '' when there is no monitor. Memoised: it costs a whole-orchestra read. */
-export function monitorUrl(): Promise<string> {
+function _readMonitorUrl(): Promise<string> {
   return (_monitorUrl ??= orchestraGet()
     .then((o) => (o.monitor?.url || '').trim().replace(/\/$/, ''))
-    .catch(() => ((_monitorUrl = null), '')));
+    .catch((e) => {
+      _monitorUrl = null;
+      throw e;
+    }));
 }
+
+/** The same, '' also when the conductor did not say. */
+export const monitorUrl = (): Promise<string> => _readMonitorUrl().catch(() => '');
+
+const _readMonitorKey = () => query<{ key: string }>('monitor_key_get').then((r) => r.key);
 
 /**
  * The key the monitor's per-instance routes ask for; '' when there is none or this reader may not have it.
  * Asked for on every use and never stored, so it is not in a cached view and a rotation takes effect at once.
  */
-export const monitorKeyGet = () =>
-  query<{ key: string }>('monitor_key_get')
-    .then((r) => r.key)
-    .catch(() => '');
+export const monitorKeyGet = () => _readMonitorKey().catch(() => '');
 
 /** A new read key; the monitor takes it on its next poll. */
 export const monitorKeyRotate = () => update('monitor_key_rotate', {});
 
-async function _monitor<T>(path: string, post = false): Promise<T | null> {
-  const base = await monitorUrl();
-  if (!base) return null;
-  const key = await monitorKeyGet();
+/** The monitor's answer, `null` when none came. */
+async function _askMonitor(url: string, key: string, post = false): Promise<Response | null> {
   try {
-    const res = await fetch(base + path, {
+    return await fetch(url, {
       method: post ? 'POST' : 'GET',
       headers: {
         accept: 'application/json',
@@ -638,9 +642,26 @@ async function _monitor<T>(path: string, post = false): Promise<T | null> {
       ...(post ? { body: '{}' } : {}),
       signal: AbortSignal.timeout(post ? 90_000 : 20_000),
     });
-    return res.ok ? ((await res.json()) as T) : null;
   } catch {
     return null;
+  }
+}
+
+async function _monitor<T>(path: string, post = false): Promise<T | null> {
+  const base = await monitorUrl();
+  const res = base ? await _askMonitor(base + path, await monitorKeyGet(), post) : null;
+  return res?.ok ? ((await res.json().catch(() => null)) as T | null) : null;
+}
+
+/** What the Health page shows, or why there is nothing to show. */
+export async function monitorHealth(): Promise<HealthReply> {
+  try {
+    const url = await _readMonitorUrl();
+    const res = url ? await _askMonitor(`${url}/health`, await _readMonitorKey()) : null;
+    const health = res?.ok ? ((await res.json().catch(() => null)) as MonitorHealth | null) : null;
+    return { url, status: res?.status ?? 0, health };
+  } catch (e) {
+    return { url: null, status: e instanceof Refused ? 403 : 0, health: null };
   }
 }
 
@@ -652,30 +673,17 @@ export const monitorFx = () => _monitor<FxInfo>('/fx');
 export const monitorRefreshFx = () => _monitor('/poll/fx', true);
 
 // ---------------------------------------------------------------------------
-// Canister logs, straight from the management canister (its controllers and the orchestra's log viewer only)
+// Canister logs, which the conductor reads for the readers of the whole orchestra
 // ---------------------------------------------------------------------------
 
-export interface CanisterLogRecord {
-  idx: number;
-  timestamp_nanos: bigint;
-  content: string;
+export interface CanisterLogs {
+  /** oldest first; `ts` in seconds */
+  lines: { idx: number; ts: number; text: string }[];
+  /** older lines were left out */
+  more: boolean;
 }
 
-export async function getCanisterLogs(canisterId: string): Promise<CanisterLogRecord[]> {
-  const [{ ICManagementCanister }, { Principal }] = await Promise.all([
-    import('@dfinity/ic-management'),
-    import('@dfinity/principal'),
-  ]);
-  const agent = createHttpAgent({ host: icHost(), identity: get(identity) ?? undefined });
-  if (IS_LOCAL) await agent.fetchRootKey().catch(() => {});
-  const res: any = await ICManagementCanister.create({ agent }).fetchCanisterLogs(Principal.fromText(canisterId));
-  const dec = new TextDecoder();
-  return (res?.canister_log_records ?? []).map((r: any) => ({
-    idx: Number(r.idx),
-    timestamp_nanos: r.timestamp_nanos as bigint,
-    content: dec.decode(r.content instanceof Uint8Array ? r.content : new Uint8Array(r.content ?? [])),
-  }));
-}
+export const canisterLogs = (canister: string) => update<CanisterLogs>('canister_logs', { canister });
 
 // ---------------------------------------------------------------------------
 // Display helpers

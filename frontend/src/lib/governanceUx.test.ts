@@ -33,6 +33,8 @@ test('navLinkActive keeps Platform committee selected on a proposal page', () =>
   assert.equal(navLinkActive('/cycles', '/multisig'), false);
   assert.equal(navLinkActive('/artifacts', '/'), false);
   assert.equal(navLinkActive('/', '/'), true);
+  assert.equal(navLinkActive('/orchestra', '/'), false);
+  assert.equal(navLinkActive('/orchestra', '/orchestra'), true);
 });
 
 test('displayPermissionGroup renames Orchestration group', () => {

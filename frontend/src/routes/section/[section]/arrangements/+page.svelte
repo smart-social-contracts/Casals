@@ -73,7 +73,7 @@
 <div class="flex flex-col gap-4 w-full h-[calc(100vh-11rem)] min-h-[32rem]">
   <div class="flex items-end justify-between gap-4 shrink-0">
     <div class="min-w-0">
-      <a href="/" class="text-xs text-primary-500 hover:text-primary-800">Orchestra</a>
+      <a href="/orchestra" class="text-xs text-primary-500 hover:text-primary-800">Orchestra</a>
       <h1 class="text-lg font-semibold text-primary-900 mt-1">{sectionName}</h1>
       <p class="text-sm text-primary-500 mt-1">
         Arrangement for the next stand minted in this section. Stands that already exist stay as they are.

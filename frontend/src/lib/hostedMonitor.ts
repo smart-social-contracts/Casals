@@ -104,7 +104,7 @@ function formatAge(secs: number): string {
   const days = Math.floor(secs / 86_400);
   if (days >= 1) return `${days} day${days > 1 ? 's' : ''}`;
   const hours = Math.floor(secs / 3_600);
-  return hours >= 1 ? `${hours} hour${hours > 1 ? 's' : ''}` : `${Math.max(1, Math.round(secs / 60))} minutes`;
+  return hours >= 1 ? `${hours} hour${hours > 1 ? 's' : ''}` : `${Math.max(1, Math.round(secs / 60))} minute${secs < 90 ? '' : 's'}`;
 }
 
 export function describeMonitorState(st: MonitorInstanceStatus | null | undefined): string {
@@ -122,6 +122,115 @@ export function describeMonitorState(st: MonitorInstanceStatus | null | undefine
     default:
       return String(st.state);
   }
+}
+
+export const howOften = (secs: number): string => `every ${formatAge(secs).replace(/^1 /, '')}`;
+
+/** One thing the monitor found wrong (casals-monitor `report.build_health`). */
+export interface HealthProblem {
+  kind: string;
+  since: number;
+  canister?: string;
+  canister_id?: string;
+  section?: string;
+  stand?: string;
+  count?: number;
+  text?: string;
+  cycles?: number;
+  runs?: string;
+  recorded?: string;
+}
+
+/** `GET <monitor>/health`. */
+export interface MonitorHealth {
+  now: number;
+  state: string;
+  state_detail?: string;
+  /** When the last whole check ran; 0 before the first. */
+  checked_at: number;
+  interval_secs: number;
+  stale: boolean;
+  canisters: { total: number; running: number; stopped_from_casals: number };
+  /** On how many canisters the monitor may read the log, and which wrote more than their log holds between two checks. */
+  logs: { read: number; lost: string[] };
+  treasury: { balance: number; available: number; read_at: number };
+  /** Confirmed addresses that get the alarm emails. */
+  mailed_to: number;
+  problems: HealthProblem[];
+}
+
+/** `url` is '' when the orchestra has no monitor, null when the conductor did not say; `status` is 0 when nothing answered. */
+export interface HealthReply {
+  url: string | null;
+  status: number;
+  health: MonitorHealth | null;
+}
+
+/** `none`: nothing is known. It must never look like `good`. */
+export type HealthTone = 'good' | 'warn' | 'bad' | 'none';
+
+export interface HealthHeadline {
+  tone: HealthTone;
+  title: string;
+  text: string;
+  /** The answer is in Settings. */
+  settings?: boolean;
+}
+
+const times = (n = 1) => (n === 1 ? 'once' : `${n} times`);
+
+const PROBLEMS: Record<string, { tone: HealthTone; who?: string; says: (p: HealthProblem) => string; href: string; page: string }> = {
+  stopped: { tone: 'bad', says: () => 'is stopped', href: '/orchestra', page: 'Orchestra' },
+  empty: { tone: 'bad', says: () => 'has no program', href: '/orchestra', page: 'Orchestra' },
+  deleted: { tone: 'bad', says: () => 'no longer exists', href: '/orchestra', page: 'Orchestra' },
+  silent: { tone: 'bad', says: () => 'does not answer', href: '/orchestra', page: 'Orchestra' },
+  frozen: { tone: 'bad', says: () => 'is frozen: it has no cycles left', href: '/cycles', page: 'Cycles' },
+  waiting: { tone: 'bad', says: () => 'waits for a refill that the treasury cannot pay', href: '/cycles', page: 'Cycles' },
+  crash: { tone: 'bad', says: (p) => `crashed ${times(p.count)}`, href: '/orchestra', page: 'Orchestra' },
+  unknown_program: { tone: 'bad', says: () => 'runs a program Casals does not know', href: '/artifacts', page: 'Artifacts' },
+  error: { tone: 'warn', says: (p) => `logged an error ${times(p.count)}`, href: '/orchestra', page: 'Orchestra' },
+  low: { tone: 'warn', says: () => 'is low on cycles', href: '/cycles', page: 'Cycles' },
+  unread: { tone: 'warn', says: () => 'has a balance nobody could read', href: '/settings', page: 'Settings' },
+  treasury_low: { tone: 'warn', who: 'The treasury', says: () => 'cannot refill every canister once more', href: '/cycles', page: 'Cycles' },
+  balances_unread: { tone: 'bad', who: 'The balances', says: () => 'are not read, so refills are paused', href: '/settings', page: 'Settings' },
+};
+
+/** How a problem reads on the page. One of a newer monitor that this page does not know is shown by its name. */
+export function problemView(p: HealthProblem): { tone: HealthTone; title: string; detail: string; href: string; page: string } {
+  const known = PROBLEMS[p.kind] ?? { tone: 'warn' as const, who: 'The orchestra', says: () => p.kind.replaceAll('_', ' '), href: '/orchestra', page: 'Orchestra' };
+  const programs = p.runs ? `Runs ${p.runs.slice(0, 12)}, expected ${(p.recorded ?? '').slice(0, 12)}` : '';
+  return { tone: known.tone, title: `${p.canister || known.who} ${known.says(p)}`, detail: p.text || programs, href: known.href, page: known.page };
+}
+
+/** The one sentence on top of the Health page. Whenever the monitor does not say that all is well, neither does this. */
+export function healthHeadline({ url, status, health }: HealthReply): HealthHeadline {
+  if (status === 401 || status === 403)
+    return { tone: 'none', title: 'You cannot read the health of this orchestra', text: 'The monitor shows it to readers of the whole orchestra.' };
+  if (url === null)
+    return { tone: 'bad', title: 'Casals itself does not answer', text: 'Its conductor canister may be stopped or out of cycles, or your connection is down.' };
+  if (!url) return { tone: 'none', title: 'Nobody watches this orchestra', text: 'Set a monitor to get this page and the alarm emails.', settings: true };
+  if (status === 404)
+    return { tone: 'none', title: 'The monitor has no health report', text: 'It is an older version, or this orchestra is not registered with it.', settings: true };
+  if (!health)
+    return { tone: 'bad', title: 'The monitor does not answer', text: 'Until it does, nobody watches the canisters and no alarm emails are sent.' };
+  if (health.state !== 'ok')
+    return { tone: 'bad', title: 'The monitor stopped watching this orchestra', text: health.state_detail || health.state, settings: true };
+  const every = `Checks run ${howOften(health.interval_secs)}`;
+  if (!health.checked_at)
+    return health.stale
+      ? { tone: 'bad', title: 'The monitor has not managed one check yet', text: `${every}, but no canister has answered it. Until one does, nobody watches them.` }
+      : { tone: 'none', title: 'The first check is still to come', text: `${every}.` };
+  if (health.stale)
+    return { tone: 'bad', title: `The last check was ${formatAge(health.now - health.checked_at)} ago`, text: `${every}, so the monitor has a problem of its own. What is below may be over, and new problems are not seen.` };
+  const bad = health.problems.filter((p) => problemView(p).tone === 'bad').length;
+  const rest = health.problems.length - bad;
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  if (bad) return { tone: 'bad', title: count(bad, 'problem', 'problems'), text: rest ? `And ${count(rest, 'thing', 'things')} to keep an eye on.` : 'Look at the list below.' };
+  if (rest) return { tone: 'warn', title: count(rest, 'thing to keep an eye on', 'things to keep an eye on'), text: 'Nothing is down.' };
+  const { total, running, stopped_from_casals } = health.canisters;
+  const quiet = total - running - stopped_from_casals;
+  if (quiet > 0) return { tone: 'warn', title: `${count(quiet, 'canister', 'canisters')} did not answer the last check`, text: 'A release may be running. If the next check finds the same, it is a problem.' };
+  return { tone: 'good', title: 'No problems found', text: `All ${total} canisters were checked.` };
 }
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;

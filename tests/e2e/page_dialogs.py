@@ -80,7 +80,7 @@ def sign_in(user: Identity, session_key: list[int]) -> dict:
 
 def access_code(page, url: str, person: str, shot) -> None:
     login, dialog = page.get_by_role("button", name="Login with Internet Identity").first, page.get_by_role("dialog")
-    page.goto(url)
+    page.goto(url.rstrip("/") + "/orchestra")
     page.route("**/query", lambda r: r.abort())
     login.click()
     expect(page.get_by_text("Couldn't check access")).to_be_visible(timeout=60_000)
