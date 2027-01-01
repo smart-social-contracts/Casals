@@ -43,10 +43,10 @@ jobs:
           [ "$GITHUB_REF_NAME" = "$want" ] || { echo "::error::tag $GITHUB_REF_NAME but version.txt says $want"; exit 1; }
           python scripts/gen_main.py --check
 
-      - name: Stamp /version placeholders
+      - name: Stamp the placeholders of version()
         run: |
-          # GET /version build provenance. Unstamped checkouts omit
-          # sha / built_at / version honestly; this step bakes them in
+          # The build version() answers with. Unstamped checkouts omit
+          # version / commit / built_at honestly; this step bakes them in
           # before the WASM is compiled so query time never invents them.
           COMMIT="$(git rev-parse --short HEAD)"
           BUILT_AT_ISO="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -54,7 +54,7 @@ jobs:
           sed -i \
             "s/VERSION_PLACEHOLDER/${TAG}/g; s/COMMIT_HASH_PLACEHOLDER/${COMMIT}/g; s/BUILT_AT_ISO_PLACEHOLDER/${BUILT_AT_ISO}/g" \
             src/main.py
-          echo "Stamped /version: canister=casals_backend sha=${COMMIT} built_at=${BUILT_AT_ISO} version=${TAG}"
+          echo "Stamped version(): version=${TAG} commit=${COMMIT} built_at=${BUILT_AT_ISO}"
 
       # basilisk builds on BASILISK_TEMPLATE_WASM when that file exists: a copy checked against the sha256 in
       # scripts/basilisk_template.py, not the copy it would download itself.

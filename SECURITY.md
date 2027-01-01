@@ -56,12 +56,13 @@ Who can do what:
   whole orchestra as a reader of the whole orchestra does, can see every
   canister's status, and may ask the conductor to top a canister up within its
   policy and limits; it cannot install, stop, delete or reconfigure anything.
-- **Everyone else** reads nothing: reading an orchestra needs a commander's
-  grant or a controller of the conductor. `public_read` has no effect in this
-  release. At ingress the conductor takes updates of up to 1 MB from its
-  controllers, grant holders and the monitor, and from anyone else signed in
-  only an access code that waits to be claimed (`grant_claim`, up to 4 KB).
-  Each method then refuses a caller without the permission it needs.
+- **Everyone else** reads only which build runs (`version`): reading an
+  orchestra needs a commander's grant or a controller of the conductor.
+  `public_read` has no effect in this release. At ingress the conductor takes
+  updates of up to 1 MB from its controllers, grant holders and the monitor,
+  and from anyone else signed in only an access code that waits to be claimed
+  (`grant_claim`, up to 4 KB). Each method then refuses a caller without the
+  permission it needs.
 
 Trust assumptions:
 
@@ -84,8 +85,7 @@ Out of scope:
 
 - Casals is alpha software and has not had an independent security audit. See
   the [disclaimer](README.md#disclaimer).
-- Reads are query calls answered by a single replica and are not certified,
-  except `GET /version`.
+- Reads are query calls answered by a single replica and are not certified.
 - A Baton created through `create_stand` also gets the orchestra's
   `extra_controller_principals` as IC controllers, and an IC controller of a
   Baton can replace its code, bypassing its approval policy
