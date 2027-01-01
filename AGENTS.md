@@ -210,7 +210,7 @@ ones by area:
 
 | Method | Purpose |
 |--------|---------|
-| `get_status` | version + object counts |
+| `version` | version, commit and build date, for anyone |
 | `get_tree` | full Section → Stand → Canister tree; every canister is on a stand — the conductor lives on `Casals/conductor`, the multisig on `Casals/governance`; `orphans` lists any row that could not be homed (expected empty) |
 | `list_sections` | section summaries |
 | `casals_metadata` / `get_settings` | settings snapshot (incl. `subnet_whitelist`, fx) |

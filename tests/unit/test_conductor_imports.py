@@ -6,7 +6,7 @@ import ast
 import pathlib
 
 SRC = pathlib.Path(__file__).resolve().parents[2] / "src"
-STANDARD = {"json", "hashlib", "base64", "typing"}  # those the conductor runs with today, on the canister
+STANDARD = {"json", "hashlib", "base64"}  # those the conductor runs with today, on the canister
 LIBRARIES = {"basilisk", "ic_python_db"}
 
 

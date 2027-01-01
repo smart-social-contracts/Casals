@@ -8,8 +8,8 @@ report one privately is the same for every repository: see
 organization page.
 
 For Casals, also say which component (conductor, multisig, Baton, UI, `casals`
-CLI) and its version: the release tag, or `version` from the conductor's
-`get_status`.
+CLI) and its version: the release tag, or what the conductor's `version()`
+answers.
 
 Reproduce on a local replica (`casals init hello-world`, then
 `casals up hello-world --yes --local`), not on the live demo at
@@ -56,8 +56,10 @@ Who can do what:
   whole orchestra as a reader of the whole orchestra does, can see every
   canister's status, and may ask the conductor to top a canister up within its
   policy and limits; it cannot install, stop, delete or reconfigure anything.
-- **Everyone else** reads only which build runs (`version`): reading an
-  orchestra needs a commander's grant or a controller of the conductor.
+- **Everyone else** reads only which build runs (`version`), the subnets for
+  new canisters (`subnet_list`) and the id of a canister marked public
+  (`orchestra_resolve`): reading an orchestra needs a commander's grant or a
+  controller of the conductor.
   `public_read` has no effect in this release. At ingress the conductor takes
   updates of up to 1 MB from its controllers, grant holders and the monitor,
   and from anyone else signed in only an access code that waits to be claimed

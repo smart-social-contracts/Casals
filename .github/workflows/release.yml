@@ -54,7 +54,7 @@ jobs:
           sed -i \
             "s/VERSION_PLACEHOLDER/${TAG}/g; s/COMMIT_HASH_PLACEHOLDER/${COMMIT}/g; s/BUILT_AT_ISO_PLACEHOLDER/${BUILT_AT_ISO}/g" \
             src/main.py
-          echo "Stamped version(): version=${TAG} commit=${COMMIT} built_at=${BUILT_AT_ISO}"
+          grep -F "VERSION = {\"version\": \"${TAG}\", \"commit\": \"${COMMIT}\", \"built_at\": \"${BUILT_AT_ISO}\"}" src/main.py
 
       # basilisk builds on BASILISK_TEMPLATE_WASM when that file exists: a copy checked against the sha256 in
       # scripts/basilisk_template.py, not the copy it would download itself.
