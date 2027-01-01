@@ -673,30 +673,17 @@ export const monitorFx = () => _monitor<FxInfo>('/fx');
 export const monitorRefreshFx = () => _monitor('/poll/fx', true);
 
 // ---------------------------------------------------------------------------
-// Canister logs, straight from the management canister (its controllers and the orchestra's log viewer only)
+// Canister logs, which the conductor reads for the readers of the whole orchestra
 // ---------------------------------------------------------------------------
 
-export interface CanisterLogRecord {
-  idx: number;
-  timestamp_nanos: bigint;
-  content: string;
+export interface CanisterLogs {
+  /** oldest first; `ts` in seconds */
+  lines: { idx: number; ts: number; text: string }[];
+  /** older lines were left out */
+  more: boolean;
 }
 
-export async function getCanisterLogs(canisterId: string): Promise<CanisterLogRecord[]> {
-  const [{ ICManagementCanister }, { Principal }] = await Promise.all([
-    import('@dfinity/ic-management'),
-    import('@dfinity/principal'),
-  ]);
-  const agent = createHttpAgent({ host: icHost(), identity: get(identity) ?? undefined });
-  if (IS_LOCAL) await agent.fetchRootKey().catch(() => {});
-  const res: any = await ICManagementCanister.create({ agent }).fetchCanisterLogs(Principal.fromText(canisterId));
-  const dec = new TextDecoder();
-  return (res?.canister_log_records ?? []).map((r: any) => ({
-    idx: Number(r.idx),
-    timestamp_nanos: r.timestamp_nanos as bigint,
-    content: dec.decode(r.content instanceof Uint8Array ? r.content : new Uint8Array(r.content ?? [])),
-  }));
-}
+export const canisterLogs = (canister: string) => update<CanisterLogs>('canister_logs', { canister });
 
 // ---------------------------------------------------------------------------
 // Display helpers

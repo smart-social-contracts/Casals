@@ -23,7 +23,7 @@
     canisterStart,
     canisterDelete,
     canisterBrowse,
-    getCanisterLogs,
+    canisterLogs,
     shortHash,
     shortPrincipal,
     canisterLink,
@@ -33,7 +33,7 @@
   } from '$lib/api';
   import type {
     OrchestraView, SectionView, StandView, CanisterRow, OrchestraEvent,
-    CanisterLogRecord, Wasm, CanisterCycles, CanisterSnapshots, SnapshotRow,
+    CanisterLogs, Wasm, CanisterCycles, CanisterSnapshots, SnapshotRow,
   } from '$lib/api';
   import { formatBytes } from '$lib/wasmStorePath';
   import { REVERT_WORD, revertLines, revertPlan } from '$lib/batchRevert';
@@ -95,7 +95,7 @@
 
   let expandedCanisters = $state<Record<string, boolean>>({});
   let canisterEvents = $state<Record<string, OrchestraEvent[]>>({});
-  let canisterLogs = $state<Record<string, CanisterLogRecord[]>>({});
+  let canisterLog = $state<Record<string, CanisterLogs>>({});
   let canisterLogErr = $state<Record<string, string>>({});
   let canisterLoading = $state<Record<string, boolean>>({});
   let canisterCycles = $state<Record<string, CanisterCycles>>({});
@@ -374,22 +374,25 @@
     }
   }
 
+  async function loadLog(cid: string, name: string) {
+    canisterLogErr[cid] = '';
+    try {
+      canisterLog[cid] = await canisterLogs(name);
+    } catch (e: any) {
+      canisterLogErr[cid] = e?.message ?? String(e);
+    }
+  }
+
   async function loadCanisterDetails(cid: string, name: string) {
     canisterLoading[cid] = true;
-    canisterLogErr[cid] = '';
     canisterDetailsErr[cid] = '';
     try {
-      const [evs, logs] = await Promise.all([
+      const [evs] = await Promise.all([
         // `take` counts the orchestra's events, not this canister's, so read further back and keep the newest.
         orchestraEvents({ canister_id: cid, take: 200 }),
-        getCanisterLogs(cid).catch((e: any) => {
-          canisterLogErr[cid] = e?.message ?? String(e);
-          return [] as CanisterLogRecord[];
-        }),
-        $isAuthenticated ? loadSnapshots(cid, name) : Promise.resolve(),
+        ...($isAuthenticated ? [loadSnapshots(cid, name), loadLog(cid, name)] : []),
       ]);
       canisterEvents[cid] = evs.slice(0, 8);
-      canisterLogs[cid] = logs;
     } catch (e: any) {
       canisterDetailsErr[cid] = e?.message ?? String(e);
     } finally {
@@ -462,14 +465,6 @@
         : msg;
     } finally {
       browseBusy[cid] = false;
-    }
-  }
-
-  function fmtTs(nanos: bigint): string {
-    try {
-      return new Date(Number(nanos / 1_000_000n)).toLocaleTimeString();
-    } catch {
-      return '';
     }
   }
 
@@ -1220,22 +1215,25 @@
           </div>
         {/if}
 
-        <div>
+        {#if $isAuthenticated}
+        <div data-testid="canister-log">
           <div class="flex items-center justify-between mb-1.5">
             <div class="text-xs font-semibold text-primary-400 uppercase tracking-wider">Canister logs</div>
-            <button class="text-xs text-primary-500 hover:text-primary-800" onclick={() => loadCanisterDetails(canister.canister_id, canister.name)}>Reload</button>
+            <button class="text-xs text-primary-500 hover:text-primary-800" onclick={() => loadLog(canister.canister_id, canister.name)}>Reload</button>
           </div>
           {#if canisterLogErr[canister.canister_id]}
-            <div class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5">
+            <div class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5 break-words">
               Couldn't fetch logs: {canisterLogErr[canister.canister_id]}
             </div>
-          {:else if (canisterLogs[canister.canister_id]?.length ?? 0) === 0}
+          {:else if !canisterLog[canister.canister_id]?.lines.length}
             <div class="text-xs text-primary-400">No logs recorded yet.</div>
           {:else}
-            <pre class="text-[11px] leading-relaxed font-mono bg-primary-900 text-primary-100 rounded-md p-2.5 overflow-auto max-h-48 whitespace-pre-wrap">{#each canisterLogs[canister.canister_id] as r (r.idx)}<span class="text-primary-400">{fmtTs(r.timestamp_nanos)}</span>  {r.content}
+            <pre class="text-[11px] leading-relaxed font-mono bg-primary-900 text-primary-100 rounded-md p-2.5 overflow-auto max-h-48 whitespace-pre-wrap">{#if canisterLog[canister.canister_id].more}<span class="text-primary-400">Older lines are left out.</span>
+{/if}{#each canisterLog[canister.canister_id].lines as r (r.idx)}<span class="text-primary-400">{new Date(r.ts * 1000).toLocaleString()}</span>  {r.text}
 {/each}</pre>
           {/if}
         </div>
+        {/if}
 
         {#if canBrowse(canister) && $isAuthenticated}
           <div>

@@ -201,6 +201,14 @@ def install_code(cid, wasm):
 
 
 @gen
+def logs(cid):
+    c = canister(cid, need_control=False)
+    if not ({"conductor"} & {*c["controllers"], *(c["logs"] if isinstance(c["logs"], list) else [])}):
+        raise Exception("call failed: Rejection code 4, Caller conductor is not allowed to access canister logs")
+    return [{"idx": i, "ts": i, "text": text} for i, text in enumerate(c.get("log", []))]
+
+
+@gen
 def snapshots(cid):
     c = canister(cid)
     return [{"id": s, "taken_at": i, "size": 1} for i, s in reversed(list(enumerate(c["snapshots"])))]

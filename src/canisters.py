@@ -4,15 +4,17 @@ import limits
 import locks
 import snapshots
 import store
-from auth import Unauthorized, find, holds, keys, reader_scopes, readable
+from auth import Unauthorized, find, holds, is_monitor, keys, reader_scopes, readable
 from content import check_files, check_hash, check_page
 import sweeper
 from model import (GOVERNANCE, Canister, Event, Stand, Wasm, check_kind, check_name, clip, each, first, governor_kind,
-                   install_text, keep_governor, keep_row, kept_governor, loads, orchestra, rename, resolve, wrote,
-                   writer_controller)
+                   install_text, keep_governor, keep_row, kept_governor, loads, orchestra, rename, resolve, size,
+                   wrote, writer_controller)
 from op import op
 
 CREATE_CYCLES = 2_000_000_000_000  # the default deposit; a policy's "create" overrides it (create_deposit)
+LOG_BYTES = 1_000_000  # UTF-8 bytes of the lines one canister_logs reply carries, and below, of one line
+LOG_LINE = 10_000
 SETTABLE = {"public", "files", "content", "content_sha256", "install_arg", "config", "policy", "tags"}
 
 
@@ -45,10 +47,11 @@ def viewers():
 
 
 def log_viewers():
-    """Canister logs carry whatever a canister's code writes into them, so they are never public: the
-    controllers and the orchestra's log viewer, if one is set, read them."""
+    """Canister logs carry whatever a canister's code writes into them, so they are never public: the controllers,
+    the conductor (canister_logs), also once it has handed the canister off, and the orchestra's log viewer, if one
+    is set, read them."""
     viewer = orchestra().log_viewer
-    return [viewer] * bool(viewer)
+    return [chain.self_id()] + [viewer] * bool(viewer)
 
 
 def share_viewers():
@@ -596,6 +599,31 @@ def canister_stop(principal, args):
     if (row := still(c)) is not None:
         row.status = "stopped"
     return {"canister_id": c.canister_id}
+
+
+@op("reader.all", quiet=True)
+def canister_logs(principal, args):
+    """The newest lines of a canister's log, oldest first, read by the conductor for a reader of the whole orchestra. The
+    monitor is one too, but it reads logs only where the orchestra names it the log viewer."""
+    c = find(Canister, args["canister"])
+    if is_monitor(principal) and principal != orchestra().log_viewer:
+        raise Unauthorized("the monitor reads logs only as the log viewer")
+    name, cid, me = c.name, c.canister_id, chain.self_id()
+    try:
+        rows = yield from chain.logs(cid)
+    except Exception as e:
+        if "not allowed" not in str(e):
+            raise
+        raise ValueError(f"Casals may not read the log of '{name}'. A controller of that canister can allow it: "
+                         f"icp canister settings update {cid} --add-log-viewer {me} -n ic")
+    lines, left = [], LOG_BYTES
+    for row in reversed(rows):
+        line = {**row, "text": clip(row["text"], LOG_LINE)}
+        left -= size(line) + 2
+        if left < 0:
+            break
+        lines.append(line)
+    return {"canister_id": cid, "lines": lines[::-1], "more": len(lines) < len(rows)}
 
 
 @op("canister.lifecycle", at="canister")

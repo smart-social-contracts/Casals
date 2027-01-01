@@ -2,6 +2,8 @@ import json
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
 from casals_cli.normalize import normalize  # noqa: E402
@@ -124,7 +126,24 @@ def test_conductor_canisters_share_status_before_the_hand_off():
     hand_off_conductor(ic, sheet, bindings, "dep", {"multisig_id": "ms", "monitor": {"principal": "mon"}})
     viewers = [(a[0], k["viewers"]) for op, a, k in ic.calls if op == "set_status_viewers"]
     assert viewers == [("be", ["be", "mon"]), ("fe", ["be", "mon"])]
+    assert [a for op, a, _ in ic.calls if op == "add_log_viewer"] == [("be", "be"), ("fe", "be")]
     assert ic.controllers["be"] == ["ms"] and ic.controllers["fe"] == ["be"]
+
+
+def test_a_public_log_needs_no_viewer(monkeypatch):
+    from casals_cli.ic import IcClient
+
+    def icp(self, argv, **_):
+        assert argv[-2:] == ["--add-log-viewer", "be"]
+        raise RuntimeError(said)
+
+    monkeypatch.setattr(IcClient, "icp", icp)
+    ic = IcClient(env="local", identity="x")
+    said = "Error: Log visibility is currently public, so there is no allowed viewers list for --add-log-viewer to edit."
+    ic.add_log_viewer("fe", "be")
+    said = "Error: not a controller"
+    with pytest.raises(RuntimeError, match="not a controller"):
+        ic.add_log_viewer("fe", "be")
 
 
 def test_the_sheet_sets_how_many_snapshots_to_keep():

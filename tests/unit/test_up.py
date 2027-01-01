@@ -74,7 +74,7 @@ def test_the_sheet_log_viewer_reads_the_logs_of_the_canisters_casals_creates():
     run_timers()
     assert orchestra().built_at and orchestra().log_viewer == "viewer"
     for name in ("multisig", "hello"):
-        assert state["canisters"][Canister[name].canister_id]["logs"] == ["viewer"], name
+        assert state["canisters"][Canister[name].canister_id]["logs"] == ["conductor", "viewer"], name
     assert state["canisters"]["adopted-id"]["logs"] == "public"  # adopted: its owner's setting
 
 

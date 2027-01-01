@@ -1,4 +1,4 @@
-from basilisk import Duration, Principal, ic
+from basilisk import Duration, Principal, Record, Service, Vec, blob, ic, nat64, service_update
 from basilisk.canisters.management import management_canister as mgmt
 
 import ids
@@ -11,6 +11,25 @@ CYCLES_LEDGER = "um5iw-rqaaa-aaaaq-qaaba-cai"
 ICP_FEE = 10_000
 ESCAPES = {"n": b"\n", "r": b"\r", "t": b"\t", '"': b'"', "\\": b"\\", "'": b"'"}
 GATHER_LIMIT = 600  # seconds; under rounds.WATCHDOG (900), which this module cannot import
+
+
+class LogArg(Record):
+    canister_id: Principal
+
+
+class LogLine(Record):
+    idx: nat64
+    timestamp_nanos: nat64
+    content: blob
+
+
+class Log(Record):
+    canister_log_records: Vec[LogLine]
+
+
+class Logs(Service):
+    @service_update
+    def fetch_canister_logs(self, arg: LogArg) -> Log: ...
 
 
 def caller():
@@ -115,7 +134,7 @@ def target(cid):
     return {"canister_id": pid(cid)}
 
 
-def blob(data):
+def octets(data):
     return '"' + "".join(f"\\{b:02x}" for b in data) + '"'
 
 
@@ -209,19 +228,27 @@ def install(cid, wasm, wasm_hash, arg, mode):
     hashes = []
     for i in range(0, len(wasm), 1 << 20):
         up = ok((yield mgmt.upload_chunk({"canister_id": pid(cid), "chunk": wasm[i:i + (1 << 20)]})))
-        hashes.append(f"record {{ hash = blob {blob(bytes(up['hash']))} }}")
+        hashes.append(f"record {{ hash = blob {octets(bytes(up['hash']))} }}")
     mode = ("variant { upgrade = opt record { wasm_memory_persistence = opt variant { keep } } }"
             if mode == "keep" else f"variant {{ {mode} }}")
     yield from call(MGMT, "install_chunked_code", f"(record {{ mode = {mode}; target_canister = {lit(cid)}; "
                     f'store_canister = opt {lit(cid)}; chunk_hashes_list = vec {{ {"; ".join(hashes)} }}; '
-                    f"wasm_module_hash = blob {blob(bytes.fromhex(wasm_hash))}; "
-                    f"arg = blob {blob(ic.candid_encode(arg))} }})")
+                    f"wasm_module_hash = blob {octets(bytes.fromhex(wasm_hash))}; "
+                    f"arg = blob {octets(ic.candid_encode(arg))} }})")
     yield from lifecycle(cid, "clear_chunk_store")
 
 
 def install_code(cid, wasm):
     ok((yield mgmt.install_code({"mode": {"reinstall": None}, "canister_id": pid(cid),
                                  "wasm_module": wasm, "arg": b""})))
+
+
+def logs(cid):
+    """Oldest first: [{idx, ts, text}]. The IC leaves the oldest lines out of a reply that would be too large."""
+    arg = target(cid)
+    got = ok((yield Logs(Principal.from_str(MGMT)).fetch_canister_logs(arg)))
+    return [{"idx": int(r["idx"]), "ts": int(r["timestamp_nanos"]) // 1_000_000_000,
+             "text": bytes(r["content"]).decode("utf-8", "replace")} for r in got["canister_log_records"]]
 
 
 def snapshots(cid):
@@ -273,14 +300,14 @@ def account(owner, sub=bytes(32)):
 
 def convert_icp():
     me = Principal.from_str(self_id()).bytes
-    reply = yield from call(LEDGER, "account_balance", f"(record {{ account = blob {blob(account(self_id()))} }})")
+    reply = yield from call(LEDGER, "account_balance", f"(record {{ account = blob {octets(account(self_id()))} }})")
     e8s = number(reply, "e8s") - ICP_FEE
     if e8s <= ICP_FEE:
         return 0
     to = account(CMC, bytes([len(me)]) + me + bytes(31 - len(me)))
     reply = yield from call(LEDGER, "transfer", f"(record {{ memo = 1347768404 : nat64; amount = record {{ e8s = {e8s} "
                             f": nat64 }}; fee = record {{ e8s = {ICP_FEE} : nat64 }}; from_subaccount = null; "
-                            f"to = blob {blob(to)}; created_at_time = null }})")
+                            f"to = blob {octets(to)}; created_at_time = null }})")
     reply = yield from call(CMC, "notify_top_up", f'(record {{ block_index = {number(reply, "Ok")} : nat64; '
                             f'canister_id = principal "{self_id()}" }})')
     return number(reply, "Ok")

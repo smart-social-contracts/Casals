@@ -88,7 +88,8 @@ def adopted_names(o) -> set[str]:
 
 def private_logs(o) -> None:
     """No canister of the orchestra shows its logs to the anonymous principal. Once the log viewer is saved it reads
-    the logs of every canister the conductor created and controls, and of no adopted one; cleared, it reads none."""
+    the logs of every canister the conductor created and controls, and of no adopted one; cleared, it reads none. The
+    conductor reads its own log, and that of every canister it created or controls, all the while."""
     def reads(cid: str, identity: str) -> bool:
         return o.icp("canister", "logs", cid, identity=identity, check=False).returncode == 0
 
@@ -101,8 +102,12 @@ def private_logs(o) -> None:
     adopted = adopted_names(o)
     controlled = [c for c in canisters if c["canister_id"] and c["canister_id"] != o.backend()
                   and o.backend() in (o.ic.read_controllers(c["canister_id"]) or [])]
+    mine = {c["name"] for c in controlled} | {c["name"] for c in canisters if c["canister_id"] and c["name"] not in adopted}
     for value in (viewer, ""):
         set_log_viewer(o, value)
+        for name in sorted(mine | {CONDUCTOR_NAMES["backend"]}):
+            if not isinstance((res := o.call("canister_logs", {"canister": name})).get("lines"), list):
+                raise Fail(f"log_viewer={value!r}: the conductor does not read the log of {name}: {res}")
         wrong = [c["name"] for c in controlled
                  if reads(c["canister_id"], LOG_VIEWER) is not (bool(value) and c["name"] not in adopted)]
         if wrong:

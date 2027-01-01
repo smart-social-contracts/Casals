@@ -4,8 +4,9 @@
         python3 tests/e2e/health_page.py [out-dir]     # needs what page_dialogs.py needs
 
 What a reader of one section sees, then a reader of the whole orchestra: nothing wrong, a canister that crashes, one that is
-stopped, a monitor that no longer checks, a monitor that is gone, a conductor that is stopped. The page calls the hosted monitor's address, which its
-Content-Security-Policy allows; the browser is sent to the local one. Leaves a video and screenshots in the out dir.
+stopped, a monitor that no longer checks, a monitor that is gone, a conductor that is stopped; then two logs on the Orchestra
+page. The page calls the hosted monitor's address, which its Content-Security-Policy allows; the browser is sent to the local
+one. Leaves a video and screenshots in the out dir.
 """
 
 import json
@@ -132,6 +133,14 @@ def walk(page, o, user: Identity, monitor: Monitor, shot) -> None:
     if not page.url.endswith("/orchestra"):
         raise e2e.Fail(f"the orchestra is at {page.url}")
     shot("8-the-orchestra")
+    for name, line in (("hello-backend", "failed to decode call arguments"), ("casals-backend", "")):
+        row = page.get_by_role("row").filter(has=page.get_by_text(name, exact=True)).first
+        row.get_by_role("button", name="Show details").click()
+        log = page.get_by_test_id("canister-log")
+        expect(log).to_contain_text(line or "Canister logs", timeout=60_000)
+        expect(log).not_to_contain_text("Couldn't fetch logs")
+        shot(f"9-the-log-of-{name}")
+        row.get_by_role("button", name="Hide details").click()
 
 
 def main() -> None:

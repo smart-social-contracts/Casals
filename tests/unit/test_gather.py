@@ -19,6 +19,8 @@ def runtime(monkeypatch):
     ic.set_timer = lambda delay, callback: ic.timers.append(callback) or ic.started.append(callback)
     basilisk = types.ModuleType("basilisk")
     basilisk.Duration, basilisk.Principal, basilisk.ic = (lambda secs: secs), object, ic
+    basilisk.Record = basilisk.Service = object
+    basilisk.Vec, basilisk.blob, basilisk.nat64, basilisk.service_update = list, bytes, int, staticmethod
     management = types.ModuleType("basilisk.canisters.management")
     management.management_canister = types.SimpleNamespace(raw_rand=lambda: "raw_rand")
     for name, stub in (("basilisk", basilisk), ("basilisk.canisters", types.ModuleType("basilisk.canisters")),

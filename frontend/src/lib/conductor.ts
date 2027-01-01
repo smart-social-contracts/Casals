@@ -9,7 +9,7 @@ const UPDATES = [
   'orchestra_up', 'orchestra_set', 'monitor_key_rotate', 'alias_set', 'me_set', 'contact_remove', 'section_create', 'section_set', 'section_delete',
   'stand_create', 'stand_set', 'stand_delete', 'stand_destroy', 'canister_create', 'canister_register',
   'canister_set', 'canister_upgrade', 'canister_controllers', 'canister_start', 'canister_stop',
-  'canister_snapshot', 'canister_snapshots', 'canister_restore', 'canister_delete', 'canister_destroy', 'canister_browse',
+  'canister_snapshot', 'canister_snapshots', 'canister_logs', 'canister_restore', 'canister_delete', 'canister_destroy', 'canister_browse',
   'deployment_start', 'deployment_undo', 'content_deploy', 'wasm_upload_begin', 'wasm_upload_end', 'wasm_authorize', 'wasm_revoke', 'grant_set',
   'grant_remove', 'grant_claim', 'call_canister', 'baton_get', 'baton_action', 'baton_propose_upgrade', 'baton_propose_content',
   'baton_propose_release', 'baton_propose_restore', 'baton_release_settle', 'baton_abort', 'baton_sync',
