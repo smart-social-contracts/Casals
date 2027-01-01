@@ -25,6 +25,36 @@ def treasury():
     return {"balance": chain.balance(), "reserve": o.reserve, "spendable": max(0, chain.balance() - o.reserve)}
 
 
+def convert_icp():
+    """Turn the treasury's ICP into cycles: the cycles minted, and why some ICP was not converted ("" when all was). The
+    ledger block of a transfer is kept until the minting canister gives its final answer: an earlier block without one is
+    asked about again first, and no more ICP is sent meanwhile."""
+    minted, why = 0, ""
+    for block in orchestra().icp_blocks:
+        got, no = yield from settle(block)
+        minted, why = minted + got, no or why
+    if not orchestra().icp_blocks and (block := (yield from chain.send_icp())) is not None:
+        orchestra().icp_blocks = [*orchestra().icp_blocks, block]
+        got, no = yield from settle(block)
+        minted, why = minted + got, no or why
+    return minted, why
+
+
+def settle(block):
+    try:
+        got = yield from chain.notify_top_up(block)
+    except Exception as e:
+        got = f"the ICP of ledger block {block} is not converted yet, the next refresh asks again: {e}"
+    else:
+        orchestra().icp_blocks = [b for b in orchestra().icp_blocks if b != block]
+        if isinstance(got, str):
+            got = f"the ICP of ledger block {block} was not converted: {got[:300]}"
+    if isinstance(got, int):
+        return got, ""
+    chain.log(f"casals: {got}")
+    return 0, got
+
+
 def spend(cid, amount):
     if amount > treasury()["spendable"]:
         raise ValueError(f"insufficient treasury: need {amount}, spendable {treasury()['spendable']}")
@@ -94,7 +124,7 @@ def cycles_refresh(principal, args):
         if len(refreshed) > 2000:
             refreshed.clear()
         refreshed[principal] = chain.now()
-    converted = (yield from chain.convert_icp()) if whole else 0
+    converted, why = (yield from convert_icp()) if whole else (0, "")
     ids = [(c._id, c.canister_id) for c in each(Canister) if c.canister_id and readable(scopes, f"stand:{c.stand.name}")]
     for rid, cid in ids:
         if cid == chain.self_id():
@@ -109,7 +139,7 @@ def cycles_refresh(principal, args):
             c.cycles = cycles
     if whole:
         orchestra().balances_at = chain.now()
-    return {**cycles_get(principal, args), "converted": converted}
+    return {**cycles_get(principal, args), "converted": converted, **({"not_converted": why} if why else {})}
 
 
 def refillable(c, principal):
@@ -187,7 +217,7 @@ def uncount(rest):
 
 @op("controller")
 def cycles_send(principal, args):
-    yield from chain.convert_icp()
+    yield from convert_icp()
     amount = treasury()["spendable"] if args.get("all") else int(args["amount"])
     if "account" in args:
         if amount > treasury()["spendable"]:

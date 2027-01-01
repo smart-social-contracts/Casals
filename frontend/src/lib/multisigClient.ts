@@ -510,12 +510,13 @@ export function buildMultisigAction(
     case 'DeployBundle': {
       // A frontend release under governance: the multisig, an IC controller of
       // the conductor, calls `content_deploy`; the conductor (Commit on the asset
-      // canister) writes the store's bundle in rounds. `bundle_sha256` pins what
-      // the signers saw in the store.
+      // canister) writes the store's bundle in rounds. `bundle_sha256` and `props_sha256`
+      // pin what the signers saw in the store.
       const casals = fieldStr(fields.casals_backend);
       const canister = fieldStr(fields.target_name);
       const namespace = fieldStr(fields.namespace);
       const bundle_sha256 = fieldStr(fields.bundle_sha256);
+      const props_sha256 = fieldStr(fields.props_sha256);
       if (!casals) throw new Error('Casals backend canister id is unknown');
       if (!canister) throw new Error('Pick the frontend to deploy to');
       if (!namespace) throw new Error('Store namespace is required');
@@ -524,7 +525,7 @@ export function buildMultisigAction(
         CallCanister: {
           canister: Principal.fromText(casals),
           method: DEPLOY_CONTENT_METHOD,
-          arg_json: deployBundleArgJson({ canister, namespace, bundle_sha256 }),
+          arg_json: deployBundleArgJson({ canister, namespace, bundle_sha256, props_sha256 }),
         },
       };
     }

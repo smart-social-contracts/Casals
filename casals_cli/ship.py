@@ -156,6 +156,15 @@ def _wasm_hash(path: str) -> str:
     return digest.hexdigest()
 
 
+def _give_back(ic, bindings, backend_id: str) -> None:
+    """Take the deployer off the conductor's controllers when this script put it there, in this run or an earlier one."""
+    lent_to = bindings.lent_to
+    if lent_to and lent_to == ic.deployer_principal() and lent_to in (ic.read_controllers(backend_id) or []):
+        ic.settings_update(backend_id, remove_controllers=[lent_to])
+        bindings.lent_to = ""
+        bindings.save()
+
+
 def _install_backend(ic, root: str, env: str, sheet: str, meter: ProgressMeter) -> None:
     sheet_name = "casals"
     try:
@@ -175,13 +184,20 @@ def _install_backend(ic, root: str, env: str, sheet: str, meter: ProgressMeter) 
     live = (ic.read_module_hash(backend_id) or "").lower()
     if live == local:
         meter.advance(BACKEND_INSTALL_UNITS, f"backend {backend_id} already at this wasm")
+        _give_back(ic, bindings, backend_id)
         print(f"\nbackend {backend_id} unchanged", flush=True)
         return
     meter.set_label(f"installing backend wasm on {backend_id} (one mainnet call)")
     deployer = ic.deployer_principal()
     multisig_id = ic.query(backend_id, "orchestra_get", '{"count": 1}').get("multisig_id", "")
+    if deployer not in (ic.read_controllers(backend_id) or []):
+        bindings.lent_to = deployer  # kept in the file: the run that asks may end while the committee decides
+        bindings.save()
     ensure_control(ic, backend_id, deployer, multisig_id)
-    ic.install_wasm(backend_id, wasm_path, mode="upgrade")
+    try:
+        ic.install_wasm(backend_id, wasm_path, mode="upgrade")
+    finally:
+        _give_back(ic, bindings, backend_id)
     meter.advance(BACKEND_INSTALL_UNITS, f"backend {backend_id} upgraded")
     print(f"\nbackend {backend_id} upgraded", flush=True)
 

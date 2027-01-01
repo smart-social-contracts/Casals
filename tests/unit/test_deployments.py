@@ -362,3 +362,23 @@ def test_the_first_round_of_a_page_deploy_holds_the_canister(monkeypatch):
     Canister["api"].kind = "frontend"  # content goes onto a frontend
     call("content_deploy", canister="api", namespace="web/v1")
     assert "an upgrade of 'api' is still running" in seen[0] and locks.upgrading == {}
+
+
+def test_a_destroy_holds_the_canister_until_it_ends(monkeypatch):
+    import chain
+    import locks
+
+    cid = created()
+    state["canisters"][cid]["controllers"] = ["conductor"]
+    seen, install_code = [], chain.install_code
+
+    def during(*args):
+        seen.append(call("deployment_start", canister="api", wasm="app@2").get("error", ""))
+        seen.append(call("canister_destroy", canister="api").get("error", ""))
+        yield from install_code(*args)
+
+    monkeypatch.setattr(chain, "install_code", during)
+    state["fail"]["lifecycle"] = "stopped half-way"
+    assert "stopped half-way" in call("canister_destroy", canister="api")["error"] and locks.upgrading == {}
+    assert call("canister_destroy", canister="api")["ok"] and locks.upgrading == {} and Canister["api"] is None
+    assert len(seen) == 4 and all("of 'api' is still running" in e for e in seen)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -30,6 +31,8 @@ class Bindings:
     icp_project_dir: str = ""
     conductor_module_hashes: dict[str, str] = field(default_factory=dict)
     asset_dist_hashes: dict[str, str] = field(default_factory=dict)
+    access_codes: dict[str, str] = field(default_factory=dict)  # alias → checksum of the code `up` minted for it
+    lent_to: str = ""  # the deployer, while ship.py has it among the conductor's controllers for an install
 
     @property
     def casals_backend_id(self) -> str:
@@ -51,6 +54,8 @@ class Bindings:
             "icp_project_dir": self.icp_project_dir,
             "conductor_module_hashes": dict(self.conductor_module_hashes),
             "asset_dist_hashes": dict(self.asset_dist_hashes),
+            "access_codes": dict(self.access_codes),
+            "lent_to": self.lent_to,
         }
 
     @classmethod
@@ -72,6 +77,8 @@ class Bindings:
             asset_dist_hashes={
                 k: str(v) for k, v in (data.get("asset_dist_hashes") or {}).items()
             },
+            access_codes={k: str(v) for k, v in (data.get("access_codes") or {}).items()},
+            lent_to=str(data.get("lent_to") or ""),
         )
 
     def save(self) -> None:
@@ -197,15 +204,17 @@ def resolve_orchestra_refs(ic, sheet: dict, env: str) -> dict:
 NEW_ACCESS_CODE = "$new_access_code"
 
 
-def _stored_principals(ic, sheet_name: str, env: str, conductor_override: str | None) -> dict:
-    """The sheet is not stored on-chain: `up` runs once, so a new code is always minted."""
-    return {}
+def _stored_principals(ic, sheet_name: str, env: str) -> dict:
+    """The checksums `up` kept in the bindings file for the codes it minted on this network."""
+    bindings = load_bindings(sheet_name, env)
+    same = bindings and bindings.network_url.rstrip("/") == ic.network_url.rstrip("/")
+    return bindings.access_codes if same else {}
 
 
 def resolve_new_access_codes(ic, sheet: dict, env: str, *, conductor_override: str | None = None,
                              mint: bool = False) -> tuple[dict, dict[str, str]]:
     """Replace each ``"$new_access_code"`` alias under ``environments.<env>.principals``
-    with an access-code checksum. The conductor's stored checksum wins, so a re-run
+    with an access-code checksum. The one in the bindings file wins, so a re-run
     keeps the slot; otherwise ``mint`` draws a fresh code. Returns the sheet and the
     codes minted by this call (alias → plaintext), which nothing else ever stores."""
     from casals_cli.access_code import code_checksum, normalize_code_checksum
@@ -221,7 +230,8 @@ def resolve_new_access_codes(ic, sheet: dict, env: str, *, conductor_override: s
 
     from casals_cli.commands import generate_access_code
 
-    stored = _stored_principals(ic, str(sheet.get("name") or ""), env, conductor_override)
+    name = str(sheet.get("name") or "")
+    stored = _stored_principals(ic, name, env)
     resolved = dict(principals)
     minted: dict[str, str] = {}
     for alias in pending:
@@ -231,9 +241,12 @@ def resolve_new_access_codes(ic, sheet: dict, env: str, *, conductor_override: s
                 resolved[alias] = normalize_code_checksum(stored[alias])
             except ValueError:
                 raise RuntimeError(
-                    f"{where}: the conductor holds {stored[alias]!r}, not a checksum this caller can read; "
+                    f"{where}: the bindings file holds {stored[alias]!r}, not a checksum; "
                     f"write the stored sha256: value in place of {NEW_ACCESS_CODE}"
                 ) from None
+            if mint:
+                print(f"{alias}: the code an earlier run printed stays; for a new one, delete its access_codes entry in "
+                      f"{Bindings(name, env, '', '').path()}", file=sys.stderr)
             continue
         if not mint:
             raise RuntimeError(f"{where}: {NEW_ACCESS_CODE} has no code yet; run casals up first")

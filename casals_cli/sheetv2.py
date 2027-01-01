@@ -987,6 +987,20 @@ def section_arrangement(section: dict) -> dict | None:
     return tmpl if isinstance(tmpl, dict) else None
 
 
+def without_effect(sheet: dict) -> list[str]:
+    """One warning per key that `validate` accepts and no command acts on, with the canisters that declare it."""
+    found: dict[str, list[str]] = {}
+    rows = [(name, c) for _, _, name, c in iter_canisters(sheet)]
+    rows += [(c.get("name", ""), c) for s in sheet.get("sections") or []
+             for c in (section_arrangement(s) or {}).get("canisters") or []]
+    for name, c in rows:
+        for key, declared in (("health", c.get("health")), ("upgrade: reinstall", c.get("upgrade") == "reinstall"),
+                              ("converged_when", any("converged_when" in call for call in c.get("config") or []))):
+            if declared:
+                found.setdefault(key, []).append(name)
+    return [f"warning: `{key}` has no effect in this release: {', '.join(names)}" for key, names in found.items()]
+
+
 def _validate_stand_template(value: Any, spath: str, names: dict[str, str], errors: list[str], *, key: str = "stand_template") -> None:
     path = f"{spath}.{key}"
     if not isinstance(value, dict):

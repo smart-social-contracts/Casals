@@ -277,18 +277,32 @@ def account(owner, sub=bytes(32)):
     return bytes.fromhex(Principal.from_str(owner).to_account_id(sub).to_str()[2:])
 
 
-def convert_icp():
+def send_icp():
+    """Send the treasury's ICP to the minting canister: the ledger block of the transfer, or None with too little to send."""
     me = Principal.from_str(self_id()).bytes
     reply = yield from call(LEDGER, "account_balance", f"(record {{ account = blob {blob(account(self_id()))} }})")
     e8s = number(reply, "e8s") - ICP_FEE
     if e8s <= ICP_FEE:
-        return 0
+        return None
     to = account(CMC, bytes([len(me)]) + me + bytes(31 - len(me)))
     reply = yield from call(LEDGER, "transfer", f"(record {{ memo = 1347768404 : nat64; amount = record {{ e8s = {e8s} "
                             f": nat64 }}; fee = record {{ e8s = {ICP_FEE} : nat64 }}; from_subaccount = null; "
                             f"to = blob {blob(to)}; created_at_time = null }})")
-    reply = yield from call(CMC, "notify_top_up", f'(record {{ block_index = {number(reply, "Ok")} : nat64; '
+    return number(reply, "Ok")
+
+
+def notify_top_up(block):
+    """The cycles minted from the ICP sent in ledger block `block`, the same each time it is asked; or the reply, as
+    text, when it says that there will be none. Raises when there is no final answer yet."""
+    reply = yield from call(CMC, "notify_top_up", f'(record {{ block_index = {block} : nat64; '
                             f'canister_id = principal "{self_id()}" }})')
+
+    def says(*names):
+        return any(f"{key} =" in reply for name in names for key in (name, label(name)))
+    if says("Refunded", "InvalidTransaction", "TransactionTooOld"):
+        return reply
+    if says("Err"):
+        raise Exception(reply[:300])
     return number(reply, "Ok")
 
 

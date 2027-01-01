@@ -38,6 +38,33 @@ def test_refresh_converts_icp_and_stores_balances():
     assert state["canisters"][cid]["cycles"] == 2 * 10**12
 
 
+def test_icp_sent_and_not_minted_yet_is_asked_about_again():
+    funded()
+    state["icp"], state["replies"]["notify_top_up"] = 5, Exception("the canister is stopped")
+    for _ in range(2):
+        out = call("cycles_refresh")
+        assert out["ok"] and out["converted"] == 0 and out["canisters"][0]["cycles"] == 2 * 10**12
+        assert "ledger block 0 is not converted yet" in out["not_converted"] and out["not_converted"] in state["log"][-1]
+        state["icp"] = 7
+    assert call("cycles_send", account="me", amount=1)["sent"] == 1
+    assert orchestra().icp_blocks == [0] and state["icp"] == 7  # nothing more is sent
+    del state["replies"]["notify_top_up"]
+    out = call("cycles_refresh")
+    assert out["converted"] == 1200 and "not_converted" not in out and orchestra().icp_blocks == []
+    assert call("cycles_refresh")["converted"] == 0
+
+
+def test_a_final_refusal_ends_the_wait_for_a_block():
+    funded()
+    state["icp"], state["replies"]["notify_top_up"] = 5, "Refunded"
+    assert call("cycles_refresh")["not_converted"] == "the ICP of ledger block 0 was not converted: Refunded"
+    assert orchestra().icp_blocks == []
+    orchestra().icp_blocks, state["icp"] = [0], 7
+    out = call("cycles_refresh")
+    assert out["ok"] and out["converted"] == 0 and orchestra().icp_blocks == []
+    assert "ledger block 0 " in state["log"][1] and "ledger block 1 " in state["log"][2]
+
+
 def test_refresh_reads_the_conductor_and_skips_canisters_it_cannot_read():
     funded()
     Canister(name="self", canister_id="conductor").stand = Stand["d1"]

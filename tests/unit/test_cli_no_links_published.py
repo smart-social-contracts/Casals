@@ -2,8 +2,10 @@
 is refused, so nothing it points at reaches the store or the UI."""
 
 import os
+from pathlib import Path
 
 import pytest
+import yaml
 
 import cli_kit
 from casals_cli import bundle, conductor, frontend_bootstrap, up
@@ -85,3 +87,12 @@ def test_up_publishes_nothing_a_link_points_at(tmp_path, monkeypatch):
     assert not [k for k in store.files if k.endswith(("key.txt", "env.txt"))]
     for dirpath, _, files in os.walk(tmp_path / "home"):
         assert "key.txt" not in files and "env.txt" not in files, dirpath
+
+
+def test_every_icp_project_pins_its_asset_recipe_by_hash(tmp_path):
+    (tmp_path / "dist").mkdir()
+    frontend_bootstrap.write_icp_project(str(tmp_path / "p"), str(tmp_path / "dist"), "local", "http://127.0.0.1:8000", {})
+    for path in (tmp_path / "p" / "icp.yaml", Path(__file__).parents[2] / "icp.yaml"):
+        recipes = [c["recipe"] for c in yaml.safe_load(path.read_text())["canisters"]]
+        pins = [r.get("sha256", "") for r in recipes if "asset-canister" in r["type"]]
+        assert pins and all(len(p) == 64 for p in pins), path

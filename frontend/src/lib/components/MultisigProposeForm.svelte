@@ -9,7 +9,7 @@
   import { backendCanisterId, loadView, orchestraGet, wasmList, type OrchestraView as Tree, type Wasm } from '$lib/api';
   import { bundleHash as hashBundle } from '$lib/bundle';
   import { listStore } from '$lib/wasmStoreClient';
-  import { defaultNamespaceFor, knownContentNamespaces, namespaceOk } from '$lib/contentDeploy';
+  import { defaultNamespaceFor, knownContentNamespaces, namespaceOk, propsHash } from '$lib/contentDeploy';
   import { isFrontend } from '$lib/orchestraList';
   import { get } from 'svelte/store';
   import { identity } from '$lib/auth';
@@ -100,6 +100,7 @@
   // to ship a store namespace to a frontend; the store's bundle hash is pinned.
   let bundleNamespace = $state('');
   let bundleHash = $state('');
+  let bundleProps = $state('');
   let bundleFiles = $state(0);
   let bundleReading = $state(false);
   let bundleError = $state('');
@@ -146,7 +147,7 @@
   const bundleTargets = $derived(allRows.filter((c) => isFrontend(c)).map((c) => canisterOptions.find((o) => o.id === c.canister_id)!).filter(Boolean));
 
   async function readBundle() {
-    bundleHash = '';
+    bundleHash = bundleProps = '';
     bundleFiles = 0;
     bundleError = '';
     const ns = bundleNamespace.trim();
@@ -160,7 +161,7 @@
       }));
       bundleFiles = Object.keys(files).length;
       if (!bundleFiles) bundleError = 'The store holds nothing under this namespace — upload the bundle first (Artifacts → Upload).';
-      else bundleHash = await hashBundle(files);
+      else [bundleProps, bundleHash] = [propsHash(keys, ns), await hashBundle(files)];
     } catch (e: unknown) {
       bundleError = e instanceof Error ? e.message : String(e);
     } finally {
@@ -515,6 +516,7 @@
         target_name: selectedOption?.label ?? '',
         namespace: bundleNamespace,
         bundle_sha256: bundleHash,
+        props_sha256: bundleProps,
         stand: standName,
         canister_id: targetCanister,
         // Only the ids typed: an empty list is refused, never filled with another field's canister.
@@ -735,7 +737,7 @@
           <p class="text-xs text-amber-700">{bundleError}</p>
         {:else if bundleHash}
           <p class="text-xs text-[var(--color-text-secondary)] font-mono break-all">
-            Store bundle {bundleFiles} file(s) · {bundleHash}
+            Store bundle {bundleFiles} file(s) · {bundleHash} · headers {bundleProps}
           </p>
           <p class="text-xs text-[var(--color-text-secondary)]">
             On approval the committee calls the conductor's <span class="font-mono">content_deploy</span>; the conductor writes this

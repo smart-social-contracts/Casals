@@ -372,16 +372,19 @@ def check_destroyable(c, principal):
 
 
 def destroy(c):
-    locks.check_free(c)
-    cid = c.canister_id
-    yield from chain.update_settings(cid, freezing=0)
-    yield from chain.install_code(cid, sweeper.module())
-    yield from chain.lifecycle(cid, "start_canister")
-    swept = (yield from chain.status(cid))["cycles"] - sweeper.RESERVE
-    if swept > 0:
-        yield from chain.call(cid, "sweep")
-    yield from chain.lifecycle(cid, "stop_canister")
-    yield from chain.lifecycle(cid, "delete_canister")
+    locks.hold(c)
+    try:
+        cid = c.canister_id
+        yield from chain.update_settings(cid, freezing=0)
+        yield from chain.install_code(cid, sweeper.module())
+        yield from chain.lifecycle(cid, "start_canister")
+        swept = (yield from chain.status(cid))["cycles"] - sweeper.RESERVE
+        if swept > 0:
+            yield from chain.call(cid, "sweep")
+        yield from chain.lifecycle(cid, "stop_canister")
+        yield from chain.lifecycle(cid, "delete_canister")
+    finally:
+        locks.release(c)
     c.delete()
     return max(swept, 0)
 
@@ -496,6 +499,8 @@ def canister_set(principal, args):
         rename(c, args["name"])
     if "content" in args and args["content"] != c.content:
         c.content_sha256 = ""  # another bundle: its own hash, or the one its first round ships
+    if args.get("content_sha256", c.content_sha256) != c.content_sha256 or args.get("content", c.content) != c.content:
+        c.props_sha256 = ""
     for key in SETTABLE & args.keys():
         setattr(c, key, args[key])
     return {"canister_id": c.canister_id}

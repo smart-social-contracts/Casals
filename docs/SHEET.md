@@ -41,7 +41,7 @@ placeholder can read (`$env.website_host`, `$env.flags.x`).
 | `network` | Required. `"local"` for a local replica, `"ic"` for mainnet. |
 | `public_read` | `true` or `false`. It has no effect in this release: reading the orchestra needs a commander's grant or a controller of the conductor (and the enabled monitor reads it). |
 | `controller_grants` | `true` lets this environment's Batons accept controller-grant proposals (a commander holding `propose:controller_grant`, two approvals; see the Baton README). Default `false`; validation refuses `true` on `production`, which guards against mistakes: a raw `set_config` or the top commander can still turn it on. |
-| `principals` | Alias → principal text, `"$deployer"`, `"sha256:<hex>"` (an access-code slot, see below), or `"$new_access_code"`: `casals up` mints a code, stores only its checksum, and prints the code once at the end of that run; later runs reuse the checksum the conductor holds. Referenced as `$principal:<alias>`. |
+| `principals` | Alias → principal text, `"$deployer"`, `"sha256:<hex>"` (an access-code slot, see below), or `"$new_access_code"`: `casals up` mints a code, stores only its checksum, and prints the code once, just before it sends the sheet; later runs reuse the checksum the bindings file keeps, and name that file (delete the alias under `access_codes` there for a new code). Referenced as `$principal:<alias>`. |
 | `monitor` | `{"principal": …, "url": …}`: the off-chain cycle monitor. `url` is the service base, without `/v1/…`; the conductor stores `<url>/v1/<its id>`. On `ic` the default is the hosted service, `https://service.ic-casals.tech`; `false` runs without a monitor. |
 | `log_viewer` | The one principal besides a canister's controllers that may read its logs, on every canister the conductor creates. Default none: controllers only. Logs are never public; see [OPERATIONS.md](OPERATIONS.md#canister-logs). |
 | `cycles` | `{"budget_tc": …}`: what `casals up` refills the conductor treasury to (see `cycles` below). |
@@ -85,10 +85,10 @@ stand-template member.
 | `wasm` | `family` or `family@version`, matching a `registry.wasms` row. |
 | `controllers` | Non-empty list. |
 | `install_arg` | Init argument. |
-| `upgrade` | `upgrade` (default) or `reinstall`; `reinstall` needs `allow_destructive: true`. |
-| `retire` | `true` stops the canister and returns it to the conductor's pool (it is not deleted); needs `allow_destructive: true`. |
-| `config` | List of `{"method", "args", "converged_when"?}` calls made after install. `converged_when` is `{"query", …}` with one of `equals_args: true`, `contains: {…}` or `equals: …`. |
-| `health` | List of checks: `{"query", "expect"}` or `{"http": "/path", "status": 200}`. |
+| `upgrade` | `upgrade` (default) or `reinstall`; `reinstall` needs `allow_destructive: true` and has no effect in this release: `casals upgrade` always upgrades in place. |
+| `retire` | `true` leaves the canister out of `casals up`; one that exists is not stopped or deleted. Needs `allow_destructive: true`. |
+| `config` | List of `{"method", "args", "converged_when"?}` calls made after install. `converged_when` is `{"query", …}` with one of `equals_args: true`, `contains: {…}` or `equals: …`; it has no effect in this release: nothing queries it. |
+| `health` | List of checks: `{"query", "expect"}` or `{"http": "/path", "status": 200}`. They have no effect in this release: nothing runs them. |
 | `content` | Frontends only: the `registry.bundles` path this canister serves. |
 | `files` | Frontends only: `"/key": "text"`, rendered with placeholders (e.g. `/canister_ids.js`). |
 | `grants` | Frontends only: `[{"principal", "permission": "Commit" \| "Prepare" \| "ManagePermissions"}]`, granted after each install while Casals still controls the canister. |

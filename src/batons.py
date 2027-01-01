@@ -197,7 +197,7 @@ def stand_release_preview(principal, args):
 
 
 def release_bundle(c, ns, spec):
-    want = yield from wanted(c, ns)
+    want, _ = yield from wanted(c, ns)
     found = checked_hash(want, ns)
     if spec.get("bundle_sha256") and found != spec["bundle_sha256"]:
         raise ValueError(f"store bundle {ns} is {found[:12]}, expected {spec['bundle_sha256'][:12]}")
@@ -325,7 +325,7 @@ def apply_release(stand, payload):
             keep_row(c)
         if m.get("bundle"):
             c.content = m["bundle"]["namespace"]
-            c.content_sha256 = ""  # the baton shipped it file by file; the conductor's next ship pins it again
+            c.content_sha256 = c.props_sha256 = ""  # the baton shipped it file by file; the conductor's next ship pins it again
             c.set_applied_props(m["bundle"].get("props") or {})
         if m.get("wasm") or m.get("bundle"):
             updated.append(c.name)

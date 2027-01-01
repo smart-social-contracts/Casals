@@ -85,7 +85,7 @@ def test_the_hash_of_a_listing_goes_with_it_and_a_new_listing_hashes_again(monke
     frontend(3)
     pin = bundle("/web/v1")
     assert call("content_deploy", canister="web", namespace="web/v1", bundle_sha256=pin)["status"] == "running"
-    when, want, found = content.bundles[("web", "web/v1")]
+    when, want, found, props = content.bundles[("web", "web/v1")]
     assert found == content.bundle_hash(want) == pin
     state["store"]["/web/v1/new.js"] = b"added after the listing"
     state["now"] += content.BUNDLE_TTL + 1  # the next round lists the store again, and hashes what it lists

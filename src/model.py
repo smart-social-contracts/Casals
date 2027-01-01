@@ -146,6 +146,7 @@ class Orchestra(Entity):
     snapshots_keep = Integer(default=2)
     up_cursor = Integer(default=1)  # next grant id the `up` round re-resolves
     limits = Json({})  # src/limits.py; a section's and a stand's own come first
+    icp_blocks = Json([])  # ledger blocks of the ICP sent to be converted, until the minting canister has answered
     store_writers = Json({})  # {principal: {holder: until}}: who holds Commit on the store for an upload (src/wasms.py)
 
 
@@ -214,6 +215,7 @@ class Canister(Entity):
     install_arg = Json(None)
     content = String(default="")
     content_sha256 = String(default="")  # the bundle hash `content` ships; "" until the first round of a ship sets it
+    props_sha256 = String(default="")  # the same for the bundle's .casals-assets.json, which content_sha256 does not cover
     assets_props = Json({})  # empty: earlier conductors kept the applied props here, see applied_props
     files = Json({})
     controllers = Json([])

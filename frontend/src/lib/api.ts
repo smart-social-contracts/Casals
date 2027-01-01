@@ -179,6 +179,8 @@ export interface Cycles {
   canisters: CanisterCycles[];
   /** cycles_refresh only: e8s of ICP converted to cycles. */
   converted?: number;
+  /** cycles_refresh only: why some of the treasury's ICP was not converted. */
+  not_converted?: string;
 }
 
 export interface ContentDeploy {
@@ -380,7 +382,7 @@ export const canisterBrowse = (canister: string, q?: Record<string, unknown>) =>
 export const callCanister = (canister: string, method: string, arg = '') =>
   update<{ reply: string; truncated: boolean }>('call_canister', { canister, method, arg });
 
-export const contentDeploy = (args: { canister: string; namespace?: string; bundle_sha256?: string }) =>
+export const contentDeploy = (args: { canister: string; namespace?: string; bundle_sha256?: string; props_sha256?: string }) =>
   update<ContentDeploy & { canister_id: string }>('content_deploy', args);
 export const contentStatus = () => query<{ deploys: ContentDeploy[] }>('content_status').then((r) => r.deploys);
 

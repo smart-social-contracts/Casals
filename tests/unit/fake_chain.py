@@ -233,10 +233,22 @@ def deposit_account(owner, cycles):
 
 
 @gen
-def convert_icp():
-    minted, state["icp"] = state.get("icp", 0) * 100, 0
-    state["balance"] += minted
-    return minted
+def send_icp():
+    sent, state["icp"] = state.get("icp", 0), 0
+    if not sent:
+        return None
+    state.setdefault("blocks", []).append(sent)
+    return len(state["blocks"]) - 1
+
+
+@gen
+def notify_top_up(block):
+    answer = state["replies"].get("notify_top_up")
+    if isinstance(answer, Exception):
+        raise answer
+    if answer is None:
+        state["balance"] += state["blocks"][block] * 100
+    return answer or state["blocks"][block] * 100
 
 
 @gen

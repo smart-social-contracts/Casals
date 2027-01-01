@@ -155,6 +155,12 @@ function deployRows(ctx: MultisigViewContext, at: Walk, argJson: unknown): Appro
   } else {
     rows.push(warn(at, 'Bundle sha256', 'not pinned', 'Without bundle_sha256 the conductor ships whatever the store holds when the proposal runs.'));
   }
+  const headers = 'the headers and cache rules of its files, which the bundle hash does not cover';
+  if (typeof a.props_sha256 === 'string' && a.props_sha256.trim()) {
+    rows.push(row(at, 'Headers sha256', a.props_sha256, { note: `The conductor refuses to write if the store holds others: ${headers}.` }));
+  } else {
+    rows.push(warn(at, 'Headers sha256', 'not pinned', `Without props_sha256 the conductor takes from the store, when the proposal runs, ${headers}.`));
+  }
   return rows;
 }
 

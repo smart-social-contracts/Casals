@@ -73,7 +73,7 @@ def checkout_build_rows(sheet: dict, project_root: str) -> list[dict]:
             continue
         wasm_ref = str(block.get("wasm") or "")
         family = wasm_ref.split("@")[0]
-        version = wasm_ref.split("@")[1] if "@" in wasm_ref else "main"
+        version = wasm_ref.split("@")[1] if "@" in wasm_ref else ""
         if not family or _find_registry_entry(sheet, family, version):
             continue
         rel = WASM_PATHS.get(ICP_CANISTER_MAP[key])
@@ -83,7 +83,7 @@ def checkout_build_rows(sheet: dict, project_root: str) -> list[dict]:
             raise RuntimeError(f"conductor.{key}: wasm {wasm_ref!r} has no registry.wasms row; off a local network the "
                                "build in the checkout stands in for it only in the Casals checkout this CLI runs from, "
                                f"not in {project_root}: add the row (release:, https:// or local:, with its sha256)")
-        row = {"family": family, "version": version, "source": "local:" + os.path.join(os.path.realpath(project_root), rel)}
+        row = {"family": family, "version": version or "main", "source": "local:" + os.path.join(os.path.realpath(project_root), rel)}
         sheet.setdefault("registry", {}).setdefault("wasms", []).append(row)
         added.append(row)
     return added
@@ -101,7 +101,7 @@ def _store_wasm_path(key: str, sheet: dict, *, sheet_dir: str, project_root: str
     block = (sheet.get("conductor") or {}).get(key) or {}
     wasm_ref = str(block.get("wasm") or "")
     family = wasm_ref.split("@")[0] if wasm_ref else ""
-    version = wasm_ref.split("@")[1] if "@" in wasm_ref else "main"
+    version = wasm_ref.split("@")[1] if "@" in wasm_ref else ""
     entry = _find_registry_entry(sheet, family, version)
     if not entry:
         raise NoRegistryRow(
@@ -330,14 +330,13 @@ def bind_conductor(ic, backend_id: str, conductor_ids: dict[str, str]) -> None:
 
 
 def _find_registry_entry(sheet: dict, family: str, version: str) -> dict | None:
-    for entry in (sheet.get("registry") or {}).get("wasms") or []:
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("family") == family and str(entry.get("version") or "") == version:
+    """The `registry.wasms` row of ``family`` at ``version`` (its first row when the sheet names no version), None for a
+    family with no row. A family listed only at other versions is refused."""
+    rows = [e for e in (sheet.get("registry") or {}).get("wasms") or [] if isinstance(e, dict) and e.get("family") == family]
+    for entry in rows:
+        if not version or version == str(entry.get("version") or ""):
             return entry
-        if entry.get("family") == family and version == "main" and not family.endswith("@"):
-            return entry
-    for entry in (sheet.get("registry") or {}).get("wasms") or []:
-        if isinstance(entry, dict) and entry.get("family") == family:
-            return entry
+    if rows:
+        raise ValueError(f"registry.wasms lists no {family}@{version}, only "
+                         + ", ".join(f"{family}@{e.get('version') or '(no version)'}" for e in rows))
     return None

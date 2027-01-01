@@ -46,7 +46,7 @@ def set_controllers_via_multisig(ic, ms_id: str, deployer: str, canister_id: str
 
 def ensure_control(ic, canister_id: str, deployer: str, multisig_id: str) -> None:
     """Before the CLI changes a canister as deployer: make the deployer a controller,
-    through the multisig if the canister was handed over. The next plan removes it again."""
+    through the multisig if the canister was handed over. The caller gives the control back."""
     current = ic.read_controllers(canister_id) or []
     if deployer in current:
         return
