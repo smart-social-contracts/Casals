@@ -107,7 +107,7 @@
 
 <div class="mx-auto max-w-2xl space-y-5">
   <div>
-    <a href="/" class="text-xs text-primary-500 hover:text-primary-800">← Orchestra</a>
+    <a href="/orchestra" class="text-xs text-primary-500 hover:text-primary-800">← Orchestra</a>
     <h1 class="mt-2 text-xl font-semibold text-primary-900">Deploy {canisterName}</h1>
     {#if canister && stand}
       <p class="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-primary-500">

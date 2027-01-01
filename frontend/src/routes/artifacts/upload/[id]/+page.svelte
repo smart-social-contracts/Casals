@@ -196,7 +196,7 @@
         {:else}
           <p class="text-xs text-primary-500">
             Nothing is deployed yet. <a class="underline hover:text-primary-800" href="/artifacts">See them in Artifacts</a>, deploy a WASM from
-            <a class="underline hover:text-primary-800" href="/">Orchestra</a>, or <a class="underline hover:text-primary-800" href="/artifacts/upload/new">upload more</a>.
+            <a class="underline hover:text-primary-800" href="/orchestra">Orchestra</a>, or <a class="underline hover:text-primary-800" href="/artifacts/upload/new">upload more</a>.
           </p>
           {#if record?.items.some((it) => it.kind === 'bundle' && it.state === 'done')}
             <p class="text-xs text-primary-500">

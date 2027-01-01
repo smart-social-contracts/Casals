@@ -8,6 +8,7 @@ import { identity } from './auth';
 import type { BatonActionRecord, BatonSnapshot } from './batonClient';
 import { Refused } from './callError';
 import { idlFactory } from './conductor';
+import type { HealthReply, MonitorHealth } from './hostedMonitor';
 import { icHost, isLocalHost } from './ic-host';
 import { governanceConsoleUrl } from './orchestrationNav';
 import { mergeSections, readAll } from './pages';
@@ -623,12 +624,13 @@ export const monitorKeyGet = () =>
 /** A new read key; the monitor takes it on its next poll. */
 export const monitorKeyRotate = () => update('monitor_key_rotate', {});
 
-async function _monitor<T>(path: string, post = false): Promise<T | null> {
+/** The monitor's answer, `null` when none is set or none came. */
+async function _askMonitor(path: string, post = false): Promise<Response | null> {
   const base = await monitorUrl();
   if (!base) return null;
   const key = await monitorKeyGet();
   try {
-    const res = await fetch(base + path, {
+    return await fetch(base + path, {
       method: post ? 'POST' : 'GET',
       headers: {
         accept: 'application/json',
@@ -638,10 +640,22 @@ async function _monitor<T>(path: string, post = false): Promise<T | null> {
       ...(post ? { body: '{}' } : {}),
       signal: AbortSignal.timeout(post ? 90_000 : 20_000),
     });
-    return res.ok ? ((await res.json()) as T) : null;
   } catch {
     return null;
   }
+}
+
+async function _monitor<T>(path: string, post = false): Promise<T | null> {
+  const res = await _askMonitor(path, post);
+  return res?.ok ? ((await res.json().catch(() => null)) as T | null) : null;
+}
+
+/** What the Health page shows, or why there is nothing to show. */
+export async function monitorHealth(): Promise<HealthReply> {
+  const url = await monitorUrl();
+  const res = await _askMonitor('/health');
+  const health = res?.ok ? ((await res.json().catch(() => null)) as MonitorHealth | null) : null;
+  return { url, status: res?.status ?? 0, health };
 }
 
 export const monitorCycles = () => _monitor<MonitorCycles>('/cycles');

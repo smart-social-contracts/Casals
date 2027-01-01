@@ -12,7 +12,8 @@ export const NAV_SECTIONS: NavSection[] = [
     id: 'operate',
     title: 'Operate',
     links: [
-      { href: '/', label: 'Orchestra' },
+      { href: '/', label: 'Health', description: 'Is everything working, and what needs you' },
+      { href: '/orchestra', label: 'Orchestra' },
       { href: '/artifacts', label: 'Artifacts', description: 'WASMs and frontend bundles in the store' },
       { href: '/cycles', label: 'Cycles' },
       { href: '/activity', label: 'Activity' },

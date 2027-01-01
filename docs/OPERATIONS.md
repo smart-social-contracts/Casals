@@ -497,6 +497,14 @@ icp canister settings update <canister id> --set-log-viewer <viewer principal> -
 # or, controllers only:  --log-visibility controllers
 ```
 
+**The Health page reads them through the monitor.** Casals opens on its Health page: which canisters are down, crashed,
+logged an error, run a program Casals does not know or need cycles. The monitor emails the same alarms. It sees crashes
+and error lines only in logs it may read, so set `log_viewer` to the monitor's principal (**Settings → Cycle
+operations**). Those lines are then shown to every reader of the whole orchestra, without principals of people and
+email addresses, and kept for 7 days by the monitor; the emails never quote them. For the conductor's own three
+canisters run the `settings update` command above. A canister's own errors count when its code logs a line that starts
+with `[ERROR]` or `[CRITICAL]`; crashes are logged by the IC itself.
+
 Adopted canisters, the conductor's own three among them, keep the log setting their owner chose: Casals sets
 log visibility only on canisters it created.
 

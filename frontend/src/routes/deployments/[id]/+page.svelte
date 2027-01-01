@@ -117,7 +117,7 @@
 </script>
 
 <div class="mx-auto max-w-2xl space-y-5">
-  <a href="/" class="text-xs text-primary-500 hover:text-primary-800">← Orchestra</a>
+  <a href="/orchestra" class="text-xs text-primary-500 hover:text-primary-800">← Orchestra</a>
 
   {#if error}
     <div class="card space-y-2 p-6 text-sm text-primary-600" role="alert">
