@@ -27,6 +27,7 @@ type ProvisionalCreateCanisterWithCyclesResult = record { canister_id : principa
 type ProvisionalTopUpCanisterArgs = record { canister_id : principal; amount : nat };
 type HttpMethod = variant { get : null; head : null; post : null };
 type HttpHeader = record { name : text; value : text };
+type HttpResponse = record { status : nat; headers : vec HttpHeader; body : blob };
 type HttpTransformArgs = record { response : HttpResponse; context : blob };
 type HttpTransformFunc = func (HttpTransformArgs) -> (HttpResponse) query;
 type HttpTransform = record { function : HttpTransformFunc; context : blob };
@@ -89,9 +90,6 @@ type Archives = record { archives : vec Archive };
 type SymbolResult = record { symbol : text };
 type NameResult = record { name : text };
 type DecimalsResult = record { decimals : nat32 };
-type Header = record { 0 : text; 1 : text };
-type HttpRequest = record { method : text; url : text; headers : vec Header; body : blob };
-type HttpResponse = record { status_code : nat16; headers : vec Header; body : blob; streaming_strategy : opt text; upgrade : opt bool };
 type Permission = variant { Commit : null };
 type GrantArg = record { to_principal : principal; permission : Permission };
 type RevokeArg = record { of_principal : principal; permission : Permission };
@@ -109,8 +107,7 @@ type ChunkOut = record { chunk_id : nat };
 type Assets = service { grant_permission : (GrantArg) -> (); revoke_permission : (RevokeArg) -> (); list_permitted : (ListPermitted) -> (vec principal); create_chunk : (ChunkIn) -> (ChunkOut); delete_asset : (KeyArg) -> (); list : (ListArgs) -> (vec Entry) query; get : (GetArg) -> (Asset) query; get_chunk : (ChunkArg) -> (Chunk) query };
 
 service : {
-  "http_request" : (HttpRequest) -> (HttpResponse) query;
-  "http_request_update" : (HttpRequest) -> (HttpResponse);
+  "version" : () -> (text) query;
   "icrc10_supported_standards" : () -> (text) query;
   "alias_set" : (text) -> (text);
   "baton_abort" : (text) -> (text);

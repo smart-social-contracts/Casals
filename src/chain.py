@@ -53,6 +53,12 @@ def random_bytes():
     return bytes(ok((yield mgmt.raw_rand())))
 
 
+def text_arg():
+    """The argument of the message inspected, when it is one text as clients encode it, of up to 16 KB; else ""."""
+    raw = bytes(ic.arg_data_raw())
+    return raw[9 if raw[7] > 127 else 8:].decode() if raw.startswith(b"DIDL\0\1q") else ""
+
+
 def set_timer(secs, cb):
     return ic.set_timer(Duration(secs), cb)
 

@@ -1,6 +1,6 @@
 [package]
 name = "casals-maintenance"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "Maintenance page a baton installs into a stand's frontend canisters during a release upgrade."
 license = "MIT"

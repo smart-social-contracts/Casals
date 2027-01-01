@@ -325,8 +325,11 @@ def access_code(o) -> None:
         raise Fail(f"no unclaimed {ACCESS_CODE_ALIAS} slot on a stand: {grants()}")
     sh("icp", "identity", "new", CLAIMER, "--storage", "plaintext", check=False)
     claimer = sh("icp", "identity", "principal", "--identity", CLAIMER).stdout.strip()
-    if o.call("grant_claim", {"code": "NOT-IT"}, identity=CLAIMER).get("ok") is not False:
-        raise Fail("a wrong code was accepted")
+    try:
+        raise Fail(f"a wrong code was accepted: {o.call('grant_claim', {'code': 'NOT-IT'}, identity=CLAIMER)}")
+    except RuntimeError as refused:
+        if "rejected the message" not in str(refused):
+            raise
     res = o.call("grant_claim", {"code": ACCESS_CODE}, identity=CLAIMER)
     if not res.get("ok") or slot["scope"] not in res["claimed"]:
         raise Fail(f"claim failed: {res}")

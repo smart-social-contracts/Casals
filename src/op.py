@@ -1,6 +1,6 @@
 import chain
 import rounds
-from auth import authorize
+from auth import ARG_MAX, SMALL_ARG_MAX, authorize, too_large
 from model import Canister, Event, clip, first, hide_checksums, loads, size, wire
 
 OPS = {}
@@ -23,9 +23,11 @@ def dispatch(fn, arg):
     name = fn.__name__
     spec = OPS[name]
     try:
+        principal = chain.caller()
+        if too_large(principal, len(arg.encode())):
+            raise ValueError(f"an argument is at most {ARG_MAX} bytes, and {SMALL_ARG_MAX} from a caller without a grant")
         args = loads(arg or "{}")
         args = Args(args) if isinstance(args, dict) else args
-        principal = chain.caller()
         if not spec["read"]:
             rounds.kick()
         authorize(principal, spec, args)

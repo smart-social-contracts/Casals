@@ -8,7 +8,7 @@ from model import Event, each, orchestra
 from test_canisters import catalog
 
 
-@pytest.mark.parametrize("bad", ["a" * 250 + "@x.org", "x" * 1_900_000, "no-at-sign.org", "a@nodot", "@x.org",
+@pytest.mark.parametrize("bad", ["a" * 250 + "@x.org", "x" * 900_000, "no-at-sign.org", "a@nodot", "@x.org",
                                  "a@.org", "a@x.", "a@b@x.org", "a b@x.org", "a@x.org\nBcc: b@y.org", "a@x.org\x00"])
 def test_an_address_is_short_and_one_address(bad):
     catalog()

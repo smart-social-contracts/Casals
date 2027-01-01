@@ -175,7 +175,7 @@ const releasePayload = {
     },
   }],
   maintenance: {
-    wasm: { key: 'casals-maintenance@1.0.0', namespace: 'wasm', path: 'casals/maintenance.wasm.gz', module_hash: H('f'), memory_keep: false, arg_hex: null },
+    wasm: { key: 'casals-maintenance@1.0.1', namespace: 'wasm', path: 'casals/maintenance.wasm.gz', module_hash: H('f'), memory_keep: false, arg_hex: null },
     message: 'Back soon', title: 'Upgrading', duration_seconds: 600, copy_paths: ['/.well-known/ic-domains'],
   },
   not_before: 1798151486869619181,
@@ -194,7 +194,7 @@ const ctx: BatonViewContext = {
   ],
   wasms: [
     { key: 'app-backend@2', path: '/wasm/app/backend-2.wasm.gz', sha256: H('b') },
-    { key: 'casals-maintenance@1.0.0', path: '/wasm/casals/maintenance.wasm.gz', sha256: H('f') },
+    { key: 'casals-maintenance@1.0.1', path: '/wasm/casals/maintenance.wasm.gz', sha256: H('f') },
   ],
   snapshots: { [CID_A]: [{ id: '0a0b', taken_at: 1798151486869619181, size: 1024, label: 'before upgrading to app' }] },
   config: { snapshots_keep: 2, bake_window_seconds: 0 },

@@ -29,7 +29,7 @@ test('the module hash only counts for a canister whose own row is gone', () => {
 });
 
 test('the maintenance module counts as used by Casals', () => {
-  const w = wasm('casals-maintenance@1.0.0');
+  const w = wasm('casals-maintenance@1.0.1');
   assert.deepEqual(wasmUses(w, [w], [], []), [{ kind: 'casals', name: 'Casals' }]);
 });
 

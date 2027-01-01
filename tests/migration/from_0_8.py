@@ -19,8 +19,8 @@ register: the test opens none of those there, and expects the vouching.
    public is refused; an emoji sent as CPython's json writes it and a lone escaped surrogate are read on the canister
    as the character and U+FFFD; the row with the upper-case id reads back, cannot be acted on, and is replaced by deleting it
    and registering its canonical id; a code that has been public claims nothing, its open slot reads back and is
-   removed, and a new code is claimed once.
-4. Upgrade again: nothing changes.
+   removed, and a new code is claimed once; a message the conductor does not accept leaves its balance as it was.
+4. Upgrade again: nothing changes, and anyone reads the version, as a query only.
 
 Plain test principals only (pic.CONTROLLER and self-authenticating principals made from fixed seeds). Exits 1 and
 names each failed check when anything differs.
@@ -222,8 +222,9 @@ def use(c, web, api, loud):
     slots = [("stand:api", checksum(EXAMPLE_CODE), ("canister.config",)),
              ("stand:web", PUBLIC_CODE, ("canister.config",))] if KEPT_SLOTS else []
     check("the open slots read back", open_slots(c), slots)
-    contains("a code that has been public claims nothing", c.run("grant_claim", {"code": EXAMPLE_CODE}, BOB),
+    contains("a code that has been public claims nothing", c.run("grant_claim", {"code": EXAMPLE_CODE}, ANN),
              "has been public")
+    check("nor is its message accepted from a stranger", c.refused("grant_claim", {"code": EXAMPLE_CODE}, BOB), True)
     check("the claimer holds nothing", [g for g in c.run("grant_list", {}, query=True)["grants"]
                                         if g["principal"] == BOB], [])
     check("its slot is still there", open_slots(c), slots)
@@ -233,11 +234,22 @@ def use(c, web, api, loud):
     code = secrets.token_urlsafe(24)  # a new code, made here and kept nowhere
     ok(c.run("grant_set", {"scope": "stand:web", "principal": checksum(code), "permissions": ["canister.config"]}),
        "an open slot for a new code")
+    check("only the new code is accepted from someone signed in without a grant", [
+        c.refused("grant_claim", sent, who) for who, sent in (
+            (BOB, {"code": code + "x"}), (BOB, {"code": 1}), (BOB, {"code": code, "x": "x" * 5000}),
+            ("2vxsx-fae", {"code": code}))], [True] * 4)
     check("a new code is claimed", c.run("grant_claim", {"code": code}, BOB).get("claimed"), ["stand:web"])
     check("its holder has the slot's grant", [(g["scope"], g["permissions"]) for g in
                                               c.run("grant_list", {}, query=True)["grants"] if g["principal"] == BOB],
           [("stand:web", ["canister.config"])])
     contains("a new code is claimed once", c.run("grant_claim", {"code": code}, ANN), "invalid or already used")
+
+    stranger = principal("holds-no-grant")
+    check("only messages from callers the conductor knows are run", [
+        c.refused(method, {"code": "x" * size}, who) for who, method, size in (
+            (stranger, "me_set", 1), (stranger, "grant_claim", 1), (stranger, "version", 1),
+            (ANN, "grant_claim", 1_000_000), (ANN, "grant_claim", 5000), (BOB, "me_set", 1),
+            (MONITOR, "cycles_refresh", 5000), (CONTROLLER, "grant_claim", 5000))], [True] * 4 + [False] * 4)
 
 
 def main():
@@ -268,6 +280,8 @@ def main():
     check("upgrade to this branch again", c.install(a.new, "upgrade"), "")
     c.wait()
     check("the second upgrade changes nothing", rows(c), after_use)
+    check("anyone reads the version, which an unstamped build leaves out",
+          c.text("version", None, "2vxsx-fae", query=True), {})
 
     print(f"{len(failures)} check(s) failed" if failures else "all checks passed")
     sys.exit(1 if failures else 0)

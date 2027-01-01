@@ -1,5 +1,5 @@
 import chain
-from model import Canister, Grant, Section, Stand, matching, orchestra
+from model import Canister, Grant, Section, Stand, indexed, matching, orchestra
 
 KEYS = {
     "canister.create", "canister.deploy", "canister.config", "canister.lifecycle",
@@ -7,6 +7,11 @@ KEYS = {
     "stand.create", "stand.edit", "stand.delete", "section.edit",
     "grant.assign", "wasm.upload", "wasm.authorize", "orchestra.settings", "alias.manage",
 }
+
+
+# Bytes of an argument: from a caller the conductor knows (a sheet is the largest, about 35 KB), and from anyone else (an
+# access code of grants.CODE_MAX characters takes up to 3.1 KB, a name to resolve less).
+ARG_MAX, SMALL_ARG_MAX = 1_000_000, 4_096
 
 
 class Unauthorized(Exception):
@@ -66,6 +71,17 @@ def covers(have, perms):
 
 def is_monitor(principal):
     return principal == orchestra().monitor.get("principal")
+
+
+def known(principal):
+    """Whether ``principal`` is a controller, a grant holder or the monitor. It loads no grant; until the index of
+    grants is built, everybody counts as known."""
+    return (chain.is_controller(principal) or not indexed(Grant, "principal")
+            or Grant.count_by("principal", principal) > 0 or is_monitor(principal))
+
+
+def too_large(principal, size):
+    return size > SMALL_ARG_MAX and not (size <= ARG_MAX and known(principal))
 
 
 def reader_scopes(principal):

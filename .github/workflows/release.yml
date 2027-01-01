@@ -43,10 +43,10 @@ jobs:
           [ "$GITHUB_REF_NAME" = "$want" ] || { echo "::error::tag $GITHUB_REF_NAME but version.txt says $want"; exit 1; }
           python scripts/gen_main.py --check
 
-      - name: Stamp /version placeholders
+      - name: Stamp the placeholders of version()
         run: |
-          # GET /version build provenance. Unstamped checkouts omit
-          # sha / built_at / version honestly; this step bakes them in
+          # The build version() answers with. Unstamped checkouts omit
+          # version / commit / built_at honestly; this step bakes them in
           # before the WASM is compiled so query time never invents them.
           COMMIT="$(git rev-parse --short HEAD)"
           BUILT_AT_ISO="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -54,7 +54,7 @@ jobs:
           sed -i \
             "s/VERSION_PLACEHOLDER/${TAG}/g; s/COMMIT_HASH_PLACEHOLDER/${COMMIT}/g; s/BUILT_AT_ISO_PLACEHOLDER/${BUILT_AT_ISO}/g" \
             src/main.py
-          echo "Stamped /version: canister=casals_backend sha=${COMMIT} built_at=${BUILT_AT_ISO} version=${TAG}"
+          grep -F "VERSION = {\"version\": \"${TAG}\", \"commit\": \"${COMMIT}\", \"built_at\": \"${BUILT_AT_ISO}\"}" src/main.py
 
       # basilisk builds on BASILISK_TEMPLATE_WASM when that file exists: a copy checked against the sha256 in
       # scripts/basilisk_template.py, not the copy it would download itself.
@@ -78,7 +78,7 @@ jobs:
           cp seed/templates/orchestration-baton@1.6.1.wasm.gz ./orchestration-baton@1.6.1.wasm.gz
           cp seed/templates/orchestration-baton@2.2.0.wasm.gz ./orchestration-baton@2.2.0.wasm.gz
           # The page stand frontends serve during a stand release (`casals upgrade --release`).
-          cp seed/templates/casals-maintenance@1.0.0.wasm.gz ./casals-maintenance@1.0.0.wasm.gz
+          cp seed/templates/casals-maintenance@1.0.1.wasm.gz ./casals-maintenance@1.0.1.wasm.gz
           cp seed/templates/orchestration-multisig@1.8.0.wasm.gz ./orchestration-multisig@1.8.0.wasm.gz
           # This source's Baton and committee, beside the older ones consumer sheets still name. The orchestration
           # job checks that they are what this source builds.
@@ -149,7 +149,7 @@ jobs:
                    certified-assets@0.3.0.wasm.gz \
                    certified-assets@1.0.0.wasm.gz \
                    orchestration-baton@1.6.1.wasm.gz orchestration-baton@2.2.0.wasm.gz orchestration-baton@2.5.0.wasm.gz \
-                   casals-maintenance@1.0.0.wasm.gz orchestration-multisig@1.8.0.wasm.gz \
+                   casals-maintenance@1.0.1.wasm.gz orchestration-multisig@1.8.0.wasm.gz \
                    orchestration-multisig@1.9.0.wasm.gz; do
             sha256sum "$f" >> checksums.txt
           done
@@ -164,7 +164,7 @@ jobs:
               "orchestration-baton@1.6.1.wasm.gz",
               "orchestration-baton@2.2.0.wasm.gz",
               "orchestration-baton@2.5.0.wasm.gz",
-              "casals-maintenance@1.0.0.wasm.gz",
+              "casals-maintenance@1.0.1.wasm.gz",
               "orchestration-multisig@1.8.0.wasm.gz",
               "orchestration-multisig@1.9.0.wasm.gz",
           ):
@@ -193,7 +193,7 @@ jobs:
             orchestration-baton@1.6.1.wasm.gz
             orchestration-baton@2.2.0.wasm.gz
             orchestration-baton@2.5.0.wasm.gz
-            casals-maintenance@1.0.0.wasm.gz
+            casals-maintenance@1.0.1.wasm.gz
             orchestration-multisig@1.8.0.wasm.gz
             orchestration-multisig@1.9.0.wasm.gz
             checksums.txt
@@ -298,7 +298,7 @@ jobs:
             orchestration-baton@1.6.1.wasm.gz
             orchestration-baton@2.2.0.wasm.gz
             orchestration-baton@2.5.0.wasm.gz
-            casals-maintenance@1.0.0.wasm.gz
+            casals-maintenance@1.0.1.wasm.gz
             orchestration-multisig@1.8.0.wasm.gz
             orchestration-multisig@1.9.0.wasm.gz
             checksums.txt

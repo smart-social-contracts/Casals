@@ -31,7 +31,7 @@ export interface Use {
 }
 
 /** The module Casals itself installs while a baton ships a release (`src/batons.py`). */
-const MAINTENANCE_WASM = 'casals-maintenance@1.0.0';
+const MAINTENANCE_WASM = 'casals-maintenance@1.0.1';
 
 /** Every value stored under `field`, at any depth of a section template. */
 function valuesOf(node: unknown, field: string): string[] {

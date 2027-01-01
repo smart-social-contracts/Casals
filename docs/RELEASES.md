@@ -15,7 +15,7 @@ family across many stands.
 - The stand has a baton running `orchestration-baton@2.0.1` or later.
 - The baton is a controller of every member of the stand, frontends
   included: it snapshots and installs them.
-- The conductor's catalog holds `casals-maintenance@1.0.0`. `casals upgrade
+- The conductor's catalog holds `casals-maintenance@1.0.1`. `casals upgrade
   --release` uploads and authorizes it; a sheet can pin its own
   `registry.wasms` row for it.
 
@@ -186,5 +186,6 @@ canister installed into each frontend for the duration of the window:
   `noindex`, and shows the release's title, message and expected end time
   (localized).
 - It keeps serving the copied domain files with 200.
+- It takes updates from its controllers only.
 - Anyone can read the current state from the baton's public
   `maintenance_status()` query.

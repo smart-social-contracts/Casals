@@ -24,7 +24,7 @@ def stand():
                      wasm_hash=Wasm["app@1"].sha256 if wasm == "app@1" else H(wasm.encode()))
         c.stand = d1
     Canister["d1-frontend"].files = {"/canister_ids.js": "window.backend = 'be-id';"}
-    Wasm(key="casals-maintenance@1.0.0", path="/wasm/casals-maintenance@1.0.0", sha256="ab" * 32)
+    Wasm(key="casals-maintenance@1.0.1", path="/wasm/casals-maintenance@1.0.1", sha256="ab" * 32)
     state["store"]["/rel/v2/index.html"] = INDEX
     state["store"]["/rel/v2/.casals-assets.json"] = json.dumps({"/index.html": {"headers": {"x-frame-options": "DENY"}}}).encode()
     seen = []
@@ -83,7 +83,7 @@ def test_propose_sends_the_whole_stand_to_the_baton():
     assert fe["bundle"]["props"] == {"/index.html": {"headers": {"x-frame-options": "DENY"}}}
     assert [(f["key"], base64.b64decode(f["content_b64"])) for f in fe["bundle"]["extra_files"]] == [
         ("/canister_ids.js", b"window.backend = 'be-id';")]
-    assert p["maintenance"]["wasm"]["key"] == "casals-maintenance@1.0.0" and p["maintenance"]["message"] == "Upgrading"
+    assert p["maintenance"]["wasm"]["key"] == "casals-maintenance@1.0.1" and p["maintenance"]["message"] == "Upgrading"
     assert p["not_before"] == 5 and p["release"] == {"label": "app@2", "product": "app", "version": "2"}
     assert any(c[0] == "call_text" and c[2] == "submit_approval" and c[3] == "9" for c in state["calls"])
     assert "unauthorized" in call("baton_propose_release", "bob", **RELEASE)["error"]
@@ -94,6 +94,15 @@ def test_an_unchanged_frontend_still_goes_into_maintenance():
     call("baton_propose_release", **{**RELEASE, "members": {"backend": {"wasm": "app@2"}}})
     fe = seen[0]["members"][1]
     assert fe["kind"] == "frontend" and "wasm" not in fe and "bundle" not in fe
+    assert seen[0]["maintenance"]["wasm"]["key"] == "casals-maintenance@1.0.1"
+
+
+def test_a_catalog_from_before_the_newest_maintenance_page_uses_the_one_it_holds():
+    seen = stand()
+    Wasm["casals-maintenance@1.0.1"].delete()
+    assert call("baton_propose_release", **RELEASE)["error"] == "unknown wasm 'casals-maintenance@1.0.1'"
+    Wasm(key="casals-maintenance@1.0.0", path="/wasm/casals-maintenance@1.0.0", sha256="cd" * 32)
+    assert call("baton_propose_release", **RELEASE)["ok"]
     assert seen[0]["maintenance"]["wasm"]["key"] == "casals-maintenance@1.0.0"
 
 

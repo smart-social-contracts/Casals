@@ -200,9 +200,20 @@ fn post_upgrade(arg: Option<InitArg>) {
     load(arg);
 }
 
+fn from_controller() -> bool {
+    ic_cdk::api::is_controller(&ic_cdk::api::msg_caller())
+}
+
+#[ic_cdk::inspect_message]
+fn inspect_message() {
+    if from_controller() {
+        ic_cdk::api::accept_message();
+    }
+}
+
 #[ic_cdk::update]
 fn set_status(status: Status) {
-    if !ic_cdk::api::is_controller(&ic_cdk::api::msg_caller()) {
+    if !from_controller() {
         ic_cdk::trap("only a controller may set the maintenance status");
     }
     let state = STATE.with_borrow_mut(|s| {
