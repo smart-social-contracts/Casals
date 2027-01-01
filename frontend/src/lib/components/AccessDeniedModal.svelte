@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fade, scale } from 'svelte/transition';
+  import { claimRefusal } from '$lib/callError';
   import { copyText } from '$lib/clipboard';
 
   interface Props {
@@ -33,8 +34,8 @@
     try {
       await onclaim(code.trim());
       // On success the auth layer opens the session and clears the dialog.
-    } catch (e: any) {
-      claimError = e?.message ?? 'Failed to redeem the access code';
+    } catch (e) {
+      claimError = claimRefusal(e);
     } finally {
       claiming = false;
     }

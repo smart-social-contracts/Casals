@@ -18,6 +18,13 @@ export class Refused extends Error {}
 export const callEnded = (e: unknown): boolean =>
   e instanceof Refused || /Reject code/.test(String((e as Error)?.message ?? e));
 
+/** Why an access code was refused. One that opens nothing is refused before the conductor runs the message, so the
+ *  Internet Computer answers: shown in the words the conductor has for it. */
+export const claimRefusal = (e: unknown): string => {
+  const said = String((e as Error)?.message ?? e);
+  return /Canister rejected the message/.test(said) ? 'invalid or already used access code' : said;
+};
+
 const ROLLED_BACK = 'rolled back: ';
 const TRAP = /Canister called `ic0\.trap` with message: '([\s\S]*?)'\s*(?=Canister Backtrace:|\.?\s*Consider gracefully|$)/;
 

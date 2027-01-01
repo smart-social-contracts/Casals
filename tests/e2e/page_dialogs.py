@@ -91,7 +91,7 @@ def access_code(page, url: str, person: str, shot) -> None:
     expect(dialog).to_contain_text(person, timeout=60_000)
     page.get_by_label("Access code").fill("wrong")
     page.get_by_role("button", name="Claim access").click()
-    expect(dialog.locator("form p.text-red-600")).to_be_visible(timeout=60_000)
+    expect(dialog.locator("form p.text-red-600")).to_have_text("invalid or already used access code", timeout=60_000)
     shot("2-a-wrong-code")
     page.get_by_label("Access code").fill(CODE)
     page.get_by_role("button", name="Claim access").click()

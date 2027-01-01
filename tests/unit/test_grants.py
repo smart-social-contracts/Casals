@@ -64,6 +64,15 @@ def test_access_code_slot_is_hidden_then_claimed_once():
     assert all("open sesame" not in str(e.payload) for e in list(each(Event)))
 
 
+def test_an_access_code_is_checked_as_it_is_sent():
+    grant(checksum("n\u00fc" * 128), "orchestra", "*")
+    grant(checksum("x" * 257), "orchestra", "*")  # longer than a code may be
+    for arg, right in (('{"code": "%s"}' % ("n\u00fc" * 128), True), ('{"code": "%s"}' % ("n\\u00fc" * 128), True),
+                       ('{"code": "%s"}' % ("x" * 257), False), ('{"code": 1}', False), ('["code"]', False),
+                       ("{}", False), ("", False)):
+        assert grants.redeemable(lambda: arg) == right, arg
+
+
 def test_claims_are_rate_limited():
     for _ in range(5):
         assert "invalid" in call("grant_claim", "bob", code="guess")["error"]
@@ -101,11 +110,14 @@ def test_a_code_that_has_been_public_opens_nothing_off_a_local_network():
     Grant(key="section:s1|ann", scope="section:s1", principal="ann", permissions=["*"])  # claimed before
     for network in ("ic", ""):  # "": a conductor that cannot tell
         orchestra().network = network
+        assert not grants.redeemable(lambda: '{"code": "casals"}')
         assert "has been public" in call("grant_claim", "bob", code="casals")["error"]
         assert "has been public" in call("grant_set", scope="section:s1", principal=public, permissions=["*"])["error"]
     assert Grant[f"section:s1|{public}"] and not Grant["section:s1|bob"] and Grant["section:s1|ann"]
     orchestra().network = "local"
+    assert grants.redeemable(lambda: '{"code": "casals"}')
     assert call("grant_claim", "bob", code="casals")["claimed"] == ["section:s1"]
+    assert not grants.redeemable(lambda: '{"code": "casals"}')
 
 
 def test_a_delegate_does_not_change_or_remove_call_grants_it_cannot_give():

@@ -1,5 +1,6 @@
 """One text per principal: the conductor takes a canister id or a principal from a caller only in the text computed
-from its bytes. ids.py is the rule; the real chain.py applies it to everything it writes into a call."""
+from its bytes. ids.py is the rule; the real chain.py applies it to everything it writes into a call. What else of it
+needs no network is tested here too."""
 
 import importlib.util
 import os
@@ -104,6 +105,16 @@ def test_the_real_chain_creates_on_a_subnet_type_only_of_letters_and_digits(real
     with pytest.raises(ValueError, match="letters and digits"):
         next(chain.create([LEDGER], 1, 'type:x" }; settings = null; y = opt "'))
     assert made == []
+
+
+def test_the_real_chain_reads_the_one_text_of_a_message(real_chain):
+    candid = pytest.importorskip("ic.candid")
+    chain, ic = real_chain[0], real_chain[0].ic
+    for text in ("", "{", "n\u00fc", "x" * 127, "x" * 128, "{" * 123, "x" * 4096):
+        ic.arg_data_raw = lambda: candid.encode([{"type": candid.Types.Text, "value": text}])
+        assert chain.text_arg() == text
+    ic.arg_data_raw = lambda: candid.encode([{"type": candid.Types.Nat, "value": 7}])
+    assert chain.text_arg() == ""
 
 
 def test_an_id_is_registered_only_in_its_canonical_text():

@@ -60,8 +60,8 @@ Who can do what:
   grant or a controller of the conductor. `public_read` has no effect in this
   release. At ingress the conductor takes updates of up to 1 MB from its
   controllers, grant holders and the monitor, and from anyone else signed in
-  only an access code (`grant_claim`, up to 4 KB). Each method then refuses a
-  caller without the permission it needs.
+  only an access code that waits to be claimed (`grant_claim`, up to 4 KB).
+  Each method then refuses a caller without the permission it needs.
 
 Trust assumptions:
 

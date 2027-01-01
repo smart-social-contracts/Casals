@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callEnded, readCallError, Refused } from './callError.ts';
+import { callEnded, claimRefusal, readCallError, Refused } from './callError.ts';
 
 // What the conductor returned when realm-backend 0.8.2 refused a canister it could not upgrade.
 const REFUSED =
@@ -41,6 +41,14 @@ test('a canister or stand the caller cannot see is said so, without saying wheth
   assert.equal(readCallError("unknown canister 'app-vault'").reason, "Casals has no canister 'app-vault' that you can see.");
   assert.equal(readCallError("unknown stand 'tenant'").reason, "Casals has no stand 'tenant' that you can see.");
   assert.equal(readCallError("unknown wasm 'realm-backend'").reason, "unknown wasm 'realm-backend'");
+});
+
+test('an access code refused before the conductor answers is said in its words', () => {
+  const refused = 'Call failed:\n  Method: grant_claim (update)\n  "Reject code": "4"\n  "Reject message": "Error from Canister ' +
+    '52jen-jl777-77775-aaafa-cai: Canister rejected the message"';
+  assert.equal(claimRefusal(new Error(refused)), 'invalid or already used access code');
+  assert.equal(claimRefusal(new Refused('too many wrong access codes; try again later')), 'too many wrong access codes; try again later');
+  assert.equal(claimRefusal('boom'), 'boom');
 });
 
 test('only an answer or a reject ends a call; a timeout or a lost connection does not', () => {

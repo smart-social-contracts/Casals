@@ -1,7 +1,8 @@
 import hashlib
 
 import chain
-from auth import KEYS, Unauthorized, chain_of, check_delegation, find, grants, holds, keys, reader_scopes, readable
+from auth import HTTP_ARG_MAX, KEYS, Unauthorized, chain_of, check_delegation, find, grants, holds, keys, known, \
+    reader_scopes, readable, too_large
 from model import Canister, Grant, clip, fitted, loads, matching, orchestra, page_of, size, wire
 import wasms
 from op import op
@@ -112,18 +113,43 @@ def grant_remove(principal, args):
 CODE_MAX = 256  # characters of an access code: anyone signed in sends one, and it is hashed
 
 
-@op("signed")
-def grant_claim(principal, args):
-    code = args["code"]
+def slot_of(code):
+    """The grantee that stands for ``code``, which can be an access code of this orchestra."""
     if not isinstance(code, str) or len(code) > CODE_MAX:
         raise ValueError(f"an access code is text of at most {CODE_MAX} characters")
+    slot = checksum(code)
+    if slot in PUBLIC_CODES and not local():
+        raise Exception("this access code has been public, so it opens nothing here; ask for a new one")
+    return slot
+
+
+def redeemable(arg):
+    """Whether ``arg()``, an argument of grant_claim, holds an access code that waits to be claimed. It loads no grant."""
+    try:
+        return Grant.count_by("principal", slot_of(loads(arg())["code"])) > 0
+    except Exception:
+        return False
+
+
+def takes(principal, method, size, arg):
+    """Whether the conductor runs an ingress message with an argument of ``size`` bytes, read with ``arg()``
+    (inspect_message): from a caller it knows, an access code that waits to be claimed from anybody signed in, or a
+    request for /version. Queries and calls from canisters are not inspected: op.dispatch checks the size again, and
+    each op its caller and what it was sent."""
+    if method == "http_request_update":
+        return size <= HTTP_ARG_MAX
+    return principal != chain.ANONYMOUS and not too_large(principal, size) and (
+        known(principal) or method == "grant_claim" and redeemable(arg))
+
+
+@op("signed")
+def grant_claim(principal, args):
+    slot = slot_of(args["code"])
     now = chain.now()
     recent = [t for t in failures.get(principal, []) if now - t < CLAIM_WINDOW]
     if len(recent) >= CLAIM_LIMIT:
         raise Exception("too many wrong access codes; try again later")
-    if checksum(args["code"]) in PUBLIC_CODES and not local():
-        raise Exception("this access code has been public, so it opens nothing here; ask for a new one")
-    slots = grants(checksum(args["code"]))
+    slots = grants(slot)
     if not slots:
         if len(failures) > 2000:
             failures.clear()

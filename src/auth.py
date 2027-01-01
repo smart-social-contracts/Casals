@@ -10,7 +10,7 @@ KEYS = {
 
 
 # Bytes of an argument: from a caller the conductor knows (a sheet is the largest, about 35 KB), from anyone else (an
-# access code, a name to resolve), and of a request for /version.
+# access code of grants.CODE_MAX characters takes up to 3.1 KB, a name to resolve less), and of a request for /version.
 ARG_MAX, SMALL_ARG_MAX, HTTP_ARG_MAX = 1_000_000, 4_096, 16_384
 
 
@@ -82,16 +82,6 @@ def known(principal):
 
 def too_large(principal, size):
     return size > SMALL_ARG_MAX and not (size <= ARG_MAX and known(principal))
-
-
-def takes(principal, method, size):
-    """Whether the conductor runs an ingress message with an argument of ``size`` bytes (inspect_message): from a caller
-    it knows, an access code from anybody signed in, or a request for /version. Queries and calls from canisters are not
-    inspected: op.dispatch checks the size again, and each op its caller."""
-    if method == "http_request_update":
-        return size <= HTTP_ARG_MAX
-    return principal != chain.ANONYMOUS and not too_large(principal, size) and (
-        method == "grant_claim" or known(principal))
 
 
 def reader_scopes(principal):

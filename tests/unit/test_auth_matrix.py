@@ -3,8 +3,9 @@ import json
 import pytest
 
 import op
-from auth import ARG_MAX, HTTP_ARG_MAX, KEYS, SMALL_ARG_MAX, takes
+from auth import ARG_MAX, HTTP_ARG_MAX, KEYS, SMALL_ARG_MAX
 from fake_chain import ANONYMOUS
+from grants import checksum, takes
 from kit import call, grant, world
 from model import Grant, _system, orchestra
 from op import OPS
@@ -44,21 +45,28 @@ def test_auth_matrix(name, who):
     # A canister or stand the caller reads nothing of is refused as unknown, as one that is not there.
     refused = reply.get("error", "").startswith(("unauthorized", "unknown canister '", "unknown stand '"))
     assert refused != allowed(spec, who), reply
-    # A known caller's message is run for any op; from anyone else signed in, only an access code.
-    assert takes(ANONYMOUS if who == "anon" else who, name, 100) == (
-        who not in ("anon", "outsider") or (who, name) == ("outsider", "grant_claim"))
+    # A known caller's message is run for any op; from anyone else signed in, only an access code that waits for them.
+    grant(checksum("open sesame"), "stand:d1")
+    for code in ("open sesame", "nope"):
+        assert takes(ANONYMOUS if who == "anon" else who, name, 100, lambda: json.dumps({"code": code})) == (
+            who not in ("anon", "outsider") or (who, name, code) == ("outsider", "grant_claim", "open sesame"))
 
 
 def test_a_message_runs_up_to_its_caller_s_size(monkeypatch):
     grant("ann", "stand:d1")
     orchestra().monitor = {"principal": "monitor"}
+    grant(checksum("x"), "stand:d1")
+
+    def right():
+        return '{"code": "x"}'
+
     monkeypatch.setattr(Grant, "load", None)  # the check loads no grant
     for who, most in (("ctl", ARG_MAX), ("ann", ARG_MAX), ("monitor", ARG_MAX), ("bob", SMALL_ARG_MAX)):
-        assert takes(who, "grant_claim", most) and not takes(who, "grant_claim", most + 1)
-    assert takes(ANONYMOUS, "http_request_update", HTTP_ARG_MAX)
-    assert not takes(ANONYMOUS, "http_request_update", HTTP_ARG_MAX + 1)
+        assert takes(who, "grant_claim", most, right) and not takes(who, "grant_claim", most + 1, right)
+    assert takes(ANONYMOUS, "http_request_update", HTTP_ARG_MAX, None)
+    assert not takes(ANONYMOUS, "http_request_update", HTTP_ARG_MAX + 1, None)
     _system("indexes", 0)
-    assert takes("bob", "me_set", ARG_MAX) and not takes("bob", "me_set", ARG_MAX + 1)
+    assert takes("bob", "me_set", ARG_MAX, None) and not takes("bob", "me_set", ARG_MAX + 1, None)
 
 
 @pytest.mark.parametrize("who, most", [("ctl", ARG_MAX), ("bob", SMALL_ARG_MAX)])

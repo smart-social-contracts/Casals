@@ -26,7 +26,6 @@ import chain  # noqa: E402
 import cycles  # noqa: E402
 import rounds  # noqa: E402
 {imports}
-from auth import takes  # noqa: E402
 from op import dispatch, run  # noqa: E402
 
 VERSION = {{"canister": "casals_backend", "version": "VERSION_PLACEHOLDER", "sha": "COMMIT_HASH_PLACEHOLDER",
@@ -67,7 +66,7 @@ def post_upgrade_() -> void:
 
 @inspect_message
 def inspect_message_() -> void:
-    if takes(chain.caller(), ic.method_name(), ic.arg_data_raw_size()):
+    if grants.takes(chain.caller(), ic.method_name(), ic.arg_data_raw_size(), chain.text_arg):
         ic.accept_message()
 
 
