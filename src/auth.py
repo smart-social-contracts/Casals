@@ -9,9 +9,9 @@ KEYS = {
 }
 
 
-# Bytes of an argument: from a caller the conductor knows (a sheet is the largest, about 35 KB), from anyone else (an
-# access code of grants.CODE_MAX characters takes up to 3.1 KB, a name to resolve less), and of a request for /version.
-ARG_MAX, SMALL_ARG_MAX, HTTP_ARG_MAX = 1_000_000, 4_096, 16_384
+# Bytes of an argument: from a caller the conductor knows (a sheet is the largest, about 35 KB), and from anyone else (an
+# access code of grants.CODE_MAX characters takes up to 3.1 KB, a name to resolve less).
+ARG_MAX, SMALL_ARG_MAX = 1_000_000, 4_096
 
 
 class Unauthorized(Exception):

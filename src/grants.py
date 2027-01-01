@@ -1,7 +1,7 @@
 import hashlib
 
 import chain
-from auth import HTTP_ARG_MAX, KEYS, Unauthorized, chain_of, check_delegation, find, grants, holds, keys, known, \
+from auth import KEYS, Unauthorized, chain_of, check_delegation, find, grants, holds, keys, known, \
     reader_scopes, readable, too_large
 from model import Canister, Grant, clip, fitted, loads, matching, orchestra, page_of, size, wire
 import wasms
@@ -133,11 +133,9 @@ def redeemable(arg):
 
 def takes(principal, method, size, arg):
     """Whether the conductor runs an ingress message with an argument of ``size`` bytes, read with ``arg()``
-    (inspect_message): from a caller it knows, an access code that waits to be claimed from anybody signed in, or a
-    request for /version. Queries and calls from canisters are not inspected: op.dispatch checks the size again, and
-    each op its caller and what it was sent."""
-    if method == "http_request_update":
-        return size <= HTTP_ARG_MAX
+    (inspect_message): from a caller it knows, and from anybody signed in an access code that waits to be claimed.
+    Queries and calls from canisters are not inspected: op.dispatch checks the size again, and each op its caller and
+    what it was sent."""
     return principal != chain.ANONYMOUS and not too_large(principal, size) and (
         known(principal) or method == "grant_claim" and redeemable(arg))
 

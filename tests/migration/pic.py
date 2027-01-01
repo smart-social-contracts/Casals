@@ -8,8 +8,10 @@ import base64
 import gzip
 import hashlib
 import json
+import time
 from pathlib import Path
 
+import requests
 from ic.candid import Types, decode, encode
 from ic.principal import Principal
 from pocket_ic import PocketIC
@@ -114,6 +116,16 @@ class Conductor:
         except Exception as e:  # noqa: BLE001 - the replica's reject text says who refused
             return "Canister rejected the message" in str(e) and self.pic.get_cycles_balance(self.id) == balance
         return False
+
+    def get(self, path):
+        """(status, body) of GET ``path`` through PocketIC's HTTP gateway, which verifies what the conductor certifies."""
+        self.pic.set_time(time.time_ns())  # a gateway takes no certificate older than five minutes
+        self.pic.tick()
+        made = self.pic.server.request_client.post(f"{self.pic.server.url}/http_gateway", json={
+            "forward_to": {"PocketIcInstance": self.pic.instance_id}}).json()["Created"]
+        got = requests.get(f"http://127.0.0.1:{made['port']}{path}", headers={"Host": f"{self.id.to_str()}.localhost"},
+                           timeout=60)
+        return got.status_code, got.text
 
     def wait(self, seconds=2, ticks=5):
         self.pic.advance_time(seconds * 10**9)

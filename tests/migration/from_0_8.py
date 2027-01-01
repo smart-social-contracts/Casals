@@ -20,7 +20,7 @@ register: the test opens none of those there, and expects the vouching.
    as the character and U+FFFD; the row with the upper-case id reads back, cannot be acted on, and is replaced by deleting it
    and registering its canonical id; a code that has been public claims nothing, its open slot reads back and is
    removed, and a new code is claimed once; a message the conductor does not accept leaves its balance as it was.
-4. Upgrade again: nothing changes.
+4. Upgrade again: nothing changes, and an HTTP gateway verifies the answer to GET /version.
 
 Plain test principals only (pic.CONTROLLER and self-authenticating principals made from fixed seeds). Exits 1 and
 names each failed check when anything differs.
@@ -280,6 +280,9 @@ def main():
     check("upgrade to this branch again", c.install(a.new, "upgrade"), "")
     c.wait()
     check("the second upgrade changes nothing", rows(c), after_use)
+    status, body = c.get("/version?now")
+    check("an HTTP gateway verifies the version", (status, json.loads(body).get("canister")), (200, "casals_backend"))
+    check("and nothing else", c.get("/")[0], 503)
 
     print(f"{len(failures)} check(s) failed" if failures else "all checks passed")
     sys.exit(1 if failures else 0)

@@ -142,9 +142,8 @@ confirm you are on local: **Canisters: 0** (fresh deploy), treasury ~1–3T cycl
 "No samples in this range yet" on the Cycles page.
 
 **Local backend canister links use the Candid UI canister.**
-The conductor serves only `GET /version` over HTTP (`http_request` upgrades
-to `http_request_update`). Opening `http://localhost:8000/?canisterId=…`
-still 404s. On local, links must go through the replica's Candid UI:
+The conductor serves only `GET /version` over HTTP, as a certified query
+(`chain.certified`); for any other path the gateway shows an error. On local, links must go through the replica's Candid UI:
 `http://<candid-ui>.localhost:8000/?id=<target>`.
 
 ### Run tests

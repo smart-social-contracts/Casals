@@ -1,3 +1,6 @@
+import base64
+import hashlib
+
 from basilisk import Duration, Principal, ic
 from basilisk.canisters.management import management_canister as mgmt
 
@@ -57,6 +60,38 @@ def text_arg():
     """The argument of the message inspected, when it is one text as clients encode it, of up to 16 KB; else ""."""
     raw = bytes(ic.arg_data_raw())
     return raw[9 if raw[7] > 127 else 8:].decode() if raw.startswith(b"DIDL\0\1q") else ""
+
+
+# What an HTTP gateway verifies of the answer to GET /version: its status, its content type and its body.
+VERIFIED = ("default_certification(ValidationArgs{certification:Certification{no_request_certification:Empty{},"
+            "response_certification:ResponseCertification{certified_response_headers:"
+            'ResponseHeaderList{headers:["Content-Type"]}}}})')
+
+
+def sha256(data):
+    return hashlib.sha256(data).digest()
+
+
+def certified(body):
+    """(root hash, tree) that certify JSON ``body`` as the answer to GET /version (HTTP gateway protocol, response
+    verification version 2): a hash tree with that one path, in CBOR, and what its canister sets as certified data."""
+    head = sorted(sha256(name) + sha256(value) for name, value in (
+        (b":ic-cert-status", b"\xc8\x01"), (b"content-type", b"application/json"),  # the status: 200, in LEB128
+        (b"ic-certificateexpression", VERIFIED.encode())))
+    root, tree = sha256(b"\x10ic-hashtree-leaf"), b"\x82\x03\x40"
+    for label in (sha256(sha256(b"".join(head)) + sha256(body)), b"", sha256(VERIFIED.encode()), b"<$>", b"version",
+                  b"http_expr"):
+        root = sha256(b"\x13ic-hashtree-labeled" + label + root)
+        tree = b"\x83\x02" + (b"\x58\x20" if len(label) == 32 else bytes([64 + len(label)])) + label + tree
+    return root, tree
+
+
+def proof(tree):
+    """The headers of an answer that ``tree`` certifies."""
+    parts = (("certificate", ic.data_certificate() or b""), ("tree", tree),
+             ("expr_path", b"\x83\x69http_expr\x67version\x63<$>"))
+    return [("IC-CertificateExpression", VERIFIED), ("IC-Certificate", ", ".join(
+        f"{name}=:{base64.b64encode(data).decode()}:" for name, data in parts) + ", version=2")]
 
 
 def set_timer(secs, cb):

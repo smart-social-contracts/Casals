@@ -84,7 +84,8 @@ Out of scope:
 
 - Casals is alpha software and has not had an independent security audit. See
   the [disclaimer](README.md#disclaimer).
-- Reads are query calls answered by a single replica and are not certified.
+- Reads are query calls answered by a single replica and are not certified,
+  except `GET /version`.
 - A Baton created through `create_stand` also gets the orchestra's
   `extra_controller_principals` as IC controllers, and an IC controller of a
   Baton can replace its code, bypassing its approval policy

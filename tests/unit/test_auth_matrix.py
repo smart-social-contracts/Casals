@@ -3,7 +3,7 @@ import json
 import pytest
 
 import op
-from auth import ARG_MAX, HTTP_ARG_MAX, KEYS, SMALL_ARG_MAX
+from auth import ARG_MAX, KEYS, SMALL_ARG_MAX
 from fake_chain import ANONYMOUS
 from grants import checksum, takes
 from kit import call, grant, world
@@ -63,8 +63,6 @@ def test_a_message_runs_up_to_its_caller_s_size(monkeypatch):
     monkeypatch.setattr(Grant, "load", None)  # the check loads no grant
     for who, most in (("ctl", ARG_MAX), ("ann", ARG_MAX), ("monitor", ARG_MAX), ("bob", SMALL_ARG_MAX)):
         assert takes(who, "grant_claim", most, right) and not takes(who, "grant_claim", most + 1, right)
-    assert takes(ANONYMOUS, "http_request_update", HTTP_ARG_MAX, None)
-    assert not takes(ANONYMOUS, "http_request_update", HTTP_ARG_MAX + 1, None)
     _system("indexes", 0)
     assert takes("bob", "me_set", ARG_MAX, None) and not takes("bob", "me_set", ARG_MAX + 1, None)
 

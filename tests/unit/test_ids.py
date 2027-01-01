@@ -2,6 +2,7 @@
 from its bytes. ids.py is the rule; the real chain.py applies it to everything it writes into a call. What else of it
 needs no network is tested here too."""
 
+import base64
 import importlib.util
 import os
 import pathlib
@@ -115,6 +116,31 @@ def test_the_real_chain_reads_the_one_text_of_a_message(real_chain):
         assert chain.text_arg() == text
     ic.arg_data_raw = lambda: candid.encode([{"type": candid.Types.Nat, "value": 7}])
     assert chain.text_arg() == ""
+
+
+def test_the_real_chain_certifies_the_version(real_chain):
+    cbor2 = pytest.importorskip("cbor2")
+    chain, sha = real_chain[0], real_chain[0].sha256
+    root, tree = chain.certified(b"{}")
+    path = []
+
+    def digest(node):
+        if node[0] == 3:
+            return sha(b"\x10ic-hashtree-leaf" + node[1])
+        path.append(node[1])
+        return sha(b"\x13ic-hashtree-labeled" + node[1] + digest(node[2]))
+
+    assert digest(cbor2.loads(tree)) == root != chain.certified(b"[]")[0]
+    chain.ic.data_certificate = lambda: b"signed"
+    headers = dict(chain.proof(tree))
+    parts = dict(part.split("=", 1) for part in headers["IC-Certificate"].split(", "))
+    assert parts.pop("version") == "2"
+    sent = {name: base64.b64decode(text.strip(":")) for name, text in parts.items()}
+    assert (sent["certificate"], sent["tree"]) == (b"signed", tree)
+    assert cbor2.loads(sent["expr_path"]) == [label.decode() for label in path[:3]] == ["http_expr", "version", "<$>"]
+    assert path[3:5] == [sha(headers["IC-CertificateExpression"].encode()), b""] and len(path) == 6  # then the answer's
+    chain.ic.data_certificate = lambda: None  # a call from a canister has none
+    assert "certificate=::" in dict(chain.proof(tree))["IC-Certificate"]
 
 
 def test_an_id_is_registered_only_in_its_canonical_text():
