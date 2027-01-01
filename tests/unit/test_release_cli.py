@@ -86,15 +86,15 @@ def test_not_before_forms():
 def test_maintenance_wasm_comes_from_this_casals_release(monkeypatch):
     monkeypatch.setattr(release, "__version__", "0.7.0rc11")
     row = release.maintenance_row({})
-    assert row["source"] == "release:smart-social-contracts/Casals@v0.7.0-rc11:casals-maintenance@1.0.0.wasm.gz"
+    assert row["source"] == "release:smart-social-contracts/Casals@v0.7.0-rc11:casals-maintenance@1.0.1.wasm.gz"
     assert row["sha256"] == release.MAINTENANCE_SHA256
-    own = {"family": "casals-maintenance", "version": "1.0.0", "source": "local:m.wasm.gz"}
+    own = {"family": "casals-maintenance", "version": "1.0.1", "source": "local:m.wasm.gz"}
     assert release.maintenance_row({"registry": {"wasms": [own]}}) == own
 
 
 def test_the_pinned_maintenance_hash_is_the_seed_template():
     import os
-    seed = os.path.join(os.path.dirname(__file__), "..", "..", "seed", "templates", "casals-maintenance@1.0.0.wasm.gz")
+    seed = os.path.join(os.path.dirname(__file__), "..", "..", "seed", "templates", "casals-maintenance@1.0.1.wasm.gz")
     with open(seed, "rb") as f:
         assert hashlib.sha256(gzip.decompress(f.read())).hexdigest() == release.MAINTENANCE_SHA256
 

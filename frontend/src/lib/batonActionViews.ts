@@ -45,8 +45,8 @@ export const ACTION_CONTROLLER_GRANT = 'controller_grant';
 /** The Baton's defaults (packages/orchestration/baton/src/config.py, release.py). */
 export const BATON_DEFAULT_SNAPSHOTS_KEEP = 2;
 export const BATON_DEFAULT_COPY_PATHS = ['/.well-known/ic-domains', '/.well-known/ii-alternative-origins'];
-/** The maintenance page Casals itself proposes (src/batons.py MAINTENANCE_WASM). */
-export const CASALS_MAINTENANCE_WASM = 'casals-maintenance@1.0.0';
+/** The maintenance page Casals itself proposes (src/batons.py MAINTENANCE_WASMS). */
+export const CASALS_MAINTENANCE_WASM = 'casals-maintenance@1.0.1';
 
 export interface BatonActionRecord {
   action_id?: string;

@@ -92,8 +92,8 @@
       },
       {
         "family": "casals-maintenance",
-        "version": "1.0.0",
-        "source": "local:seed/templates/casals-maintenance@1.0.0.wasm.gz"
+        "version": "1.0.1",
+        "source": "local:seed/templates/casals-maintenance@1.0.1.wasm.gz"
       },
       {
         "family": "hello-world-rust",

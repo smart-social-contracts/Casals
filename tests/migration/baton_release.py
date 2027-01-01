@@ -5,7 +5,7 @@ packages/orchestration/baton/tests/test_release_integration.py, which needs icp-
 
 A Motoko backend (tests/fixtures/managed_canister, built here with moc) and a certified-assets frontend
 (seed/templates/hello-world-frontend.wasm.gz) move together through a Baton release, with the maintenance canister
-(seed/templates/casals-maintenance@1.0.0.wasm.gz) in between; the artifacts come from a casals-store
+(seed/templates/casals-maintenance@1.0.1.wasm.gz) in between; the artifacts come from a casals-store
 (certified-assets@0.3.0):
 
 1. a release completes: the maintenance page and ic-domains are served during the window, then the backend runs v2,
@@ -13,7 +13,8 @@ A Motoko backend (tests/fixtures/managed_canister, built here with moc) and a ce
    the snapshot taken before, and the maintenance window is over;
 2. a snapshot restore takes both members back to v1;
 3. a release whose frontend check fails rolls the whole stand back, and the frontend takes new batches again;
-4. a release proposed against a module the backend does not run is rejected at pre-flight.
+4. a release proposed against a module the backend does not run is rejected at pre-flight;
+5. the maintenance canister takes updates from its controllers only, and what it does not accept costs it nothing.
 
 The pages are read by calling http_request on the asset canister as a query: status, body, content type and the
 certification headers are checked, not the certificate itself. The full certificate check, through an HTTP gateway,
@@ -38,7 +39,7 @@ os.environ.setdefault("POCKET_IC_BIN", os.path.expanduser("~/.cache/dfinity/vers
 from ic.candid import Types, decode, encode  # noqa: E402
 from ic.principal import Principal  # noqa: E402
 
-from pic import CONTROLLER, new_pocket_ic  # noqa: E402
+from pic import CONTROLLER, new_pocket_ic, principal  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "packages" / "orchestration" / "baton" / "tests" / "fixtures"
@@ -196,8 +197,8 @@ class Stand:
         self.frontend = gzip.decompress((TEMPLATES / "hello-world-frontend.wasm.gz").read_bytes())
         self.store = net.canister()
         net.install(self.store, gzip.decompress((TEMPLATES / "certified-assets@0.3.0.wasm.gz").read_bytes()))
-        maintenance = gzip.decompress((TEMPLATES / "casals-maintenance@1.0.0.wasm.gz").read_bytes())
-        self.maint_hash = net.store(self.store, f"/{NS}/casals-maintenance.wasm", maintenance, "application/wasm")
+        self.maintenance = gzip.decompress((TEMPLATES / "casals-maintenance@1.0.1.wasm.gz").read_bytes())
+        self.maint_hash = net.store(self.store, f"/{NS}/casals-maintenance.wasm", self.maintenance, "application/wasm")
         net.store(self.store, "/baton-tests/managed_v2.wasm", self.v2, "application/wasm")
         for path, (data, ct) in V2_FILES.items():
             net.store(self.store, f"/{BUNDLE_NS}/{path}", data, ct)
@@ -348,6 +349,27 @@ def drift(stand):
     check("and v1 is served", net.page(fe, "/index.html")[2], V1_INDEX)
 
 
+def maintenance_page(stand):
+    net, page = stand.net, stand.net.canister()
+    net.install(page, stand.maintenance)
+    status = encode([{"type": Types.Record({"message": Types.Text}), "value": {"message": "back at noon"}}])
+    before = net.pic.get_cycles_balance(page)
+    for who in (Principal.anonymous(), Principal.from_str(principal("holds-no-page"))):
+        for method, arg in (("set_status", status), ("set_status", b"x" * 1_000_000), ("status", encode([]))):
+            net.pic.set_sender(who)
+            try:
+                net.pic.update_call(page, method, arg)
+                said = "taken"
+            except Exception as e:  # noqa: BLE001 - the replica's reject text says who refused
+                said = str(e)
+            check(f"the page takes no {method} from {who}", "Canister rejected the message" in said, True)
+    check("which cost it nothing", net.pic.get_cycles_balance(page), before)
+    net.pic.set_sender(net.me)
+    net.pic.update_call(page, "set_status", status)
+    status, _headers, body = net.page(page, "/")
+    check("its controller sets the message", (status, b"back at noon" in body), (503, True))
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--baton", required=True, help="the Baton wasm to test")
@@ -365,6 +387,7 @@ def main():
             failures.append("the restore needs the release")
         failed_check(stand)
         drift(stand)
+        maintenance_page(stand)
     print(f"{len(failures)} check(s) failed" if failures else "all checks passed")
     sys.exit(1 if failures else 0)
 

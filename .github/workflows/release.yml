@@ -78,7 +78,7 @@ jobs:
           cp seed/templates/orchestration-baton@1.6.1.wasm.gz ./orchestration-baton@1.6.1.wasm.gz
           cp seed/templates/orchestration-baton@2.2.0.wasm.gz ./orchestration-baton@2.2.0.wasm.gz
           # The page stand frontends serve during a stand release (`casals upgrade --release`).
-          cp seed/templates/casals-maintenance@1.0.0.wasm.gz ./casals-maintenance@1.0.0.wasm.gz
+          cp seed/templates/casals-maintenance@1.0.1.wasm.gz ./casals-maintenance@1.0.1.wasm.gz
           cp seed/templates/orchestration-multisig@1.8.0.wasm.gz ./orchestration-multisig@1.8.0.wasm.gz
           # This source's Baton and committee, beside the older ones consumer sheets still name. The orchestration
           # job checks that they are what this source builds.
@@ -149,7 +149,7 @@ jobs:
                    certified-assets@0.3.0.wasm.gz \
                    certified-assets@1.0.0.wasm.gz \
                    orchestration-baton@1.6.1.wasm.gz orchestration-baton@2.2.0.wasm.gz orchestration-baton@2.5.0.wasm.gz \
-                   casals-maintenance@1.0.0.wasm.gz orchestration-multisig@1.8.0.wasm.gz \
+                   casals-maintenance@1.0.1.wasm.gz orchestration-multisig@1.8.0.wasm.gz \
                    orchestration-multisig@1.9.0.wasm.gz; do
             sha256sum "$f" >> checksums.txt
           done
@@ -164,7 +164,7 @@ jobs:
               "orchestration-baton@1.6.1.wasm.gz",
               "orchestration-baton@2.2.0.wasm.gz",
               "orchestration-baton@2.5.0.wasm.gz",
-              "casals-maintenance@1.0.0.wasm.gz",
+              "casals-maintenance@1.0.1.wasm.gz",
               "orchestration-multisig@1.8.0.wasm.gz",
               "orchestration-multisig@1.9.0.wasm.gz",
           ):
@@ -193,7 +193,7 @@ jobs:
             orchestration-baton@1.6.1.wasm.gz
             orchestration-baton@2.2.0.wasm.gz
             orchestration-baton@2.5.0.wasm.gz
-            casals-maintenance@1.0.0.wasm.gz
+            casals-maintenance@1.0.1.wasm.gz
             orchestration-multisig@1.8.0.wasm.gz
             orchestration-multisig@1.9.0.wasm.gz
             checksums.txt
@@ -298,7 +298,7 @@ jobs:
             orchestration-baton@1.6.1.wasm.gz
             orchestration-baton@2.2.0.wasm.gz
             orchestration-baton@2.5.0.wasm.gz
-            casals-maintenance@1.0.0.wasm.gz
+            casals-maintenance@1.0.1.wasm.gz
             orchestration-multisig@1.8.0.wasm.gz
             orchestration-multisig@1.9.0.wasm.gz
             checksums.txt

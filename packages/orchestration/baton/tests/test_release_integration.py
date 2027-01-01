@@ -29,7 +29,7 @@ from conftest import (
 )
 
 FRONTEND_TEMPLATE = os.path.join(CASALS_ROOT, "seed", "templates", "hello-world-frontend.wasm.gz")
-MAINTENANCE_TEMPLATE = os.path.join(CASALS_ROOT, "seed", "templates", "casals-maintenance@1.0.0.wasm.gz")
+MAINTENANCE_TEMPLATE = os.path.join(CASALS_ROOT, "seed", "templates", "casals-maintenance@1.0.1.wasm.gz")
 NS = "release-tests"
 V1_INDEX = b"<html><body>stand v1</body></html>"
 V2_FILES = {

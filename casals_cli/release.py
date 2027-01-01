@@ -42,8 +42,8 @@ ROLE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,62}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 SCHEMES = ("local:", "release:", "https://", "http://")
-MAINTENANCE_FAMILY, MAINTENANCE_VERSION = "casals-maintenance", "1.0.0"
-MAINTENANCE_SHA256 = "7a3e471c7c6d6ff136946dfd89ae770ce7cc98d37e4b4ad7f2a8107d8349b76f"
+MAINTENANCE_FAMILY, MAINTENANCE_VERSION = "casals-maintenance", "1.0.1"
+MAINTENANCE_SHA256 = "8bdabdedd2c422a6afbc63a89faf0774acc57c0d365709c05211e2dbb7542108"
 MIN_BATON = (2, 0, 1)
 TERMINAL = {"COMPLETE", "ROLLED_BACK", "NEEDS_ATTENTION", "ABORTED", "FAILED_STAGING", "REJECTED", "REJECTED_PREFLIGHT",
             "EXPIRED"}

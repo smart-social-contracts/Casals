@@ -8,7 +8,7 @@ from model import Canister, Stand, Wasm, clip, first, install_text, keep_row, lo
 from op import op
 
 BATON = "orchestration-baton@"
-MAINTENANCE_WASM = "casals-maintenance@1.0.0"
+MAINTENANCE_WASMS = ("casals-maintenance@1.0.1", "casals-maintenance@1.0.0")  # the first the catalog holds is used
 READS = {"config": "get_config", "commanders": "list_commanders", "managed": "list_managed_canisters",
          "actions": "list_actions", "policy": "get_commander_policy"}
 
@@ -252,8 +252,8 @@ def baton_propose_release(principal, args):
                "members": out, "snapshots_keep": orchestra().snapshots_keep}
     if any(m["kind"] == "frontend" for m in out):
         maint = dict(args.get("maintenance") or {})
-        page = find(Wasm, maint.get("wasm") or MAINTENANCE_WASM)
-        if not page.key.startswith(MAINTENANCE_WASM.split("@")[0] + "@") and not chain.is_controller(principal):
+        page = find(Wasm, maint.get("wasm") or next((k for k in MAINTENANCE_WASMS if Wasm[k]), MAINTENANCE_WASMS[0]))
+        if not page.key.startswith("casals-maintenance@") and not chain.is_controller(principal):
             raise Unauthorized(f"{page.key} is not a maintenance page: only a controller of the conductor has another "
                                "wasm serve the frontends during a release")
         payload["maintenance"] = {**{k: maint[k] for k in ("message", "title", "duration_seconds", "copy_paths") if k in maint},
