@@ -466,18 +466,22 @@ names, and so trust whoever holds `wasm.authorize` there.
 ## Canister logs
 
 A canister's log holds whatever its code prints, so Casals never makes it public. To read one, open the canister on the
-Orchestra page: *Canister logs* shows the newest lines (at most 1 MB) to every reader of the whole orchestra, unchanged,
-with any principal or email address the code printed. The conductor reads them for the page (`canister_logs`), which
-costs it a few cycles each time.
+Orchestra page: *Canister logs* shows the newest lines (at most 1 MB) to every reader of the whole orchestra, with any
+principal or email address the code printed. Of a line over 10 KB it shows the start and the end. The conductor reads the
+log for the page (`canister_logs`) and pays for the call: about 0.00005 TC, and up to 0.01 TC where `log_memory_limit`
+lets a canister keep 2 MB.
 
 The conductor may read the log of a canister it controls or is a log viewer of. It is a viewer of every canister it
-creates, also once a Baton controls that canister, and `casals up` makes it one of its own three. Where the page says that
-Casals may not read a log, such as the conductor's own on an orchestra built before this, a controller of that canister
-allows it once:
+creates, also once a Baton controls that canister, and `casals up` makes it one of its own three when it builds the
+orchestra. On an orchestra built before this, the page says that Casals may not read the log of a canister that the
+conductor does not control: its own, and those of Batons. A controller of that canister allows it once:
 
 ```bash
 icp canister settings update <canister id> --add-log-viewer <casals-backend id> -n ic --identity <controller>
 ```
+
+Where only Batons and the multisig control it, nobody can run that command: a multisig proposal
+(`SetCanisterControllers`) adds a person as a controller, they run it, and a second proposal takes them off again.
 
 Besides, one principal can fetch the logs itself (`icp canister logs`): the environment's `log_viewer`, which every
 canister the conductor creates gets too. It is how the monitor reads them (below).
@@ -504,8 +508,8 @@ Saving it, even unchanged, applies it again to every canister the conductor crea
 reply names the canisters it cannot change as `unreachable`, and their own controllers change them directly:
 
 ```bash
-icp canister settings update <canister id> --add-log-viewer <viewer principal> -n ic --identity <controller>
-# or, controllers only:  --log-visibility controllers
+icp canister settings update <canister id> --set-log-viewer <casals-backend id> \
+  --set-log-viewer <viewer principal> -n ic --identity <controller>   # without a viewer, only the first
 ```
 
 **The Health page reads them through the monitor.** Casals opens on its Health page: which canisters are down, crashed,
@@ -513,7 +517,7 @@ logged an error, run a program Casals does not know or need cycles. The monitor 
 and error lines only in logs it may read, so set `log_viewer` to the monitor's principal (**Settings →
 Monitor**). Those lines are then shown to every reader of the whole orchestra, without principals of people and
 email addresses, and kept for 7 days by the monitor; the emails never quote them. For the conductor's own three
-canisters run the `settings update` command above. A canister's own errors count when its code logs a line that starts
+canisters run the last `settings update` command above. A canister's own errors count when its code logs a line that starts
 with `[ERROR]` or `[CRITICAL]`; crashes are logged by the IC itself.
 
 Adopted canisters, the conductor's own three among them, keep the log setting their owner chose: the conductor sets

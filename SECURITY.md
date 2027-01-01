@@ -51,7 +51,7 @@ Who can do what:
   the log viewer, and adopted canisters keep their own setting.
 - **Readers of the whole orchestra** (any grant on the orchestra itself, whatever it permits) read, through the
   conductor, the logs of the canisters it controls or is a log viewer of, adopted ones included, with whatever
-  their code printed. The monitor does not, unless it is the log viewer.
+  their code printed. The monitor does not: named the log viewer, it reads what a log viewer reads.
 - **The cycle monitor.** On an `ic` network `casals up` uses the hosted monitor
   (`https://service.ic-casals.tech`) unless the environment says
   `"monitor": false` or names another one. It reads the monitor's principal

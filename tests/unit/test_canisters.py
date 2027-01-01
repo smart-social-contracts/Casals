@@ -68,22 +68,23 @@ def test_readers_of_the_whole_orchestra_read_logs_through_the_conductor():
     assert [(r["idx"], r["ts"], r["text"]) for r in out["lines"]] == [(0, 0, "started"), (1, 1, "[TRAP]: caf\u00e9 is closed")]
     assert "canister_logs" not in {e.type for e in each(Event)}
     grant("carl", "stand:d1", "*")
-    for who, why in (("bob", "not a reader"), ("carl", "whole orchestra"), ("mon", "only as the log viewer")):
+    for who, why in (("bob", "not a reader"), ("carl", "whole orchestra"), ("mon", "as the log viewer")):
         assert why in call("canister_logs", who, canister="api")["error"], who
-    orchestra().log_viewer = "mon"
-    assert len(call("canister_logs", "mon", canister="api")["lines"]) == 2
+    orchestra().log_viewer = "mon"  # which opens the logs of the canisters Casals created to it, not every log
+    assert "as the log viewer" in call("canister_logs", "mon", canister="api")["error"]
     assert "unknown canister" in call("canister_logs", "ann", canister="nope")["error"]
     row["logs"] = "controllers"
     assert f"settings update {cid} --add-log-viewer conductor" in call("canister_logs", "ann", canister="api")["error"]
-    del state["canisters"][cid]
-    assert "may not read" not in call("canister_logs", "ann", canister="api")["error"]
+    row["logs"], state["on_log"] = ["conductor"], lambda: Canister["api"].delete()
+    assert len(call("canister_logs", "ann", canister="api")["lines"]) == 2  # its row went while the IC answered
 
 
 def test_a_long_log_is_cut_to_its_newest_lines():
     row = state["canisters"][created()]
-    row["log"] = [f"{i} " + "\u00e9" * 9_000 for i in range(200)]
+    row["log"] = [f"{i} " + "\u00e9" * 9_000 + " KeyError" for i in range(300)]
     out = call("canister_logs", canister="api")
-    assert out["more"] and out["lines"][-1]["text"].startswith("199 ") and len(out["lines"]) > 90
+    assert out["more"] and out["lines"][-1]["text"].startswith("299 ") and len(out["lines"]) > 90
+    assert all(" [...] " in r["text"] and r["text"].endswith(" KeyError") for r in out["lines"])
     assert all(len(r["text"].encode()) <= 10_000 for r in out["lines"]) and size(out) < 1_010_000
 
 

@@ -53,7 +53,8 @@ def balance():
 
 
 def log(text):
-    """A line in the conductor's canister log, which its controllers and log viewer read."""
+    """A line in the conductor's canister log, which its controllers, its log viewers and every reader of the
+    whole orchestra (canister_logs) read."""
     ic.print(text)
 
 

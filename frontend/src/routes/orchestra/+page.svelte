@@ -375,9 +375,9 @@
   }
 
   async function loadLog(cid: string, name: string) {
-    canisterLogErr[cid] = '';
     try {
       canisterLog[cid] = await canisterLogs(name);
+      canisterLogErr[cid] = '';
     } catch (e: any) {
       canisterLogErr[cid] = e?.message ?? String(e);
     }
@@ -1225,7 +1225,9 @@
             <div class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5 break-words">
               Couldn't fetch logs: {canisterLogErr[canister.canister_id]}
             </div>
-          {:else if !canisterLog[canister.canister_id]?.lines.length}
+          {:else if !canisterLog[canister.canister_id]}
+            <div class="text-xs text-primary-400">Loading…</div>
+          {:else if !canisterLog[canister.canister_id].lines.length}
             <div class="text-xs text-primary-400">No logs recorded yet.</div>
           {:else}
             <pre class="text-[11px] leading-relaxed font-mono bg-primary-900 text-primary-100 rounded-md p-2.5 overflow-auto max-h-48 whitespace-pre-wrap">{#if canisterLog[canister.canister_id].more}<span class="text-primary-400">Older lines are left out.</span>

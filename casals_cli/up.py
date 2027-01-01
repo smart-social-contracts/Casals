@@ -344,7 +344,7 @@ def confirm_adoptions(ic, sheet: dict, sheet_name: str, env: str, deployer: str,
         return set()
     who = backend_id or "the new conductor"
     summary(f"`up` adds {who} as a controller of these adopted canisters; the conductor and its commanders can then "
-            "upgrade, stop and restore them:")
+            "upgrade, stop and restore them, and every reader of the whole orchestra can read their logs:")
     for name, cid, current in rows:
         summary(f"  {shown(name)} {shown(cid)}: controllers now {', '.join(map(shown, current)) or 'none'}; "
                 f"adds {who}")

@@ -205,6 +205,7 @@ def logs(cid):
     c = canister(cid, need_control=False)
     if not ({"conductor"} & {*c["controllers"], *(c["logs"] if isinstance(c["logs"], list) else [])}):
         raise Exception("call failed: Rejection code 4, Caller conductor is not allowed to access canister logs")
+    state.get("on_log", list)()
     return [{"idx": i, "ts": i, "text": text} for i, text in enumerate(c.get("log", []))]
 
 
